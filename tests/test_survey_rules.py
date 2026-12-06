@@ -133,6 +133,16 @@ def test_project_class_only_unconfirmed_reasons_goes_to_confirm():
     assert report.project_line(an) == ""                    # doğrulanmamış neden ana metne yazılmaz
 
 
+def test_project_class_integrator_motor_is_not_standard_library():
+    own = NS(author="BM", category="Custom", name="MOTOR")
+    an = an_([folder(custom_blocks=[own], block_names=["MOTOR"], counts={"FB": 100})])
+    A._analyze_project_class(an)
+    assert not any("Standard Library" in r for r in an.project_class.reasons)
+    an2 = an_([folder(block_names=["MOTOR"])])               # Siemens Standard Library block'u (custom değil)
+    A._analyze_project_class(an2)
+    assert any("Standard Library" in r for r in an2.project_class.reasons)
+
+
 def test_project_class_legacy_library_and_no_data():
     f = folder(libraries={"PCS 7 Library V7.1 COMM": {"COMM71": 3}}, features=["PCS 7 Lib V7.1"])
     an = an_([f])
@@ -203,12 +213,14 @@ def test_required_setup_rows_and_architecture():
              net_structure=None)
     A._analyze_required_setups(an)
     rows = report.required_setup_rows(an)
-    assert rows[0][0] == "Advanced Process Library (APL)" and len(rows[0]) == 3
+    assert rows[0][0] == "Advanced Process Library (APL)" and len(rows[0]) == len(report.SETUP_HEADERS) == 4
+    assert rows[0][1] == "V9.1"                                   # mevcut sürüm: block author'ından
     items = report.architecture_items(an)
     assert len(items) <= report.ARCH_MAX
     txt = " ".join(items)
-    assert "2 station (H: 1, H olmayan: 1)" in txt and "OS server:** 2 (redundant: 1 standby)" in txt
-    assert "OS client:** 2" in txt and "ES:** 1" in txt and "Setup / add-on:** 1 gerekli" in txt
+    assert "2 station (H: 1, H olmayan: 1)" in txt
+    assert "İstasyonlar:** ES 1 · Server 1 (redundant) · Standby 1 · Client 2 · H-AS'e bağlı OS PC 2" in txt
+    assert "Opsiyon / add-on:** 1 kullanılıyor" in txt
 
 
 # ---------------------------------------------------------------- doküman sayfası
@@ -229,7 +241,7 @@ def test_demo_end_to_end(tmp_path):
     assert an.required_setups
     full = report.render_markdown(an, report.build_document(an, full=True))
     word = report.build_document(an, full=False)
-    assert "## Gerekli setup ve add-on'lar" in full and "Mevcut mimari" in full and "**Proje:** Standart dışı" in full
+    assert "## Kullanılan opsiyon / add-on" in full and "Mevcut mimari" in full and "**Proje:** Standart dışı" in full
     assert any(getattr(b, "text", "") == "Mevcut mimari" for b in word)
     assert any(getattr(b, "headers", None) == report.SETUP_HEADERS for b in word)
     tables = [b.caption for b in word if getattr(b, "caption", "").startswith("Tablo ")]

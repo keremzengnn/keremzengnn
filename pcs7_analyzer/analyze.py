@@ -1303,8 +1303,10 @@ def _analyze_project_class(an: Analysis) -> None:
     if any("PCS 7 Lib V7.1" in b.features for b in folders):
         old.append("PCS 7 Library V7.1")
         confirmed = True
+    # Custom (entegratör / tanınmayan author) block'ları hariç: integratörün kendi 'MOTOR' FB'si Standard Library değildir
     if any(n.upper() in STD_LIB_NAMES for b in folders
-           for n in ({x.split(" ", 1)[-1] for x in b.unused_library_fbs} | {c.name for c in b.custom_blocks} | set(b.block_names))):
+           for n in ({x.split(" ", 1)[-1] for x in b.unused_library_fbs}
+                     | (set(b.block_names) - {c.name for c in b.custom_blocks}))):
         old.append("Standard Library")
     legacy = sorted({a for b in folders for libs in b.libraries.values() for a in libs
                      if re.match(r"^(DRIVER|COMM)(60|70)$", a, re.I)})
