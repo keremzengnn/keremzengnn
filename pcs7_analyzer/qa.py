@@ -397,10 +397,130 @@ def qa_source_paths(q):
                                     f"{name}/{sheet}")
 
 
+def _norm_key(s: str) -> str:
+    return re.sub(r"\s+", " ", str(s)).strip().lower()
+
+
+def qa_duplicate_as(q):
+    """Aynı station / AS iki kez yazılmaz: Word tablolarında ('AS' sütunlu) ve Excel 'AS_Envanter'."""
+    for t in (q.docx or {}).get("tables", []):
+        cells = t["cells"]
+        if not cells or not cells[0] or cells[0][0].strip() != "AS":
+            continue
+        dup = [k for k, n in Counter(_norm_key(r[0]) for r in cells[1:] if r and r[0].strip() not in ("", "-", "—")).items() if n > 1]
+        if dup:
+            yield Issue(HATA, "DUPLICATE_AS", f"Tablo {t['index']}: yinelenen AS satırı: {', '.join(sorted(dup)[:5])}", "rapor.docx")
+    rows = (q.xlsx or {}).get("AS_Envanter") or []
+    dup = [k for k, n in Counter(_norm_key(r[0]) for r in rows[1:] if r and str(r[0]).strip()).items() if n > 1]
+    if dup:
+        yield Issue(HATA, "DUPLICATE_AS", f"yinelenen AS satırı: {', '.join(sorted(dup)[:5])}", "rapor.xlsx/AS_Envanter")
+
+
+_NO_AS_ASSURANCE = re.compile(r"Upgrade'i engelleyen bir blok, library veya hardware bulunmadı|Tüm modüller .{0,40}Released Modules "
+                              r"listesinde|Değişim gerekmiyor", re.I)
+
+
+def qa_os_only_assurance(q):
+    """AS verisi hiç yoksa (HW station ve block klasörü 0) rapor 'engelleyici yok / modüller uygun' diyemez:
+    kontrol edilmemiş alan için güvence verilmez; 'AS verisi yok' ifadesi bulunmalı."""
+    st = (q.ir or {}).get("stats") or {}
+    if not q.ir or st.get("stations") != 0 or st.get("block_folders") != 0:
+        return
+    for where, t in _texts(q):
+        m = _NO_AS_ASSURANCE.search(t)
+        if m:
+            yield Issue(HATA, "OS_ONLY_ASSURANCE", f"AS verisi yokken güvence ifadesi: '{m.group()[:60]}'", where)
+    alltext = "\n".join(t for _, t in _texts(q))
+    if alltext and "AS verisi yok" not in alltext:
+        yield Issue(HATA, "OS_ONLY_ASSURANCE", "AS verisi yok ama raporda 'AS verisi yok, AS kontrolleri yapılmadı' ifadesi yok",
+                    "rapor.md" if q.md else "rapor.docx")
+    for t in (q.docx or {}).get("tables", []):
+        h = t["cells"][0] if t["cells"] else []
+        if h[:2] == ["MP", "OS / PC yapısı"] and len(t["cells"]) == 1:
+            yield Issue(HATA, "OS_ONLY_ASSURANCE", f"Tablo {t['index']}: OS tablosu boş", "rapor.docx")
+
+
+_BARE_MLFB = re.compile(r"^6(ES7|GK7|AV\d|SL3|SE6)[\s\d\w-]{6,}$", re.I)
+
+
+def _mlfb_ok_header(h: str) -> bool:
+    return "mlfb" in h.lower()
+
+
+def qa_bare_mlfb(q):
+    """Etiketsiz (açıklamasız) MLFB: Word'de MLFB sütunu dışında çıplak MLFB hücresi; Excel'de MLFB sütunlu tabloda
+    Model ve Tür ikisi de boş olan satır."""
+    for t in (q.docx or {}).get("tables", []):
+        cells = t["cells"]
+        if not cells:
+            continue
+        for row in cells[1:]:
+            for ci, c in enumerate(row):
+                head = cells[0][ci] if ci < len(cells[0]) else ""
+                if _BARE_MLFB.match(c.strip()) and not _mlfb_ok_header(head):
+                    yield Issue(HATA, "BARE_MLFB", f"Tablo {t['index']}: açıklamasız MLFB '{c.strip()[:30]}' ('{head}' sütunu)",
+                                "rapor.docx")
+    books = [("rapor.xlsx", q.xlsx or {})] + list(q.xlsx_other.items())
+    for name, book in books:
+        for sheet, rows in book.items():
+            if not rows:
+                continue
+            hdr = [str(h) for h in rows[0]]
+            im = next((i for i, h in enumerate(hdr) if _mlfb_ok_header(h) and "goods" not in h.lower() and "online" not in h.lower()), None)
+            ia = [i for i, h in enumerate(hdr) if h.startswith("Model") or h == "Tür"]
+            if im is None or not ia:
+                continue
+            for r in rows[1:]:
+                if im < len(r) and r[im].strip() not in ("", "-") and all(i >= len(r) or r[i].strip() in ("", "-") for i in ia):
+                    yield Issue(HATA, "BARE_MLFB", f"etiketsiz MLFB satırı: {r[im][:30]}", f"{name}/{sheet}")
+
+
+_FID = re.compile(r"\bF-\d{3,}\b")
+
+
+def qa_word_cell_cut(q):
+    """Word bulgu tablosu: aksiyon hücresinde Finding ID kaybolmaz, hücre yarım parantezle / virgülle bitmez (cümle ortası kesme)."""
+    for t in (q.docx or {}).get("tables", []):
+        cells = t["cells"]
+        if not cells or not cells[0] or cells[0][-1].strip() != "Aksiyon (sorumlu)":
+            continue
+        for row in cells[1:]:
+            if not _FID.search(row[-1]):
+                yield Issue(HATA, "WORD_CELL_CUT", f"Tablo {t['index']}: '{row[0][:30]}' satırında Finding ID yok", "rapor.docx")
+            for c in row:
+                body = _FID.sub("", c).strip().rstrip("[], ")
+                if c.count("(") > c.count(")") or body.endswith(("(", ",", ";", ":")):
+                    yield Issue(HATA, "WORD_CELL_CUT", f"Tablo {t['index']}: hücre cümle ortasında kesilmiş: '{c[-40:]}'", "rapor.docx")
+
+
+def qa_status_labels(q):
+    """Durum etiketleri tek kümeden (readiness.FINDING_STATUSES) ve aynı bulgu için JSON / Excel'de aynı."""
+    from .readiness import FINDING_STATUSES
+    ok = set(FINDING_STATUSES)
+    js = {f.get("fid"): f.get("status") for f in q.findings or [] if isinstance(f, dict) and f.get("fid")}
+    for f in q.findings or []:
+        if isinstance(f, dict) and f.get("status") not in ok:
+            yield Issue(HATA, "STATUS_LABEL", f"bilinmeyen durum etiketi '{f.get('status')}'", "findings.json")
+    for s in ((q.ir or {}).get("stats") or {}).get("by_status", {}):
+        if s not in ok:
+            yield Issue(HATA, "STATUS_LABEL", f"bilinmeyen durum etiketi '{s}'", "report_ir.json")
+    rows = (q.xlsx or {}).get("Bulgular") or []
+    if rows and "Durum" in rows[0] and "ID" in rows[0]:
+        i_s, i_id = rows[0].index("Durum"), rows[0].index("ID")
+        for r in rows[1:]:
+            if len(r) <= max(i_s, i_id) or not r[i_s]:
+                continue
+            if r[i_s] not in ok:
+                yield Issue(HATA, "STATUS_LABEL", f"bilinmeyen durum etiketi '{r[i_s]}'", "rapor.xlsx/Bulgular")
+            elif r[i_id] in js and js[r[i_id]] != r[i_s]:
+                yield Issue(HATA, "STATUS_LABEL", f"{r[i_id]}: findings.json '{js[r[i_id]]}' ≠ Excel '{r[i_s]}'", "rapor.xlsx/Bulgular")
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
              qa_forbidden_words, qa_source_paths,
-             qa_empty_sections, qa_omitted_blocker, qa_mask, qa_cell_words, qa_table_layout, qa_repeats]
+             qa_empty_sections, qa_omitted_blocker, qa_mask, qa_cell_words, qa_table_layout, qa_repeats,
+             qa_duplicate_as, qa_os_only_assurance, qa_bare_mlfb, qa_word_cell_cut, qa_status_labels]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

@@ -191,11 +191,25 @@ def quote_inputs(an) -> list[list[str]]:
     return rows
 
 
+ST_BLOCKER, ST_RISK, ST_INFO = "BLOCKER", "RİSK", "BİLGİ"
+FINDING_STATUSES = (ST_BLOCKER, ST_RISK, ST_INFO, VERI_YOK)      # rapor / Excel / findings.json / IR / index: tek liste
+
+
 def finding_status(f) -> str:
-    """BLOCKER (upgrade'i engeller) / RİSK (Yüksek-Orta) / BİLGİ (Düşük)."""
+    """BLOCKER (upgrade'i engeller) / RİSK (Yüksek-Orta) / BİLGİ (Düşük). Tüm çıktıların tek kaynağı."""
     if f.blocking:
-        return "BLOCKER"
-    return "BİLGİ" if f.severity.value == "Düşük" else "RİSK"
+        return ST_BLOCKER
+    return ST_INFO if f.severity.value == "Düşük" else ST_RISK
+
+
+def status_counts(an, include_unverified: bool = False) -> dict[str, int]:
+    """{durum: adet} — `findings_rows` ile aynı havuz (doğrulanmış bulgular + VERİ YOK); sıra FINDING_STATUSES."""
+    pool = an.findings if include_unverified else verified_findings(an)
+    out = {s: 0 for s in FINDING_STATUSES}
+    for f in pool:
+        out[finding_status(f)] += 1
+    out[VERI_YOK] = len(an.not_checked)
+    return out
 
 
 def _kb(an, check_id: str) -> list[str]:
@@ -243,5 +257,6 @@ def findings_json(an) -> list[dict]:
 
 
 __all__ = ["backup_coverage", "quote_inputs", "findings_rows", "findings_json", "finding_status", "conf_label",
+           "status_counts", "FINDING_STATUSES", "ST_BLOCKER", "ST_RISK", "ST_INFO",
            "verified_findings", "unverified_findings", "VAR", "KISMEN", "YOK", "VERI_YOK",
            "KANIT", "CIKARIM", "VARSAYIM"]

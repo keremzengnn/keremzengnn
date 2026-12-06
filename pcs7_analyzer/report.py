@@ -339,14 +339,26 @@ def _actions_text(fs: list[Finding], limit: int | None = None, words: int | None
         act, who = action_for(f.check_id)
         if act and act not in seen and (limit is None or len(out) < limit):
             seen.add(act)
-            out.append(f"{act} ({who})")
+            out.append((act, who))
     ids = [f.fid for f in fs if f.fid]
     id_line = ""
     if ids:
         k = 3 if words else 6
         id_line = "[" + ", ".join(ids[:k]) + (f" +{len(ids) - k}" if len(ids) > k else "") + "]"
     if words:
-        out = [_wcap("\n".join(out), max(words - len(id_line.split()), 4))] if out else []
+        # Word hücresi: aksiyon ilk cümle (kesilirse '…'), sorumlu ve Finding ID'ler her zaman korunur
+        left = max(words - len(id_line.split()), 4)
+        capped = []
+        for act, who in out:
+            tail = f" ({who})" if who else ""
+            budget = max(left - len(tail.split()) - 1, 3)      # -1: " …" işareti
+            capped.append(_first_sentence(act, budget) + tail)
+            left = max(left - len(capped[-1].split()), 0)
+            if left < 5:
+                break
+        out = capped
+    else:
+        out = [f"{act} ({who})" for act, who in out]
     if id_line:
         out.append(id_line)
     return "\n".join(out)
@@ -361,7 +373,18 @@ def _first_sentence(d: str, limit: int = WORD_CELL_WORDS) -> str:
     m = re.search(r"(?<=[^\d\s][.!?])\s+(?=[A-ZÇĞİÖŞÜ0-9])", d)
     s = d[:m.start()] if m else d
     words = s.split()
-    return " ".join(words[:limit]) + " …" if len(words) > limit else s
+    if len(words) <= limit:
+        return s
+    cut = words[:limit]
+    # cümle ortasında kesmek yerine son yan cümle / liste sınırında (; , :) kes; yarım parantez bırakma
+    for i in range(len(cut) - 1, max(limit // 2, 1) - 1, -1):
+        if cut[i].endswith((";", ",", ":")):
+            cut = cut[:i + 1]
+            break
+    text = " ".join(cut)
+    if text.count("(") > text.count(")"):
+        text = text[:text.rfind("(")]
+    return text.rstrip(" ;,:") + " …"
 
 
 WORD_CELL_MAX = 25    # QA CELL_WORDS ile aynı: Word tablo hücresi kelime üst sınırı
@@ -407,10 +430,22 @@ def decision(an: Analysis) -> tuple[str, str]:
     if not an.pcs7_family:
         return ("Sonuç: Mevcut versiyon tespit edilemedi",
                 "Versiyon belirlendikten sonra değerlendirme tamamlanmalı.")
+    if no_as_data(an):       # AS hiç okunmadı: "engelleyici yok" kontrol edilmemiş alan için söylenmez
+        return ("Sonuç: AS verisi yok, yalnız OS tarafı değerlendirildi",
+                f"{NO_AS_TEXT} OS tarafında upgrade'i engelleyen bir konu bulunmadı."
+                + (" Yüksek etkili konular aşağıda listelenmiştir." if any(f.severity is Severity.HIGH for f in an.findings) else ""))
     if any(f.severity is Severity.HIGH for f in an.findings):
         return ("Sonuç: Proje upgrade edilebilir, zorluklar var",
                 "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı; yüksek etkili konular aşağıda listelenmiştir.")
     return ("Sonuç: Proje upgrade edilebilir", "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı.")
+
+
+NO_AS_TEXT = "AS verisi yok, AS kontrolleri yapılmadı (hardware, block, library)."
+
+
+def no_as_data(an: Analysis) -> bool:
+    """Backup'tan hiç AS verisi okunmadı (HW station / HW ağacı / dolu block klasörü yok): yalnız-OS girdi."""
+    return not (an.stations or getattr(an, "hw_tree", None) or any(b.counts for b in an.block_folders))
 
 
 # PCS 7 Readme 4.4.1.3: V9.1 SP2 ve V10.0 doğrudan V10.0 SP2'ye güncellenebilir; V9.1 SP2'den eski kurulum güncellenemez.
@@ -468,12 +503,18 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
                      f"Tüm modüller {tgt} Released Modules listesinde [2]. " + " ".join(f.detail for f in hw)])
     elif hw:
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_ATTN, next(f.detail for f in hw if f.severity is not Severity.LOW)])
+    elif no_as_data(an):
+        rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED, NO_AS_TEXT])
     elif "HW_RELEASED" in nc:
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED, nc["HW_RELEASED"]])
+    elif not (an.stations or getattr(an, "hw_tree", None)):
+        rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED, "HW verisi yok, hardware kontrolü yapılmadı."])
     else:
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_OK,
                      f"Tüm modüller {tgt} Released Modules listesinde [2]. Değişim gerekmiyor."])
 
+    if no_as_data(an):
+        rows.append(["AS block / library", STATUS_NOT_CHECKED, NO_AS_TEXT])
     for label, fs in by_group:
         if label.endswith(" F-System"):
             note = "F-program ve safety."
@@ -562,7 +603,7 @@ def _version_bullets(an: Analysis) -> list[str]:
         if b.counts:
             mps[an.mp_of(b.info.project)].add(b.as_label)
     st_by_mp: dict[str, int] = defaultdict(int)       # AS sayısı = HW station sayısı (block klasörü sayısı değil)
-    for s in an.stations:
+    for s in unique_stations(an):
         st_by_mp[an.mp_of(s.project) if s.project != "-" else "-"] += 1
     if an.discovery.multiprojects:
         items.append("**Multiproject'ler:** " + ", ".join(
@@ -589,16 +630,47 @@ def _slave_family(order: str, name: str) -> str:
     for pat, fam in SLAVE_FAMILY:
         if re.match(pat, order.strip(), re.I):
             return fam
-    return name or order
+    return name or describe(order)[0] or (f"{order} ({_kind_label(order)})" if order else "-")
+
+
+def os_role_note(o) -> str:
+    """OS rol notu: rol dosyadan (SETTINGS.OM, `role_source`) okunduysa teyit notu gösterilmez (tablo / teyit çelişmesin)."""
+    return "" if getattr(o, "role_source", "") else (o.role_note or "")
+
+
+def _kind_label(order: str, kind: str = "") -> str:
+    """Modeli bilinmeyen MLFB için Tür etiketi (CPU / CP / IM / modül / GSD ...): satır etiketsiz kalmaz."""
+    from . import hw_view
+    return hw_view.kind_of(order, gsd=(kind == "GSD"))
+
+
+def _mlfb_text(order: str, fw: str = "", name: str = "") -> str:
+    """'<ad veya model> <FW>': HW Config adı yoksa Released Modules açıklaması, o da yoksa MLFB + Tür."""
+    base = (name or "").strip() or describe(order)[0]
+    if not base:
+        base = f"{order} ({_kind_label(order)})" if order else _kind_label(order)
+    return f"{base} {fw}".strip()
+
+
+def unique_stations(an: Analysis) -> list:
+    """AS tablosu için station'lar, (proje, ad) başına bir kez. Aynı station birden çok kaynaktan gelebilir
+    (HW export + hOmSave7 ağacı / .s7h, iki yedek export); en çok modül içereni tutulur, sıra korunur."""
+    best: dict[tuple, object] = {}
+    for s in an.stations:
+        key = ((s.project or "-").lower(), (s.name or "").strip().lower())
+        old = best.get(key)
+        if old is None or (sum(s.inventory.values()), len(s.cpus)) > (sum(old.inventory.values()), len(old.cpus)):
+            best[key] = s
+    return list(best.values())
 
 
 def _as_rows(an: Analysis) -> list[list[str]]:
     from . import hw_view
     summary = hw_view.station_summary(hw_view.analysis_rows(an))
     rows = []
-    for s in sorted(an.stations, key=lambda s: _natkey(s.name)):
-        cpu = Counter(f"{(n or o).strip()} {fw}".strip() for o, fw, n in s.cpus)
-        cp = Counter(f"{(n or o).strip()} {fw}".strip() for o, fw, n in s.cps)
+    for s in sorted(unique_stations(an), key=lambda s: _natkey(s.name)):
+        cpu = Counter(_mlfb_text(o, fw, n) for o, fw, n in s.cpus)
+        cp = Counter(_mlfb_text(o, fw, n) for o, fw, n in s.cps)
         comm = [k for k in cpu] + [k + (f" ({v // 2} çift)" if v > 2 and v % 2 == 0 else (f" ×{v}" if v > 2 else ""))
                                   for k, v in cp.items()]
         fam = Counter()
@@ -629,8 +701,9 @@ def _natkey(s: str):
 
 def _os_rows(an: Analysis) -> list[list[str]]:
     by_mp: dict[str, list] = defaultdict(list)
+    es_any = any(o.in_es for o in an.os_projects)
     for o in an.os_projects:
-        if o.in_es:
+        if o.in_es or not es_any:            # yalnız-OS girdide (.s7p yok) tüm OS projeleri listelenir
             by_mp[an.mp_of(o.info.project)].append(o)
     rows = []
     for mp, ops in sorted(by_mp.items()):
@@ -645,10 +718,11 @@ def _os_rows(an: Analysis) -> list[list[str]]:
                          + (f" + {', '.join(x.info.name for x in standby)})" if standby else ")"))
         if clients:
             groups = len(an.client_groups)
-            parts.append(f"{len(clients)} OS client" + (f" ({groups} içerik grubu)" if groups > 1 else ""))
+            parts.append(f"{len(clients)} OS client" + (f" ({groups} içerik grubu)" if groups > 1 else
+                         f" ({_fmt_list([o.info.name for o in clients], 4)})" if not es_any else ""))
         if eng:
             parts.append(", ".join(f"{o.info.name} (ES + tam OS)" for o in eng))
-        else:
+        elif es_any:
             parts.append("ES")
         if refs:
             parts.append(f"referans (client sayılmadı): {', '.join(o.info.name for o in refs)}")
@@ -893,6 +967,8 @@ def build_document(an: Analysis, full: bool = True) -> list:
     if an.stations:
         doc.append(Table(["AS", "MP", "CPU / haberleşme", "Saha I/O ve cihazlar", "V10.0 SP2"], _as_rows(an), cap("AS envanteri"),
                          widths=[9, 13, 28, 28, 22]))
+    elif no_as_data(an):
+        doc.append(Para(NO_AS_TEXT))
     else:
         doc.append(Para("HW Config bulunamadı (.cfg export veya .s7h yok); AS envanteri çıkarılamadı."))
     if an.os_projects:
@@ -959,6 +1035,12 @@ def _netpro_section(an: Analysis, doc: list) -> None:
     """HTML / MD (full): NetPro bağlantıları. Word'de yok (Tablo numaraları değişmez); tablo numarasız. Tamamı Excel 'Baglantilar'."""
     from . import netpro_view
     rows = netpro_view.rows(getattr(an, "netpro", None))
+    struct = getattr(an, "net_structure", None)
+    netpro_view.record_unknown(struct, an.unknown)            # çözülemeyen tip kodu -> unknown.log (kullanıcı tablosunda yok)
+    srows = netpro_view.structure_rows(struct)
+    if srows:
+        doc.append(Heading(1, "Ağ yapısı"))
+        doc.append(Table(netpro_view.STRUCT_HEADERS, srows, widths=[28, 36, 16, 16]))
     if not rows:
         return
     doc.append(Heading(1, "Bağlantılar"))
@@ -1056,9 +1138,9 @@ def _appendix(an: Analysis, doc: list) -> None:
     if an.stations:
         doc.append(Heading(2, "HW Config detayı"))
         rows = []
-        for s in sorted(an.stations, key=lambda s: _natkey(s.name)):
-            rows.append([s.name, "; ".join(f"{o} {fw}".strip() for o, fw, _ in s.cpus) or "-",
-                         "; ".join(f"{o} {fw}".strip() for o, fw, _ in s.cps) or "-",
+        for s in sorted(unique_stations(an), key=lambda s: _natkey(s.name)):
+            rows.append([s.name, "; ".join(_mlfb_text(o, fw, n) for o, fw, n in s.cpus) or "-",
+                         "; ".join(_mlfb_text(o, fw, n) for o, fw, n in s.cps) or "-",
                          str(s.h_sync or "-"), "-" if s.f_capable is None else ("Evet" if s.f_capable else "Hayır"),
                          "-" if s.pdm_used is None else ("Evet" if s.pdm_used else "Hayır"), (f"s7h: {len(s.source.split(', '))} dosya ({s.source.split(', ')[0].rsplit('/', 1)[0]})" if s.kind == "s7h"
                           else f"hOmSave7: {s.source}" if s.kind == "hwtree" else f"{s.kind}: {s.source}")])
@@ -1074,7 +1156,7 @@ def _appendix(an: Analysis, doc: list) -> None:
                         f"{len(bad)} listede değil. Tam liste: Excel 'HW_Moduller'."))
         if bad:
             doc.append(Table(["MLFB", "Model", "FW", "Adet", "AS", "Durum"],
-                             _cap_rows([[m.order, describe(m.order)[0] or "-", m.fw or "-", str(m.count), _fmt_list(m.stations, 4),
+                             _cap_rows([[m.order, describe(m.order)[0] or _kind_label(m.order, m.kind), m.fw or "-", str(m.count), _fmt_list(m.stations, 4),
                                          _clean_status(m.status)] for m in bad], "HW_Moduller", 15), badge_cols=[5]))
     else:
         doc.append(Para(f"Released Modules listesi: {Path(an.released_list).name}; eşleştirilecek modül yok."))

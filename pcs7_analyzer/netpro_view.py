@@ -10,6 +10,77 @@ SOURCE_NOTE = "Kaynak: CONN/CO_*/HOMOVERB.DBF, HOMTABV4.DBF, HOMTABV5.DBF; bağl
 LIST_MAX = 12            # teyit maddesinde gösterilen ad sayısı
 
 
+STRUCT_HEADERS = ["Proje", "Ağ tipi", "Subnet", "Node"]
+UNKNOWN_MODULE = "netze"
+UNKNOWN_REASON = "bilinmeyen subnet tipi"
+
+
+def _structures(obj) -> list[tuple[str, object]]:
+    """`an.net_structure`: NetStructure | {proje: NetStructure} | [(proje, NetStructure)] -> [(proje, NetStructure)]."""
+    if obj is None:
+        return []
+    if isinstance(obj, dict):
+        return [(str(k), v) for k, v in obj.items() if v is not None]
+    if isinstance(obj, (list, tuple)):
+        return [(str(p), s) for p, s in obj if s is not None]
+    return [("", obj)]
+
+
+def record_unknown(obj, unknown) -> int:
+    """Çözülemeyen subnet tip kodları (kind 'OTHER', örn. 0x145101) -> unknown kaydı. Tekrar çağrılırsa aynı kayıt eklenmez.
+    Dönüş: eklenen kayıt sayısı."""
+    if unknown is None:
+        return 0
+    n = 0
+    for _, s in _structures(obj):
+        for x in getattr(s, "subnets", []):
+            if x.kind != "OTHER":
+                continue
+            path = (x.source or getattr(s, "source", "") or "-").rsplit(": subnet", 1)[0] or "-"
+            raw = f"0x{x.raw_type:06X}"
+            if any(e.module == UNKNOWN_MODULE and e.path == path and e.reason == UNKNOWN_REASON and e.raw == raw
+                   and e.where == f"subnet {x.subnet_id}" for e in unknown.entries):
+                continue
+            unknown.add(UNKNOWN_MODULE, path, UNKNOWN_REASON, f"subnet {x.subnet_id}", raw)
+            n += 1
+    return n
+
+
+def structure_rows(obj) -> list[list]:
+    """Kısa ağ yapısı tablosu: Proje · Ağ tipi · Subnet sayısı · Node sayısı. Yalnız tipi çözülen subnet'ler
+    (çözülemeyenler `record_unknown` ile unknown kaydına gider). Subnet adı / IP yok."""
+    out: list[list] = []
+    for proj, s in _structures(obj):
+        agg: dict[str, list[int]] = {}
+        for x in getattr(s, "subnets", []):
+            if x.kind == "OTHER":
+                continue
+            a = agg.setdefault(x.type_name, [0, 0])
+            a[0] += 1
+            a[1] += x.node_count
+        for typ, (ns, nn) in sorted(agg.items()):
+            out.append([proj or "-", typ, ns, nn])
+    return out
+
+
+def collect_structure(src, project_dirs, unknown=None) -> dict:
+    """analyze için: proje klasörü başına `parsers.netze.read_structure`; boş / okunamayan projeler alınmaz,
+    çözülemeyen tip kodları unknown'a yazılır. Dönüş {proje klasörü: NetStructure} (boşsa {})."""
+    from .parsers.netze import read_structure
+    out: dict = {}
+    for pd in project_dirs:
+        try:
+            s = read_structure(src, pd, unknown)
+        except Exception as e:  # noqa: BLE001 - ağ yapısı okunamazsa analiz durmaz
+            if unknown is not None:
+                unknown.add(UNKNOWN_MODULE, pd or "-", f"ağ yapısı okunamadı ({type(e).__name__})")
+            continue
+        if s.subnets:
+            out[pd.rsplit("/", 1)[-1] or "-"] = s
+    record_unknown(out, unknown)
+    return out
+
+
 def _same(v) -> str:
     return "-" if v is None else ("Evet" if v else "Hayır")
 
