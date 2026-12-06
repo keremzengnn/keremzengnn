@@ -14,8 +14,9 @@ import sys
 from pathlib import Path
 
 KEYS = ("author", "department", "template", "released", "out_root", "target", "kb_db", "last_source_dir",
-        "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_saat")
-DICT_KEYS = ("fiyatlama_saat",)          # değeri nesne olan ayarlar ({aktivite_id: {"sabit": x, "AS_basina": y, ...}})
+        "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_saat",
+        "fiyatlama_efor", "fiyatlama_lisans_modu")
+DICT_KEYS = ("fiyatlama_saat", "fiyatlama_efor")         # değeri nesne olan ayarlar ({aktivite_id: {"sabit": x, "AS_basina": y, ...}})
 TEAM_FILE = "pcs7_analyzer_ayarlar.json"
 _PATH_KEYS = ("template", "released", "out_root", "kb_db", "fiyatlama_sablon")
 

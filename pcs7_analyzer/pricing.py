@@ -1,0 +1,1008 @@
+"""Fiyatlama taslağı: analizden teklif girdileri (MLFB / adet / açıklama, mühendislik aktiviteleri, teknik açıklamalar).
+
+FİYAT YOK: fiyat, maliyet, kur, marj okunmaz, yazılmaz, hesaplanmaz. Fiyat / saat ücreti sütunları ve gizli sayfalar
+(Fiyatlar, Configurator_EM, Data, PMD Profili ...) şablonda olduğu gibi kalır. Halef tahmini yok: Released listesinde olmayan
+donanım için "halef belirlenemedi". MLFB yalnız repodaki veriden (licenses / data/license_upgrades_V10.0.csv).
+
+- `build_draft(an, settings, customer)` -> `PricingDraft`
+- `write_draft(draft, out)`  : şablonsuz taslak (Proje, Mühendislik, Teknik Açıklamalar, Proje Teknik Çalışma, Dayanak, Teyit)
+- `write_basis(draft, out, extra)` : yalnız Dayanak + Teyit (şablon doldurulurken ayrı dosya)
+- `fill_template(draft, template, out)` : kullanıcının kendi boş şablonunu doldurur (yalnız hedef hücreler; diğer zip girdileri
+  byte-byte aynı; mevcut formül asla ezilmez)
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import unicodedata
+import zipfile
+from dataclasses import dataclass, field
+from functools import lru_cache
+from html import unescape
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from . import licenses
+
+TEXTS = Path(__file__).parent / "data" / "pricing_texts.json"
+UNIT = "Pieces"
+FORBIDDEN_SHEETS = {"fiyatlar", "configurator_em", "data", "pmd profili"}   # asla okunmaz / yazılmaz
+GROUP_SW = "Yazılım"
+GROUP_HW = "Donanım (halef belirlenemedi)"
+
+
+# ---------------------------------------------------------------------------
+# Taslak modeli
+# ---------------------------------------------------------------------------
+@dataclass
+class Product:
+    mlfb: str
+    qty: int | None
+    desc: str
+    reason: str
+    finding_ids: list[str] = field(default_factory=list)
+    group: str = ""
+
+
+@dataclass
+class EngRow:
+    id: str
+    type: str
+    hours: float | int | None
+    desc: str
+    basis: str
+    finding_ids: list[str] = field(default_factory=list)
+    note: str = ""            # Dayanak: saatin hesabı (formül) / saate dahil notu
+
+
+@dataclass
+class Technical:
+    siemens: list[str] = field(default_factory=list)
+    customer: list[str] = field(default_factory=list)
+    out_of_scope: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PricingDraft:
+    customer: str
+    products: list[Product] = field(default_factory=list)
+    engineering: list[EngRow] = field(default_factory=list)
+    technical: Technical = field(default_factory=Technical)
+    confirm: list[tuple[str, str]] = field(default_factory=list)
+    # PCS7 risk kalemine girdi olabilecek bulgular: (Finding ID, konu, durum, kapsam, açıklama). Yüzde yazılmaz.
+    risk_inputs: list[tuple[str, str, str, str, str]] = field(default_factory=list)
+    # 'Diğer Maliyetler': (Type, Provider, Text, Qty|None, neden). Maliyet / fiyat yok.
+    other_costs: list[tuple[str, str, str, int | None, str]] = field(default_factory=list)
+
+    @property
+    def work_steps(self) -> list[tuple[str, str, str]]:
+        """'Proje Teknik Çalışma': (iş adımı, yapılacak işler, sorumlu). Saat yok."""
+        return [(e.desc, f"{e.type}: {e.basis}" if e.basis else e.type, "Siemens") for e in self.engineering]
+
+
+@lru_cache(maxsize=1)
+def _texts() -> dict:
+    try:
+        return json.loads(TEXTS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"activities": [], "technical": {}}
+
+
+# ---------------------------------------------------------------------------
+# Analizden olgular
+# ---------------------------------------------------------------------------
+def _fids(an, *check_ids: str) -> list[str]:
+    return sorted({f.fid for f in an.findings if f.check_id in check_ids and f.fid})
+
+
+def _facts(an, has_pkgs: bool) -> dict:
+    from .analyze import author_version
+    os_n = sum(1 for o in an.os_projects if o.role not in ("library", "reference"))
+    as_n = len(an.stations) or len([b for b in an.as_folders if b.counts])
+    custom_n = sum(len(b.custom_blocks) for b in an.as_folders)
+    change = {f.scope for f in an.findings if f.check_id in ("LIB_STD_LIB", "LIB_INTERFACE", "LIB_LEGACY_AUTHOR") and f.scope}
+    apl_old = bool(_fids(an, "LIB_APL_V8"))
+    for b in an.as_folders:
+        for a in b.libraries.get("APL", {}):
+            if (author_version(a) or a).startswith("V8"):
+                change.add(b.as_label)
+    old_std = bool(_fids(an, "LIB_STD_LIB", "LIB_LEGACY_AUTHOR"))
+    sfc = any(o.sfc.get("filled") for o in an.os_projects if o.sfc)
+    conn_txt = (" ".join(" ".join(o.opc) for o in an.os_projects) + " " + repr(getattr(an, "wincc_conn", ""))).lower()
+    return {
+        "always": True, "as_n": as_n, "os_n": os_n, "custom_n": custom_n, "klasor_n": len(change),
+        "apl_update": apl_old, "has_old_std_lib": old_std, "block_change": bool(change) or apl_old or old_std,
+        "has_opc": any(o.opc for o in an.os_projects) or bool(_fids(an, "OS_OPC", "OPC_3RD_PARTY")),
+        "has_f": any("F-System" in b.features for b in an.as_folders) or bool(_fids(an, "LIB_F_SYSTEM")),
+        "has_sfc_visu": sfc,
+        "has_pdm": any(s.pdm_used for s in an.stations),
+        "has_ind_lib": any("PCS 7 Industry Library" in b.libraries for b in an.as_folders),
+        "has_redconnect": "redconnect" in conn_txt,
+        "has_upgrade_pkgs": has_pkgs,
+    }
+
+
+def _qty_of(row: list) -> int | None:
+    m = re.match(r"\s*(\d+)", str(row[8]))
+    if m:
+        return int(m.group(1))
+    return row[3] if isinstance(row[3], int) else None
+
+
+def _products(an, st: dict, confirm: list) -> list[Product]:
+    out: list[Product] = []
+    view = licenses.build_view(an)
+    want = (st.get("fiyatlama_teslim") or "online").strip().lower()
+    want = want if want in ("online", "goods") else "online"
+    other = "goods" if want == "online" else "online"
+    lic_fids = _fids(an, "LICENSES")
+    mode = (st.get("fiyatlama_lisans_modu") or "upgrade").strip().lower()
+    mode = mode if mode in ("upgrade", "tam") else "upgrade"
+    if mode == "tam":
+        out.extend(_full_license_rows(an, lic_fids, confirm))
+    for r in (view.rows if mode == "upgrade" else []):
+        mlfb = r[5] if want == "online" else r[4]
+        note = ""
+        if not mlfb:
+            mlfb = r[4] if want == "online" else r[5]
+            note = f" (katalogda {want} teslim kodu yok, {other} kodu)" if mlfb else ""
+        qty = _qty_of(r)
+        kademe = str(r[0]).replace(" ", "")
+        out.append(Product(mlfb, qty, str(r[1]), f"Lisans kademesi {r[0]}: {r[2]}{note}", lic_fids, f"Lisans upgrade {kademe}"))
+        if qty is None:
+            confirm.append((f"Adet: {r[1]}", f"{r[2]} adedi belirlenemedi; müşteriden veya manuel girişten (existing_licenses) al."))
+        if not mlfb:
+            confirm.append((f"MLFB: {r[1]}", "Katalog verisinde bu paket için MLFB yok; elle seç."))
+    facts = _facts(an, bool(out))
+    opts = [("OpenPCS 7", "has_opc", ("OS_OPC", "OPC_3RD_PARTY"), "OS projesinde OPC konfigürasyonu var"),
+            ("SFC Visualization", "has_sfc_visu", ("SFC_VISU",), "OS projesinde SFC görselleştirme verisi var"),
+            ("SIMATIC PDM", "has_pdm", ("LIC_PDM_TAGS",), "HW Config'te PDM ile parametrelenmiş cihaz var"),
+            ("S7 F Systems", "has_f", ("LIB_F_SYSTEM",), "F-System block'ları / F-I/O var"),
+            ("PCS 7 Industry Library", "has_ind_lib", (), "Block klasöründe Industry Library block'ları var"),
+            ("REDCONNECT", "has_redconnect", (), "WinCC bağlantılarında REDCONNECT görünüyor")]
+    full = _full()
+    sfc_os = sum(1 for o in an.os_projects if o.sfc.get("filled") and o.role not in ("library", "reference"))
+    for name, key, cids, why in opts:
+        if not facts.get(key):
+            continue
+        fk = {"has_opc": "openpcs", "has_sfc_visu": "sfc_visu", "has_f": "f_systems"}.get(key)
+        qty = sfc_os or None if key == "has_sfc_visu" else None
+        if fk and fk in full:
+            desc, mlfb = full[fk]
+            out.append(Product(mlfb, qty, desc, f"{why}; MLFB teklif örneklerinden, katalogla teyit", _fids(an, *cids), GROUP_SW))
+            confirm.append((f"Katalog teyidi: {name}", f"{name} MLFB'si (data/full_licenses_V10.0.csv) katalogla teyit edilmeli"
+                            + ("; adet belirlenemedi, müşteriden / manuel girişten al." if qty is None else ".")))
+        else:
+            out.append(Product("", None, f"{name} V10.0 (MLFB seçilecek)", why, _fids(an, *cids), GROUP_SW))
+            confirm.append((f"MLFB / adet: {name}", f"{name}: repoda MLFB verisi yok; V10.0 ürününü ve adedini seç, "
+                                                    "mevcut lisansla karşılaştır."))
+    from . import mlfb_info
+    for m in an.hw_matches:
+        if m.kind != "modül" or "bulunamadı" not in str(m.status) or "aksesuar" in (m.note or "").lower():
+            continue
+        model = mlfb_info.describe(m.order)[0]
+        out.append(Product("", m.count, f"Mevcut {m.order}{' ' + model if model else ''} yerine: halef belirlenemedi",
+                           f"Released Modules V10.0 SP2 listesinde bulunamadı ({', '.join(m.stations)})",
+                           _fids(an, "HW_RELEASED"), GROUP_HW))
+        confirm.append((f"Halef: {m.order}", f"{m.order} Released Modules listesinde yok; halef belirlenemedi. Siemens'ten "
+                                             "teyit al (yeni MLFB eklenmedi)."))
+    return out
+
+
+def _engineering(an, facts: dict, st: dict, confirm: list) -> list[EngRow]:
+    coef = st.get("fiyatlama_saat") if isinstance(st.get("fiyatlama_saat"), dict) else {}
+    keys = {"AS_basina": "as_n", "OS_basina": "os_n", "custom_block_basina": "custom_n", "klasor_basina": "klasor_n"}
+    labels = {"as": f"AS {facts['as_n']}", "os": f"OS {facts['os_n']}", "custom": f"custom block {facts['custom_n']}",
+              "klasor": f"block değişecek klasör {facts['klasor_n']}"}
+    rows: list[EngRow] = []
+    for a in _texts().get("activities", []):
+        if not facts.get(a.get("when", "always")):
+            continue
+        hours = None
+        c = coef.get(a["id"])
+        if isinstance(c, dict) and c:
+            try:
+                total = float(c.get("sabit", 0)) + sum(float(c.get(k, 0)) * facts[f] for k, f in keys.items())
+                hours = int(total) if total == int(total) else round(total, 2)
+            except (TypeError, ValueError):
+                hours = None
+        basis = " · ".join(labels[b] for b in a.get("basis", []) if b in labels)
+        fids = _fids(an, "LIB_STD_LIB", "LIB_APL_V8", "LIB_INTERFACE") if a["id"] in ("blok_degisim", "sinyal_testi") else (
+            _fids(an, "OS_OPC", "OPC_3RD_PARTY") if a["id"] == "opc_konfig" else [])
+        note = "ayar 'fiyatlama_saat' katsayısı" if hours is not None else ""
+        rows.append(EngRow(a["id"], a["type"], hours, a["desc"], basis, fids, note))
+    _apply_effort(an, rows, st, confirm)
+    return rows
+
+
+EFFORT_DEFAULT = {"adam_gun_saat": 8, "as_basina_gun": 7, "os_basina_gun": 7,
+                  "eski_surum_carpani": {"<V8.2": 10 / 7, ">=V8.2": 1.0}, "standart_disi_carpani": 2.0,
+                  "ofis_saha_orani": [0.6, 0.4]}
+EFFORT_SRC = "ekip varsayılanı (tecrübeye dayalı efor modeli)"
+
+
+def _g(x) -> str:
+    return f"{x:.2f}".rstrip("0").rstrip(".") if isinstance(x, float) else str(x)
+
+
+def _project_class(an) -> tuple[bool, list[str], bool]:
+    """(standart dışı mı, nedenler, bilgi var mı). `an.project_class` biçimi esnek okunur (str / (etiket, nedenler) / nesne / dict)."""
+    pc = getattr(an, "project_class", None)
+    if pc is None:
+        return False, [], False
+    label, reasons = "", []
+    if isinstance(pc, str):
+        label = pc
+    elif isinstance(pc, dict):
+        label = str(pc.get("class") or pc.get("sinif") or pc.get("label") or "")
+        reasons = list(pc.get("reasons") or pc.get("nedenler") or [])
+    elif isinstance(pc, (tuple, list)) and pc:
+        label = str(pc[0])
+        reasons = list(pc[1]) if len(pc) > 1 and isinstance(pc[1], (list, tuple)) else []
+    else:
+        label = str(getattr(pc, "label", "") or getattr(pc, "sinif", "") or getattr(pc, "klass", "") or pc)
+        reasons = list(getattr(pc, "reasons", None) or getattr(pc, "nedenler", None) or [])
+    return "dışı" in label.casefold(), [str(r) for r in reasons], True
+
+
+def _version_multiplier(fam: str | None, table: dict) -> tuple[float, str]:
+    m = re.match(r"V(\d+)\.(\d+)", fam or "")
+    if not m:
+        return 1.0, ""
+    old = (int(m.group(1)), int(m.group(2))) < (8, 2)
+    key = "<V8.2" if old else ">=V8.2"
+    try:
+        return float(table.get(key, EFFORT_DEFAULT["eski_surum_carpani"][key])), key
+    except (TypeError, ValueError):
+        return 1.0, key
+
+
+def _apply_effort(an, rows: list[EngRow], st: dict, confirm: list) -> None:
+    """Varsayılan efor modeli: (AS × gün + OS istasyonu × gün) × sürüm çarpanı × standart dışı çarpanı × 8 saat; ofis / saha oranıyla
+    'PCS 7 projesi upgrade' (Engineering) ve 'Upgrade devreye alma' (Commissioning) satırlarına bölünür. Koşullu satırlar
+    ayrı satırdır, saati temel saate dahildir. Hesaplanan saat öneridir; Dayanak'ta formül yazılır."""
+    cfg = {**EFFORT_DEFAULT, **(st.get("fiyatlama_efor") if isinstance(st.get("fiyatlama_efor"), dict) else {})}
+    by_id = {r.id: r for r in rows}
+    office, field_ = by_id.get("proje_upgrade"), by_id.get("devreye_alma")
+    inp = licenses.counts_from_analysis(an)
+    c = inp.counts
+    as_n = len(an.stations) or len([b for b in an.as_folders if b.counts])
+    os_full = sum(c.get(k) or 0 for k in ("es", "os_server", "os_single"))
+    os_cli = c.get("os_client") or 0
+    os_n = os_full + 0.5 * os_cli
+    if inp.os_present and (c.get("os_server") is None or c.get("os_client") is None):
+        confirm.append(("OS istasyon sayısı", "OS server / client sayısı rol belirsizliği nedeniyle kesinleşmedi; efor hesabına "
+                                              "yalnız bilinenler girdi, sayıyı teyit et."))
+    try:
+        hr = float(cfg["adam_gun_saat"])
+        d_as, d_os = float(cfg["as_basina_gun"]), float(cfg["os_basina_gun"])
+        ratio = [float(x) for x in cfg["ofis_saha_orani"]][:2]
+        nonstd_mult = float(cfg["standart_disi_carpani"])
+    except (TypeError, ValueError, KeyError):
+        confirm.append(("Efor ayarı", "'fiyatlama_efor' ayarı okunamadı; saatler hesaplanmadı."))
+        return
+    if office is None or field_ is None or len(ratio) != 2 or not (as_n or os_n):
+        if not (as_n or os_n):
+            confirm.append(("Efor", "AS / OS sayısı okunamadığı için mühendislik saatleri hesaplanmadı."))
+        return
+    vmul, vkey = _version_multiplier(an.pcs7_family, cfg.get("eski_surum_carpani") or {})
+    if not vkey:
+        confirm.append(("Efor: sürüm çarpanı", "PCS 7 sürümü tespit edilemedi; sürüm çarpanı 1.0 alındı."))
+    nonstd, reasons, known = _project_class(an)
+    if not known:
+        confirm.append(("Efor: proje sınıfı", "Proje standart / standart dışı sınıfı belirlenemedi; standart kabul edildi "
+                                              "(standart dışıysa çarpan uygulanır). Müşteri ve proje yapısından teyit et."))
+    pmul = nonstd_mult if nonstd else 1.0
+    days = as_n * d_as + os_n * d_os
+    total = days * vmul * pmul * hr
+    o_h, f_h = round(total * ratio[0] / sum(ratio)), round(total * ratio[1] / sum(ratio))
+    formula = (f"{_g(as_n)} AS × {_g(d_as)} + {_g(os_n)} OS × {_g(d_os)} = {_g(days)} adam-gün × {_g(round(vmul, 2))} "
+               f"(sürüm{' ' + vkey if vkey else ''}) × {_g(pmul)} ({'standart dışı' if nonstd else 'standart'}) × {_g(hr)} saat "
+               f"= {_g(round(total))} saat; ofis / saha {_g(ratio[0])} / {_g(ratio[1])}")
+    if nonstd and reasons:
+        formula += "; standart dışı nedenleri: " + "; ".join(reasons[:4])
+    if office.hours is None:
+        office.hours, office.note = o_h, f"{formula}; ofis {o_h} saat (öneri; {EFFORT_SRC})"
+    if field_.hours is None:
+        field_.hours, field_.note = f_h, f"{formula}; saha {f_h} saat (öneri; {EFFORT_SRC})"
+    for r in rows:
+        if r.hours is None and r.type == "Travel":
+            r.note = "boş: mesafeye bağlı"
+            confirm.append(("Yolculuk saati", "Yolculuk saati lokasyona bağlı: müşteri lokasyonu ve kişi sayısı ile hesapla."))
+        elif r.hours is None and r.id not in ("proje_upgrade", "devreye_alma"):
+            r.note = "saati ofis / saha toplamına dahil (ayrı dağıtılmadı)"
+
+
+def _technical(an, facts: dict, customer: str) -> Technical:
+    fam = an.pcs7_family
+    sub = {"musteri": customer, "mevcut": f"PCS 7 {fam}" if fam else "PCS 7"}
+    t = _texts().get("technical", {})
+
+    def pick(key):
+        return [x["text"].format(**sub) for x in t.get(key, []) if facts.get(x.get("when", "always"))]
+    return Technical(pick("siemens"), pick("customer"), pick("out_of_scope"))
+
+
+def build_draft(an, settings: dict | None = None, customer: str | None = None) -> PricingDraft:
+    from .readiness import finding_status
+    st = settings or {}
+    cust = (customer or st.get("customer") or "").strip() or "Müşteri"
+    confirm: list[tuple[str, str]] = []
+    products = _products(an, st, confirm)
+    facts = _facts(an, any(p.group.startswith("Lisans upgrade") for p in products))
+    eng = _engineering(an, facts, st, confirm)
+    tech = _technical(an, facts, cust)
+    for p in products:
+        if p.group == GROUP_HW:
+            tech.out_of_scope.append(f"{p.desc.split(' yerine')[0].replace('Mevcut ', '', 1)} değişimi (halef belirlenemedi) "
+                                     "teklife alınmamıştır.")
+    if facts["os_n"] or facts["as_n"]:
+        confirm.append(("PC yenileme", "Yenilenecek PC sayısı ve kapsamı (OS / ES) müşteriden teyit edilmeli; PC satırı eklenmedi."))
+    if any(p.group.startswith("Lisans upgrade") for p in products):
+        confirm.append(("Lisans: upgrade paketi / tam lisans", "Upgrade paketleri yazıldı. Mevcut lisans seri numaraları teyit "
+                        "edilemezse tam lisans gerekir (Engineering, OS RT PO, Client, Server Redundancy, F-Systems, Safety "
+                        "Matrix vb.); sipariş öncesi License Information / ALM ile doğrula."))
+    other: list[tuple[str, str, str, int | None, str]] = []
+    if any("Modbus TCP / Siemens add-on" in b.features for b in an.as_folders):
+        other.append(("Diğer", "Lisans Gereksinimi", "Modbus TCP / Siemens add-on lisansı teyit edilmedi; teklif riskine eklendi",
+                      None, "Block klasöründe Modbus TCP / Siemens add-on block'ları var; lisans durumu backup'tan okunamaz "
+                            + ", ".join(_fids(an, "LIB_MODBUS_TCP"))))
+        confirm.append(("Add-on lisansı", "Modbus TCP / Siemens add-on lisans durumunu müşteriden teyit et."))
+    risks = []
+    for f in an.findings:
+        s = finding_status(f)
+        if s in ("BLOCKER", "RİSK") and f.verified and f.fid:
+            first = re.split(r"(?<=[.!?])\s", f.detail.strip(), maxsplit=1)[0]
+            risks.append((f.fid, f.title, s, f.scope, first[:240]))
+    return PricingDraft(cust, products, eng, tech, confirm, risks, other)
+
+
+# ---------------------------------------------------------------------------
+# Şablonsuz taslak (xlsx.py)
+# ---------------------------------------------------------------------------
+def _basis_rows(d: PricingDraft) -> list[list]:
+    rows = [["Ürün", f"{p.mlfb or '-'} · {p.desc}", p.reason, ", ".join(p.finding_ids)] for p in d.products]
+    rows += [["Mühendislik", f"{e.type}: {e.desc}", "; ".join(x for x in (e.basis, e.note) if x) or "-",
+              ", ".join(e.finding_ids)] for e in d.engineering]
+    rows += [["Diğer Maliyetler", f"{t} / {p}: {x}", why, ""] for t, p, x, _q, why in d.other_costs]
+    return rows
+
+
+def _basis_sheets(wb, d: PricingDraft, extra: list[tuple[str, str]] | None = None) -> None:
+    wb.add("Dayanak", ["Bölüm", "Kalem", "Neden / dayanak", "Finding ID"], _basis_rows(d), widths=[14, 60, 70, 18])
+    risk = [[fid, title, status, scope, detail] for fid, title, status, scope, detail in d.risk_inputs]
+    wb.add("Risk girdileri", ["Finding ID", "Konu", "Durum", "Kapsam", "Bulgu"], risk, widths=[10, 34, 10, 20, 90])
+    wb.add("Teyit", ["Konu", "Aksiyon"], [list(x) for x in d.confirm + list(extra or [])], widths=[40, 100])
+
+
+def _project_rows(d: PricingDraft) -> list[list]:
+    rows = [["DI CS Project Team"], ["Project", f": {d.customer}"], ["SD or STR", ": "],
+            ["Position", "Item Group Number 1", "Product Description", "MLFB", "Qty", "Unit", "Exwork", "Delivery Time",
+             "Order Code", "Status 1", "Status 2", "Status 3"]]
+    for i, p in enumerate(d.products):
+        rows.append([(i + 1) * 10, p.group, p.desc, p.mlfb, p.qty if p.qty is not None else "", UNIT if p.qty is not None else ""])
+    return rows
+
+
+def _write_workbook(wb, path: Path) -> Path:
+    return wb.save(path)
+
+
+def write_draft(d: PricingDraft, out_path: Path, extra_confirm: list[tuple[str, str]] | None = None) -> Path:
+    from .xlsx import Workbook
+    wb = Workbook()
+    wb.add_sheet("Proje", _project_rows(d), header_rows={3}, freeze=4, widths=[10, 28, 70, 22, 8, 10, 10, 14, 12, 10, 10, 10])
+    wb.add("Mühendislik", ["Position", "Type", "Hours", "Description"],
+           [[f"{(i + 1) * 10:04d}", e.type, e.hours if e.hours is not None else "", e.desc] for i, e in enumerate(d.engineering)],
+           widths=[10, 16, 8, 60])
+    n = max(len(d.technical.siemens), len(d.technical.customer), len(d.technical.out_of_scope))
+
+    def g(lst, i):
+        return lst[i] if i < len(lst) else ""
+    wb.add("Teknik Açıklamalar", ["Sıra No", "Siemens'in Gerçekleştireceği İşlemler", f"{d.customer}'in Gerçekleştireceği İşlemler",
+                                 "Kapsam Dışı Faaliyetler"],
+           [[i + 1, g(d.technical.siemens, i), g(d.technical.customer, i), g(d.technical.out_of_scope, i)] for i in range(n)],
+           widths=[8, 70, 70, 70])
+    wb.add("Proje Teknik Çalışma", ["İş Adımları", "Müşteri İsteri", "Proje Ekibi - Yapılacak İşler", "Sorumlu Ekipler",
+                                   "Proje Ekibi Planlanan Saat"],
+           [[a, "", c, dd, ""] for a, c, dd in d.work_steps], widths=[44, 20, 50, 16, 14])
+    _basis_sheets(wb, d, extra_confirm)
+    return _write_workbook(wb, Path(out_path))
+
+
+def write_basis(d: PricingDraft, out_path: Path, extra: list[tuple[str, str]] | None = None) -> Path:
+    from .xlsx import Workbook
+    wb = Workbook()
+    _basis_sheets(wb, d, extra)
+    return _write_workbook(wb, Path(out_path))
+
+
+# ---------------------------------------------------------------------------
+# Şablon doldurma: sheet XML üzerinde yalnız hedef hücreler (ElementTree yok: ad alanı önekleri bozulmasın)
+# ---------------------------------------------------------------------------
+class TemplateError(ValueError):
+    pass
+
+
+_ROW_RE = re.compile(r"<row\b([^>]*?)(?:/>|>(.*?)</row>)", re.S)
+_CELL_RE = re.compile(r"<c\b([^>]*?)(?:/>|>(.*?)</c>)", re.S)
+_ATTR_RE = re.compile(r"([\w:]+)=\"([^\"]*)\"")
+_BAD_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _ci(letters: str) -> int:
+    n = 0
+    for ch in letters:
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _norm(s: str) -> str:
+    return unicodedata.normalize("NFC", unescape(s or "")).casefold().strip()
+
+
+class _Cell:
+    __slots__ = ("col", "n", "attrs", "inner", "raw")
+
+    def __init__(self, attrs: str, inner: str, raw: str):
+        a = dict(_ATTR_RE.findall(attrs))
+        m = re.fullmatch(r"([A-Z]+)(\d+)", a.get("r", ""))
+        if not m:
+            raise TemplateError("hücre adresi okunamadı")
+        self.col, self.n = m.group(1), int(m.group(2))
+        self.attrs, self.inner, self.raw = attrs, inner, raw
+
+
+class _Row:
+    def __init__(self, raw: str, attrs: str, body: str):
+        self.raw, self.attrs, self.body = raw, attrs, body
+        m = re.search(r"\br=\"(\d+)\"", attrs)
+        if not m:
+            raise TemplateError("satır numarası okunamadı")
+        self.n = int(m.group(1))
+        self._cells: list[_Cell] | None = None
+        self.dirty = False
+
+    @property
+    def cells(self) -> list[_Cell]:
+        if self._cells is None:
+            cells, pos = [], 0
+            for m in _CELL_RE.finditer(self.body):
+                if m.start() != pos:
+                    raise TemplateError("hücre yapısı okunamadı")
+                cells.append(_Cell(m.group(1), m.group(2) or "", m.group(0)))
+                pos = m.end()
+            if pos != len(self.body):
+                raise TemplateError("hücre yapısı okunamadı")
+            self._cells = cells
+        return self._cells
+
+    def render(self) -> str:
+        if not self.dirty:
+            return self.raw
+        attrs = re.sub(r"\sspans=\"[^\"]*\"", "", self.attrs)
+        return f"<row{attrs}>" + "".join(c.raw for c in self.cells) + "</row>"
+
+
+class _Sheet:
+    def __init__(self, xml: str, sst: list[str]):
+        self.sst = sst
+        m = re.search(r"<sheetData\s*/>", xml)
+        if m:
+            self.pre, self.post, inner = xml[:m.start()] + "<sheetData>", "</sheetData>" + xml[m.end():], ""
+        else:
+            m = re.search(r"<sheetData>(.*)</sheetData>", xml, re.S)
+            if not m:
+                raise TemplateError("sheetData bulunamadı")
+            self.pre, self.post, inner = xml[:m.start(1)], xml[m.end(1):], m.group(1)
+        rows, pos = [], 0
+        for r in _ROW_RE.finditer(inner):
+            if r.start() != pos:
+                raise TemplateError("satır yapısı okunamadı")
+            rows.append(_Row(r.group(0), r.group(1), r.group(2) or ""))
+            pos = r.end()
+        if pos != len(inner):
+            raise TemplateError("satır yapısı okunamadı")
+        self.rows = rows
+        self.dirty = False
+
+    # -- okuma
+    def row(self, n: int) -> _Row | None:
+        return next((r for r in self.rows if r.n == n), None)
+
+    @property
+    def last_row(self) -> int:
+        return max([r.n for r in self.rows] + [0])
+
+    def cell(self, col: str, n: int) -> _Cell | None:
+        r = self.row(n)
+        return next((c for c in r.cells if c.col == col), None) if r else None
+
+    def text(self, c: _Cell | None) -> str:
+        if c is None:
+            return ""
+        t = dict(_ATTR_RE.findall(c.attrs)).get("t", "")
+        if t == "inlineStr":
+            return unescape("".join(re.findall(r"<t[^>]*>([^<]*)</t>", c.inner)))
+        v = re.search(r"<v>([^<]*)</v>", c.inner)
+        if not v:
+            return ""
+        if t == "s":
+            try:
+                return self.sst[int(v.group(1))]
+            except (ValueError, IndexError):
+                return ""
+        return unescape(v.group(1))
+
+    @staticmethod
+    def has_formula(c: _Cell | None) -> bool:
+        return c is not None and "<f" in c.inner
+
+    def is_empty(self, col: str, n: int) -> bool:
+        c = self.cell(col, n)
+        return c is None or (not self.has_formula(c) and not self.text(c).strip())
+
+    def row_texts(self, n: int) -> dict[str, str]:
+        r = self.row(n)
+        return {c.col: self.text(c) for c in r.cells} if r else {}
+
+    # -- yazma (formül hücresi asla ezilmez)
+    def put(self, col: str, n: int, value) -> bool:
+        """value: str / int / float / None (None = hücreyi boşalt, stil kalır). Formül varsa yazmaz (False)."""
+        old = self.cell(col, n)
+        if self.has_formula(old):
+            return False
+        r = self.row(n)
+        if r is None:
+            r = _Row(f'<row r="{n}"></row>', f' r="{n}"', "")
+            r._cells = []
+            pos = next((i for i, x in enumerate(self.rows) if x.n > n), len(self.rows))
+            self.rows.insert(pos, r)
+        s = ""
+        if old is not None:
+            sm = re.search(r"\bs=\"(\d+)\"", old.attrs)
+            s = f' s="{sm.group(1)}"' if sm else ""
+        ref = f"{col}{n}"
+        if value is None or value == "":
+            raw = f'<c r="{ref}"{s}/>'
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            raw = f'<c r="{ref}"{s}><v>{value}</v></c>'
+        else:
+            raw = (f'<c r="{ref}"{s} t="inlineStr"><is><t xml:space="preserve">'
+                   f'{escape(_BAD_XML.sub("", str(value))[:32000])}</t></is></c>')
+        m = _CELL_RE.fullmatch(raw)
+        new = _Cell(m.group(1), m.group(2) or "", raw)
+        cells = r.cells
+        if old is not None:
+            cells[cells.index(old)] = new
+        else:
+            pos = next((i for i, c in enumerate(cells) if _ci(c.col) > _ci(col)), len(cells))
+            cells.insert(pos, new)
+        r.dirty = True
+        self.dirty = True
+        return True
+
+    def xml(self) -> str:
+        return self.pre + "".join(r.render() for r in self.rows) + self.post
+
+
+class _Book:
+    def __init__(self, z: zipfile.ZipFile):
+        self.z = z
+        try:
+            self.wb = z.read("xl/workbook.xml").decode("utf-8")
+            rels = z.read("xl/_rels/workbook.xml.rels").decode("utf-8")
+        except KeyError as e:
+            raise TemplateError(f"xlsx yapısı okunamadı ({e})") from e
+        targets = {}
+        for m in re.finditer(r"<Relationship\b([^>]*?)/?>", rels):
+            a = dict(_ATTR_RE.findall(m.group(1)))
+            if "Id" in a and "Target" in a:
+                targets[a["Id"]] = a["Target"]
+        self.sheets: list[dict] = []
+        for m in re.finditer(r"<sheet\b([^>]*?)/?>", self.wb):
+            a = dict(_ATTR_RE.findall(m.group(1)))
+            t = targets.get(a.get("r:id", ""), "")
+            if not t:
+                continue
+            path = t.lstrip("/") if t.startswith("/") else "xl/" + t
+            self.sheets.append({"name": unescape(a.get("name", "")), "path": path,
+                                "hidden": a.get("state", "") in ("hidden", "veryHidden")})
+        self.sst: list[str] = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            x = z.read("xl/sharedStrings.xml").decode("utf-8")
+            for si in re.findall(r"<si\b[^>]*>(.*?)</si>", x, re.S):
+                si = re.sub(r"<rPh\b.*?</rPh>", "", si, flags=re.S)
+                self.sst.append(unescape("".join(re.findall(r"<t[^>]*>([^<]*)</t>", si))))
+        self.loaded: dict[str, _Sheet] = {}
+
+    def find(self, *needles: str, hidden_ok: bool = False) -> dict | None:
+        for s in self.sheets:
+            if _norm(s["name"]) in FORBIDDEN_SHEETS or (s["hidden"] and not hidden_ok):
+                continue
+            if any(n in _norm(s["name"]) for n in needles):
+                return s
+        return None
+
+    def named(self, name: str) -> dict | None:
+        for s in self.sheets:
+            if _norm(s["name"]) == _norm(name) and _norm(s["name"]) not in FORBIDDEN_SHEETS and not s["hidden"]:
+                return s
+        return None
+
+    def sheet(self, entry: dict) -> _Sheet:
+        if entry["path"] not in self.loaded:
+            self.loaded[entry["path"]] = _Sheet(self.z.read(entry["path"]).decode("utf-8"), self.sst)
+        return self.loaded[entry["path"]]
+
+
+@dataclass
+class FillResult:
+    out: Path
+    warnings: list[str] = field(default_factory=list)
+    written: dict = field(default_factory=dict)
+    leftover: list[str] = field(default_factory=list)
+
+
+_FREF = re.compile(r"(?:'([^']+)'|([^\W\d][\w ]*))!\$?([A-Z]{1,3})\$?(\d+)")
+
+
+def _formula_ref(sh: _Sheet, c: _Cell | None) -> tuple[str, str, int] | None:
+    """`=IF(Proje!D5<>0,Proje!D5,"")` veya `=Proje!G5` -> ('Proje', 'D', 5); başka biçim / paylaşımlı formül -> None."""
+    if c is None:
+        return None
+    f = re.search(r"<f(?:\s[^>]*)?>(.*?)</f>", c.inner, re.S)
+    if not f:
+        return None
+    text = unescape(f.group(1)).replace(" ", "")
+    refs = {(m.group(1) or m.group(2), m.group(3), int(m.group(4))) for m in _FREF.finditer(text)}
+    if len(refs) != 1:
+        return None
+    pat = _FREF.sub("R", text).lstrip("=")
+    if pat not in ("R", 'IF(R<>0,R,"")'):
+        return None
+    return next(iter(refs))
+
+
+def _header(sh: _Sheet, wanted: dict[str, tuple[str, ...]], max_row: int = 12) -> tuple[int, dict[str, str]] | None:
+    """Başlık satırını metinden bul: wanted = {anahtar: (tam eşleşme / ön ek ...)}. İlk 'anahtar' zorunlu sayılır."""
+    for r in sh.rows:
+        if r.n > max_row:
+            break
+        cols: dict[str, str] = {}
+        for c in r.cells:
+            t = _norm(sh.text(c))
+            if not t:
+                continue
+            for key, pats in wanted.items():
+                if key not in cols and any(t == p or t.startswith(p) for p in pats):
+                    cols[key] = c.col
+        first = next(iter(wanted))
+        if first in cols and len(cols) >= 2:
+            return r.n, cols
+    return None
+
+
+class _Fill:
+    def __init__(self, d: PricingDraft, book: _Book, res: FillResult):
+        self.d, self.b, self.res = d, book, res
+
+    def warn(self, msg: str) -> None:
+        self.res.warnings.append(msg)
+
+    # ---- ürünler
+    def products(self) -> None:
+        ent = self.b.find("ürün listesi", "urun listesi", "parts list")
+        if not ent:
+            self.warn("Şablonda 'Ürün Listesi' sayfası bulunamadı: ürünler yazılmadı.")
+            self.res.leftover += [f"{p.mlfb or '-'} · {p.desc}" for p in self.d.products]
+            return
+        ps = self.b.sheet(ent)
+        cand = [r.n for r in ps.rows if r.n >= 2 and (not ps.is_empty("A", r.n) or ps.has_formula(ps.cell("A", r.n)))]
+        proj, pcols, hdr_row = None, {}, 0
+        probe = next((n for n in cand if ps.has_formula(ps.cell("B", n))), None)
+        mode = "direct"
+        if probe is not None:
+            ref = _formula_ref(ps, ps.cell("B", probe))
+            tgt = self.b.named(ref[0]) if ref else None
+            if not tgt:
+                self.warn("Ürün Listesi B sütunu formül ama başka sayfaya bağlantısı çözülemedi: ürünler yazılmadı.")
+                self.res.leftover += [f"{p.mlfb or '-'} · {p.desc}" for p in self.d.products]
+                return
+            proj = self.b.sheet(tgt)
+            h = _header(proj, {"mlfb": ("mlfb",), "qty": ("qty", "adet", "miktar"),
+                               "desc": ("product description", "description", "ürün açıklaması", "açıklama"),
+                               "group": ("item group",), "unit": ("unit", "birim")})
+            if not h:
+                self.warn(f"'{tgt['name']}' sayfasında başlık satırı (MLFB / Qty) bulunamadı: ürünler yazılmadı.")
+                self.res.leftover += [f"{p.mlfb or '-'} · {p.desc}" for p in self.d.products]
+                return
+            hdr_row, pcols = h
+            mode = "proje"
+        todo = list(self.d.products)
+        written = 0
+        for n in cand:
+            if not todo:
+                break
+            if not ps.is_empty("D", n) and not ps.has_formula(ps.cell("D", n)):
+                continue
+            if ps.has_formula(ps.cell("D", n)):
+                d_ok = False
+            else:
+                d_ok = True
+            p = todo[0]
+            if mode == "direct":
+                if not (ps.is_empty("B", n) and ps.is_empty("C", n) and d_ok):
+                    continue
+                ps.put("B", n, p.mlfb or None)
+                if p.qty is not None:
+                    ps.put("C", n, p.qty)
+                ps.put("D", n, p.desc)
+            else:
+                rb, rc = _formula_ref(ps, ps.cell("B", n)), _formula_ref(ps, ps.cell("C", n))
+                if not rb or not rc or rb[2] != rc[2] or rb[0] != rc[0] or rb[1] != pcols["mlfb"] or rc[1] != pcols["qty"] \
+                        or rb[2] <= hdr_row:
+                    continue
+                pn = rb[2]
+                if not (proj.is_empty(pcols["mlfb"], pn) and proj.is_empty(pcols["qty"], pn)
+                        and (("desc" not in pcols) or proj.is_empty(pcols["desc"], pn))) or not d_ok:
+                    continue
+                if p.mlfb:
+                    proj.put(pcols["mlfb"], pn, p.mlfb)
+                if p.qty is not None:
+                    proj.put(pcols["qty"], pn, p.qty)
+                    if "unit" in pcols:
+                        proj.put(pcols["unit"], pn, UNIT)
+                if "desc" in pcols:
+                    proj.put(pcols["desc"], pn, p.desc)
+                if "group" in pcols and p.group:
+                    proj.put(pcols["group"], pn, p.group)
+                ps.put("D", n, p.desc)
+            todo.pop(0)
+            written += 1
+        self.res.written["ürün"] = written
+        if todo:
+            self.warn(f"Ürün Listesi'nde {len(todo)} ürün için boş satır kalmadı: Dayanak dosyasında listelendi.")
+            self.res.leftover += [f"{p.mlfb or '-'} · {p.desc}" for p in todo]
+        if mode == "proje":
+            self.warn_ref(ps)
+
+    def warn_ref(self, _ps) -> None:
+        pass
+
+    # ---- mühendislik
+    def engineering(self) -> None:
+        ent = self.b.find("mühendislik", "muhendislik")
+        if not ent:
+            self.warn("Şablonda 'Mühendislik' sayfası bulunamadı: aktiviteler yazılmadı.")
+            self.res.leftover += [f"{e.type}: {e.desc}" for e in self.d.engineering]
+            return
+        sh = self.b.sheet(ent)
+        h = _header(sh, {"type": ("type",), "hours": ("hours",), "desc": ("description", "text", "açıklama")}, 3)
+        cols = h[1] if h else {}
+        ct, ch, cd = cols.get("type", "B"), cols.get("hours", "C"), cols.get("desc", "D")
+        limit = 11
+        for r in sh.rows:
+            if r.n >= 2 and any(_norm(t).startswith("total") for col, t in sh.row_texts(r.n).items() if col in "ABCDE"):
+                limit = r.n - 1
+                break
+
+        def num0(s: str) -> bool:
+            try:
+                return float(s) == 0
+            except ValueError:
+                return not s.strip()
+
+        def free(n: int) -> bool:
+            if any(sh.has_formula(sh.cell(c, n)) for c in (ct, ch, cd)):
+                return False
+            return num0(sh.text(sh.cell(ch, n)))
+        rows = [n for n in range(2, limit + 1) if free(n)]
+        todo = list(self.d.engineering)
+        used = 0
+        for n in rows:
+            if not todo:
+                break
+            e = todo.pop(0)
+            sh.put(ct, n, e.type)
+            sh.put(ch, n, e.hours)           # None = boş (şablon varsayılanı 0 temizlenir)
+            sh.put(cd, n, e.desc)
+            used += 1
+        for n in rows[used:]:               # kullanılmayan varsayılan satırlar: örnek metin / kişi adı temizlenir
+            if not sh.is_empty(cd, n) or not sh.is_empty(ct, n) or sh.text(sh.cell(ch, n)).strip():
+                sh.put(cd, n, None)
+                sh.put(ct, n, "Other Type")
+                sh.put(ch, n, None)
+        self.res.written["mühendislik"] = used
+        if todo:
+            self.warn(f"Mühendislik tablosunda {len(todo)} aktivite için satır kalmadı: Dayanak dosyasında listelendi.")
+            self.res.leftover += [f"{e.type}: {e.desc}" for e in todo]
+
+    # ---- teknik açıklamalar / teklif kapsamı
+    def technical(self) -> None:
+        t = self.d.technical
+        ent = self.b.find("teknik açıklamalar", "teknik aciklamalar")
+        if ent:
+            self._technical_cols(ent, t)
+            return
+        ent = self.b.find("teklif kapsamı", "teklif kapsami")
+        if ent:
+            items = list(t.siemens) + [f"Müşteri: {x}" for x in t.customer] + [f"Kapsam dışı: {x}" for x in t.out_of_scope]
+            sh = self.b.sheet(ent)
+            numbered = [r.n for r in sh.rows if r.n >= 2 and not sh.is_empty("A", r.n)]
+            rows = [n for n in (numbered or range(2, sh.last_row + 1)) if sh.is_empty("B", n)]
+            k = 0
+            for n in rows:
+                if k >= len(items):
+                    break
+                sh.put("B", n, items[k])
+                if sh.is_empty("A", n):
+                    sh.put("A", n, k + 1)
+                k += 1
+            self.res.written["teknik"] = k
+            if k < len(items):
+                self.warn(f"'Teklif Kapsamı' sayfasında {len(items) - k} madde için satır kalmadı: Dayanak dosyasında listelendi.")
+                self.res.leftover += items[k:]
+            return
+        self.warn("Şablonda 'Teknik Açıklamalar' / 'Teklif Kapsamı' sayfası bulunamadı: teknik açıklamalar yazılmadı.")
+        self.res.leftover += t.siemens + t.customer + t.out_of_scope
+
+    def _technical_cols(self, ent: dict, t: Technical) -> None:
+        sh = self.b.sheet(ent)
+        h = _header(sh, {"no": ("sıra no", "sira no"), "siemens": ("siemens",), "customer": ("müşteri", "musteri"),
+                         "oos": ("kapsam dışı", "kapsam disi")}, 10)
+        hdr, cols = h if h else (3, {})
+        # müşteri sütunu başlığı firma adıyla da başlayabilir: 'Gerçekleştireceği' içeren ve Siemens olmayan ilk başlık
+        if "customer" not in cols:
+            for c in sh.row(hdr).cells if sh.row(hdr) else []:
+                if "gerçekleştireceği" in _norm(sh.text(c)) and c.col != cols.get("siemens"):
+                    cols["customer"] = c.col
+                    break
+        cs, cc, co = cols.get("siemens", "B"), cols.get("customer", "D"), cols.get("oos")
+        lists = [(cs, t.siemens), (cc, t.customer)] + ([(co, t.out_of_scope)] if co else [])
+        n_items = max(len(x) for _, x in lists)
+        i = 0
+        used_cols = [c for c, _ in lists]
+        for r in range(hdr + 1, sh.last_row + 1):
+            if i >= n_items:
+                break
+            if not all(sh.is_empty(c, r) for c in used_cols):
+                continue
+            for c, lst in lists:
+                if i < len(lst):
+                    sh.put(c, r, lst[i])
+            if sh.is_empty(cols.get("no", "A"), r):
+                sh.put(cols.get("no", "A"), r, i + 1)
+            i += 1
+        self.res.written["teknik"] = i
+        if i < n_items:
+            rest = [x for _, lst in lists for x in lst[i:]]
+            self.warn(f"'Teknik Açıklamalar' sayfasında {n_items - i} satır için yer kalmadı: Dayanak dosyasında listelendi.")
+            self.res.leftover += rest
+        if not co and t.out_of_scope:
+            self.warn("Şablonda 'Kapsam Dışı Faaliyetler' sütunu yok: kapsam dışı maddeler Dayanak dosyasında.")
+            self.res.leftover += [f"Kapsam dışı: {x}" for x in t.out_of_scope]
+
+    # ---- Proje Teknik Çalışma (gizli olabilir; gizli kalır)
+    def work_steps(self) -> None:
+        ent = self.b.find("proje teknik çalışma", "proje teknik calisma", hidden_ok=True)
+        if not ent:
+            return
+        sh = self.b.sheet(ent)
+        h = _header(sh, {"step": ("iş adımları", "is adimlari"), "work": ("proje ekibi - yapılacak", "proje ekibi"),
+                         "who": ("sorumlu",)}, 12)
+        if not h:
+            return
+        hdr, cols = h
+        if "work" not in cols or "who" not in cols:
+            return
+        steps = self.d.work_steps
+        k = 0
+        for r in range(hdr + 1, sh.last_row + 1):
+            if k >= len(steps):
+                break
+            if not all(sh.is_empty(cols[x], r) for x in ("step", "work", "who")):
+                continue
+            a, c, d = steps[k]
+            sh.put(cols["step"], r, a)
+            sh.put(cols["work"], r, c)
+            sh.put(cols["who"], r, d)
+            k += 1
+        self.res.written["iş adımı"] = k
+        if k < len(steps):
+            self.warn(f"'Proje Teknik Çalışma' sayfasında {len(steps) - k} iş adımı için satır kalmadı.")
+
+    def check_ref_errors(self) -> None:
+        ent = self.b.find("teklif")
+        if not ent or _norm(ent["name"]) != "teklif":
+            return
+        x = self.b.z.read(ent["path"]).decode("utf-8", "replace")
+        if re.search(r"<f[^>]*>[^<]*#REF![^<]*</f>", x):
+            self.warn("Şablonda #REF! formül var (Teklif sayfası): şablon hatası, düzeltilmedi.")
+
+
+def _set_full_calc(wb: str) -> str:
+    m = re.search(r"<calcPr\b([^>]*?)(/?)>", wb)
+    if m:
+        attrs = re.sub(r"\sfullCalcOnLoad=\"[^\"]*\"", "", m.group(1))
+        return wb[:m.start()] + f'<calcPr{attrs} fullCalcOnLoad="1"{m.group(2)}>' + wb[m.end():]
+    tag = '<calcPr fullCalcOnLoad="1"/>'
+    for anchor in ("<extLst", "</workbook>"):
+        i = wb.find(anchor)
+        if i >= 0:
+            return wb[:i] + tag + wb[i:]
+    return wb
+
+
+def fill_template(d: PricingDraft, template: Path, out_path: Path) -> FillResult:
+    """Boş fiyatlama şablonunu doldurur. Yazılanlar: ürünler (Proje sayfası ya da Ürün Listesi B/C/D), Mühendislik B/C/D,
+    Teknik Açıklamalar B/D/F (yoksa Teklif Kapsamı B), Proje Teknik Çalışma A/C/D. Fiyat sütunlarına, formüllere, gizli
+    sayfalara dokunulmaz; geri kalan tüm zip girdileri byte-byte aynı kalır."""
+    template, out_path = Path(template), Path(out_path)
+    res = FillResult(out_path)
+    try:
+        zin = zipfile.ZipFile(template)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise TemplateError(f"Şablon açılamadı: {e}") from e
+    with zin:
+        book = _Book(zin)
+        f = _Fill(d, book, res)
+        for step in (f.products, f.engineering, f.technical, f.work_steps, f.check_ref_errors):
+            step()
+        changed = {s_path: sh.xml() for s_path, sh in book.loaded.items() if sh.dirty}
+        changed["xl/workbook.xml"] = _set_full_calc(book.wb)
+        tmp = out_path.with_name(out_path.name + ".tmp")
+        with zipfile.ZipFile(tmp, "w") as zout:
+            for info in zin.infolist():
+                data = changed[info.filename].encode("utf-8") if info.filename in changed else zin.read(info.filename)
+                ni = copy.copy(info)
+                zout.writestr(ni, data, compress_type=info.compress_type)
+        tmp.replace(out_path)
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Çıktılar (cli.run ve `fiyatlama` alt komutu)
+# ---------------------------------------------------------------------------
+def write_outputs(an, out_dir: Path, settings: dict | None = None, customer: str | None = None,
+                  template: Path | None = None, log=print) -> list[Path]:
+    """fiyatlama_taslak.xlsx her zaman; şablon (parametre ya da ayar `fiyatlama_sablon`) varsa fiyatlama.xlsx (doldurulmuş
+    şablon) + fiyatlama_dayanak.xlsx (Dayanak, Risk girdileri, Teyit). Şablon hatası taslağı engellemez."""
+    st = settings or {}
+    out_dir = Path(out_dir)
+    d = build_draft(an, st, customer)
+    paths: list[Path] = []
+    tpl = Path(template) if template else (Path(st["fiyatlama_sablon"]) if st.get("fiyatlama_sablon") else None)
+    extra: list[tuple[str, str]] = []
+    fill_res = None
+    if tpl is not None:
+        if not tpl.is_file():
+            log(f"UYARI: fiyatlama şablonu bulunamadı: {tpl.name}")
+        else:
+            try:
+                fill_res = fill_template(d, tpl, out_dir / "fiyatlama.xlsx")
+                paths.append(fill_res.out)
+                extra = [("Şablon", w) for w in fill_res.warnings] + [("Şablonda yer bulunamadı", x) for x in fill_res.leftover]
+                log(f"Fiyatlama (şablon doldurulmuş, fiyat yok): {fill_res.out}")
+                paths.append(write_basis(d, out_dir / "fiyatlama_dayanak.xlsx", extra))
+            except (TemplateError, OSError, zipfile.BadZipFile) as e:
+                log(f"UYARI: fiyatlama şablonu doldurulamadı ({type(e).__name__}: {e}); taslak şablonsuz yazıldı.")
+                extra = [("Şablon", f"doldurulamadı: {e}")]
+    p = write_draft(d, out_dir / "fiyatlama_taslak.xlsx", extra)
+    paths.insert(0, p)
+    log(f"Fiyatlama taslağı (fiyat yok): {p}")
+    return paths
+
+
+def run_pricing(source: Path, out_dir: Path, template: Path | None, customer: str | None, log=print) -> list[Path]:
+    """`python -m pcs7_analyzer fiyatlama <backup|zip> --template <xlsx>`: yalnız analiz + fiyatlama çıktıları."""
+    from . import settings
+    from .analyze import ManualInputs, analyze_source
+    from .source import open_source
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open_source(Path(source), log) as src:
+        src.label = str(src.label).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        an = analyze_source(src, "V10.0SP2", None, log, ManualInputs(), None)
+    return write_outputs(an, out_dir, settings.load(), customer, template, log)
