@@ -254,6 +254,7 @@ def parse_many(files: list[tuple[str, bytes]]) -> InstalledSoftware:
     out = InstalledSoftware()
     encs = []
     for n, (rel, data) in enumerate(files, 1):
+        rel = rel.replace("\\", "/").rsplit("/", 1)[-1]      # sadece dosya adı: klasör yolunda PC / müşteri adı olabilir
         one = parse(data, rel)
         label = f"PC-{n}"
         for it in one.items:
@@ -266,6 +267,6 @@ def parse_many(files: list[tuple[str, bytes]]) -> InstalledSoftware:
         encs.append(one.encoding)
         if not out.header:
             out.header = one.header
-    out.source_file = ", ".join(rel for rel, _ in files)
+    out.source_file = ", ".join(rel.replace("\\", "/").rsplit("/", 1)[-1] for rel, _ in files)
     out.encoding = ", ".join(sorted(set(encs)))
     return out

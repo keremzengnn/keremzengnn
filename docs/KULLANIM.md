@@ -13,6 +13,7 @@
 - **Sadece envanter:** değerlendirme yapmadan mevcut durumu (versiyon, library, hardware, OS) Excel'e döker.
 - **Karşılaştır:** iki backup'ı karşılaştırır (saha ↔ ES, eski ↔ yeni).
 - **Paketle:** analiz için gereken dosyaları küçük bir zip'e toplar.
+- **Release kontrolü (geliştirici):** `python -m pcs7_analyzer release-check` sürüm (`__version__` = pyproject), CHANGELOG ilk başlığı ve demo analiz + QA (0 HATA) kontrolünü yapar; başarısızsa çıkış kodu 1. Backup + `--expected` verilirse `expected_local.json` regresyonu çalışır.
 
 ## 4. Teyit edilecek noktalar
 Raporda ana tablo yalnızca dosyadan doğrulanan bulguları içerir. Backup'tan kesin sonuç çıkarılamayan konular

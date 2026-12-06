@@ -12,6 +12,7 @@ Kaynağa asla yazılmaz: çıktı klasörü kaynak klasörün içindeyse reddedi
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import webbrowser
@@ -105,6 +106,12 @@ def _tee_log(log, path: Path):
     return tee
 
 
+def leaf_name(p) -> str:
+    """Kullanıcı çıktısında backup yolu yerine sadece klasör / zip adı (mutlak yol sızmaz)."""
+    s = str(p).replace("\\", "/").rstrip("/")
+    return s.rsplit("/", 1)[-1] or str(p)
+
+
 def _index(out_dir: Path, source: Path, mode: str, log) -> Path | None:
     """index.html (giriş sayfası) yazar; hata raporları engellemez."""
     try:
@@ -160,7 +167,10 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
     if inventory:
         from .inventory import build_inventory, write_outputs
         from .index_page import write_inventory_summary
-        inv = build_inventory(source, log)
+        from .inventory import build_inventory_source
+        with open_source(source, log) as src:
+            src.label = leaf_name(src.label)          # çıktılarda mutlak yol yok
+            inv = build_inventory_source(src, log)
         p = write_outputs(inv, out_dir)
         write_inventory_summary(inv, out_dir)
         log(f"Envanter: {out_dir / 'envanter.xlsx'}")
@@ -182,9 +192,15 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
                       customer=customer or "")
     from .analyze import ManualInputs
     with open_source(source, log) as src:
+        src.label = leaf_name(src.label)              # çıktılarda mutlak yol yok (analiz içinde tam path kalır)
         an = analyze_source(src, target, released, log, manual if manual is not None else ManualInputs(), exports)
         from .report_ir import input_hash
         src_hash = input_hash(src.entries)
+        for attr in ("installed_sw_files",):          # yazılan rapor.json'da yalnız dosya adı (yolda PC / müşteri adı olabilir)
+            try:
+                setattr(an.discovery, attr, [leaf_name(x) for x in getattr(an.discovery, attr, [])])
+            except Exception:  # noqa: BLE001
+                pass
         if with_inventory:
             log("Envanter (mevcut durum)...")
             try:
@@ -335,6 +351,11 @@ def _sub_main(argv: list[str]) -> int:
         from .kb import main as kb_main
         return kb_main(rest)
     if cmd == "release-check":
+        # Argümansız (ve PCS7_TEST_PROJECT yok) veya --self: sürüm + CHANGELOG + demo QA öz-kontrolü.
+        # Backup / --expected verilirse eski davranış (expected_local.json regresyonu).
+        if rest == ["--self"] or (not rest and not os.environ.get("PCS7_TEST_PROJECT")):
+            from .release_selfcheck import main as self_main
+            return self_main()
         from .release_check import main as rc_main
         return rc_main(rest)
     if cmd == "learn":
@@ -372,7 +393,7 @@ def _sub_main(argv: list[str]) -> int:
         out = a.out_dir or default_out_dir(Path(f"{a.a.stem}_vs_{a.b.stem}"))
         res = compare(a.a, a.b, log)
         p = write_outputs(res, out)
-        _index(out, Path(f"{a.a} ↔ {a.b}"), "compare", log)
+        _index(out, Path(f"{leaf_name(a.a)} ↔ {leaf_name(a.b)}"), "compare", log)
     else:
         if not a.source.exists():
             ap.error(f"bulunamadı: {a.source}")

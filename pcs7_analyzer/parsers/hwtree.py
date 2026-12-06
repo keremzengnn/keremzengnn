@@ -346,7 +346,8 @@ def _build_project(src, prefix, dirs, index, codes, station_types, station_names
             warned_typ.add(typ)
             _unk(unknown, o["_rel"], "OBJTYP katalogda yok", "OBJTYP", typ)
         elif cext and _MLFB.match(cext.upper()) and not mlfb:      # sentetik / eski biçim: ÇIKARIM
-            mlfb, msrc = cext, "cexttype"
+            # Katalogla doğrulanmadı: MLFB alanına (envanter / Released kontrolü) girmez, yalnız teyit notu olur.
+            confirm = confirm or f"MLFB yalnız CEXTTYPE'tan okundu, katalogla doğrulanmadı ({cext})"
         # slave sıra no / adres
         slave = substatn if subsys in ("DP", "PN") and substatn is not None and substatn >= 0 else None
         rack_no = substatn if subsys == "central" and substatn is not None and substatn >= 0 else None

@@ -427,6 +427,12 @@ def roadmap_rows(an, phases: list[Phase] | None = None) -> list[list[str]]:
 # render
 # ---------------------------------------------------------------------------
 
+def _leaf(s) -> str:
+    """Kaynak etiketinde mutlak yol yerine sadece klasör / zip adı."""
+    x = str(s or "").strip().replace("\\", "/").rstrip("/")
+    return x.rsplit("/", 1)[-1] or x
+
+
 def _title(an) -> str:
     fam = an.pcs7_family or "mevcut sürüm"
     return f"Upgrade yol haritası {fam} → {an.target.replace('SP', ' SP')}"
@@ -436,7 +442,7 @@ def render_markdown(an, phases: list[Phase] | None = None) -> str:
     phases = phases if phases is not None else build_roadmap(an)
     cell = lambda s: str(s).replace("|", "\\|").replace("\n", " ")  # noqa: E731
     lines = [f"# {_title(an)}", "",
-             f"Proje: {an.project_name} · Kaynak: {an.source}",
+             f"Proje: {an.project_name} · Kaynak: {_leaf(an.source)}",
              "",
              "Her adım bir bulgudan (Finding ID, ayrıntı: rapor / Excel 'Bulgular') veya manual kuralından gelir. "
              f"'{INTERNAL}' kaynaklı adımlar standart iş akışıdır.", ""]
@@ -535,7 +541,7 @@ def render_html(an, phases: list[Phase] | None = None, meta=None) -> str:
 <body>
 <header><div class="topline">{e(customer)} &nbsp;|&nbsp; SIMATIC PCS 7</div>
 <h1>{e(_title(an))}</h1>
-<div class="sub">Analiz sonucundan üretilen sıralı upgrade yolu · Kaynak: {e(an.source)}</div></header>
+<div class="sub">Analiz sonucundan üretilen sıralı upgrade yolu · Kaynak: {e(_leaf(an.source))}</div></header>
 <nav>{toc}</nav>
 <main>{''.join(body)}</main>
 <footer>{e(classification)} · pcs7_analyzer {e(getattr(an, 'tool_version', ''))} · Otomatik üretilmiştir.</footer>

@@ -87,7 +87,7 @@ def write_inventory_summary(inv, out_dir: Path) -> Path | None:
                    "folders_sure": sum(1 for p in paths if p in fa and "ÇIKARIM" not in str(fa[p])),
                    "folders_total": len(paths), "confirm": len(getattr(inv, "confirm", []) or []),
                    "warnings": len(getattr(inv, "warnings", []) or [])}
-        data = {"source": str(getattr(inv, "source", "")), "created": str(getattr(inv, "created", "")),
+        data = {"source": _leaf(getattr(inv, "source", "")), "created": str(getattr(inv, "created", "")),
                 "quality": quality,
                 "n_files": getattr(d, "n_files", None), "total_bytes": getattr(d, "total_bytes", None),
                 "current_state": rows, "warnings": len(getattr(inv, "warnings", []) or []),
@@ -209,7 +209,21 @@ def confirm_count(out_dir: Path) -> int:
     return n
 
 
+def _leaf(s) -> str:
+    """Mutlak yol yerine sadece klasör / zip adı ('A ↔ B' karşılaştırma etiketinde her iki taraf ayrı)."""
+    def one(x: str) -> str:
+        x = x.strip().replace("\\", "/").rstrip("/")
+        return x.rsplit("/", 1)[-1] or x
+    return " ↔ ".join(one(p) for p in str(s or "").split(" ↔ "))
+
+
 def _source_info(out_dir: Path, source) -> dict:
+    info = _source_info_raw(out_dir, source)
+    info["source"] = _leaf(info["source"])
+    return info
+
+
+def _source_info_raw(out_dir: Path, source) -> dict:
     rep = _load(out_dir / "rapor.json")
     inv = _load(out_dir / INV_SUMMARY)
     info = {"source": str(source or ""), "date": "", "size": ""}
@@ -290,7 +304,7 @@ def render(out_dir: Path, source=None, mode: str = "analysis") -> str:
              f"<tr><th>Kaynak</th><td>{e(info['source']) or '-'}</td></tr>",
              f"<tr><th>Tarih</th><td>{e(info['date'])}</td></tr>",
              f"<tr><th>Boyut</th><td>{e(info['size']) or '-'}</td></tr>",
-             f"<tr><th>Çıktı klasörü</th><td>{e(str(out_dir.resolve()))}</td></tr>",
+             f"<tr><th>Çıktı klasörü</th><td>{e(out_dir.resolve().name)}</td></tr>",
              "</tbody></table>",
              "<p class=\"note\">Backup sadece okundu; hiçbir dosyası değiştirilmedi ve hiçbir yere gönderilmedi. "
              "Bu klasördeki dosyalar müşteri verisi içerir (\"Geliştiriciye gönder\" grubu hariç).</p></section>"]

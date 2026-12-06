@@ -147,3 +147,20 @@ def test_hw_codes_file_is_consistent():
             assert isinstance(e["confirmed"], bool)
             if e["confirmed"] and sec in ("station_types", "slave_objtypes"):
                 assert e.get("evidence")                           # cfg ile doğrulanmayan kod confirmed=true olamaz
+
+
+def test_cexttype_only_mlfb_is_not_evidence(tmp_path):
+    """Katalogla doğrulanmayan (yalnız CEXTTYPE'tan gelen) MLFB düğümün MLFB alanına / envantere girmez: low + teyit notu."""
+    from pcs7_analyzer._vendor import dbfread
+    from pcs7_analyzer._dbfwriter import HWT_HOBJECT
+    write_hw_tree_project(tmp_path / "Proj", with_catalog=False)
+    for f in (tmp_path / "Proj" / "hOmSave7").rglob("HOBJECT1.DBF"):
+        rows = [{k.upper(): v for k, v in r.items()} for r in dbfread.DBF(str(f), encoding="latin1")]
+        for r in rows:
+            if r["OBJLEVEL"] == 2 and not r["CEXTTYPE"]:     # modül düğümlerine MLFB benzeri CEXTTYPE yaz
+                r["CEXTTYPE"] = "6ES7 410-5HX08-0AB0"
+        write_dbf(f, HWT_HOBJECT, rows, memo=None)
+    with FolderSource(tmp_path) as src:
+        nodes = build_hw_tree(src, UnknownRecorder())
+    hit = [n for n in nodes if "CEXTTYPE'tan" in (n.confirm or "")]
+    assert hit and all(n.confidence == "low" and not n.mlfb and n.mlfb_src == "" for n in hit)
