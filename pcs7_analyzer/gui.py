@@ -248,6 +248,8 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     col_btn.pack(side="left", padx=6)
     cmp_btn = ttk.Button(obtn, text="Karşılaştır (B seç)…")
     cmp_btn.pack(side="left")
+    tkl_btn = ttk.Button(obtn, text="Teklif Excel'ini doldur…")
+    tkl_btn.pack(side="left", padx=6)
     kb_btn = ttk.Button(obtn, text="Siemens doküman arşivi (KB) oluştur…")
     kb_btn.pack(side="left", padx=6)
     dig_btn = ttk.Button(obtn, text="Doküman özeti çıkar (geliştiriciye)")
@@ -314,7 +316,7 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
 
     q: queue.Queue = queue.Queue()
     result = {"path": None, "out": None}
-    busy_btns = (run_btn, inv_btn, col_btn, cmp_btn, kb_btn)
+    busy_btns = (run_btn, inv_btn, col_btn, cmp_btn, kb_btn, tkl_btn)
 
     def log(msg):
         q.put(("log", str(msg)))
@@ -358,6 +360,13 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
                     rc = kb_main(["digest", "-o", str(out / "kb_ozet.md")])
                 w.flush()
                 q.put(("digest_done", rc))
+                return
+            if job == "teklif":
+                from .pricing import run_pricing
+                out = default_out_dir(Path(src), out_root())
+                q.put(("out", out))
+                files = run_pricing(Path(src), out, Path(b) if b else None, cust_var.get().strip() or None, log)
+                q.put(("done", files[0]))
                 return
             if job == "compare":
                 from .cli import _index
@@ -489,6 +498,18 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
         if b:
             start("compare", b)
 
+    def start_teklif():
+        if not src_var.get().strip():
+            messagebox.showwarning("Backup", "Önce backup'ı (yukarıda) seçin.")
+            return
+        saved = settings.load().get("fiyatlama_sablon", "")
+        t = filedialog.askopenfilename(title="Boş fiyatlama şablonu (.xlsx) (iptal = şablonsuz taslak)",
+                                       initialdir=str(Path(saved).parent) if saved else init_dir(),
+                                       filetypes=[("Excel", "*.xlsx"), ("Tümü", "*.*")])
+        if t:
+            settings.save({"fiyatlama_sablon": t})
+        start("teklif", t or "")
+
     def start_kb():
         messagebox.showinfo("Doküman arşivi",
                             "Siemens dokümanlarının (manual, readme; PDF / Markdown) bulunduğu klasörü veya .zip'i "
@@ -505,6 +526,7 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     col_btn.configure(command=lambda: start("collect"))
     cmp_btn.configure(command=start_compare)
     kb_btn.configure(command=start_kb)
+    tkl_btn.configure(command=start_teklif)
     def start_digest():
         if settings.find_kb() is None:
             messagebox.showwarning("Doküman özeti", "Önce 'Siemens doküman arşivi (KB) oluştur…' ile arşivi oluşturun.")

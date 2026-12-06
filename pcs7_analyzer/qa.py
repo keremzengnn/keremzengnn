@@ -371,11 +371,11 @@ def qa_forbidden_words(q):
             yield from scan(name, _plain(raw, name))
 
 
-_SOURCE_BAD = re.compile(r"[A-Za-z]:[\\/]|\\\\|AppData|_MEI\d*|(?<![\w])s\. ?\d+\b", re.IGNORECASE)
+_SOURCE_BAD = re.compile(r"[A-Za-z]:[\\/]|\\\\|AppData|_MEI\d*", re.IGNORECASE)
 
 
 def qa_source_paths(q):
-    """Kaynak sütununda mutlak yol (C:\\, AppData, _MEI) ve sayfa no ('s. 38') yok: yalnız dosya / doküman adı."""
+    """Kaynak sütununda mutlak yol (C:\\, AppData, _MEI) yok: dosya adı / doküman adı (+ doküman sayfa no 's. 38' serbest)."""
     for f in q.findings or []:
         if not isinstance(f, dict):
             continue

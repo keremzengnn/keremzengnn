@@ -31,7 +31,7 @@ from .report import (REFERENCES, generic_open_items, _clean_status, _natkey, con
 from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
-SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "HW_Ozet", "Custom_Blocklar", "Instance_Sayilari", "OS_WinCC",
+SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "HW_Ozet", "Custom_Blocklar", "Instance_Sayilari", "Setup_Addon", "OS_WinCC",
           "Baglantilar", "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular",
           "Analiz_Edilemeyenler"]
 # DIAGNOSTICS arşivi varsa ayrıca "Diagnostics" sayfası eklenir.
@@ -172,6 +172,11 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                  ("AS (dolu block klasörü)", sum(1 for b in an.block_folders if b.counts)),
                  ("OS projesi (ES içinde)", sum(1 for o in an.os_projects if o.in_es))]:
         rows.append([k, v, ""])
+    pc = getattr(an, "project_class", None)
+    if pc is not None and (pc.label == "Standart" or pc.metrics.get("confirmed")):
+        rows.append(["Proje sınıfı", pc.label, ""])
+        if pc.reasons:
+            rows.append([Cell("Nedenler: " + "; ".join(pc.reasons), "wrap"), "", ""])
     rows.append([])
     headers.add(len(rows))
     rows.append(["Lisans ihtiyacı (manuel: PCS 7 License Information)", "AS RT PO", "OS PO", "Archive tag"])
@@ -281,6 +286,13 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     _no_data(rows, "FB instance bulunamadı (SUBBLK.DBT yok veya instance DB yok)")
     wb.add_sheet("Instance_Sayilari", rows, header_rows={0}, filter_row=0, freeze=1,
                  widths=[10, 28, 12, 10, 8, 9, 80, 22])
+
+    # ---------------- 5b Setup_Addon ----------------
+    rows = [["Setup / add-on", "Neden", "Kurulu mu", "Kaynak", "Tür"]]
+    for r in an.required_setups:
+        rows.append([r.name, r.reason, r.installed, r.source, "Tanınmayan add-on" if r.setup_id == "unknown_author" else "Gerekli"])
+    _no_data(rows, "block / HW / OS izinden gerekli setup veya add-on tespit edilmedi")
+    wb.add_sheet("Setup_Addon", rows, header_rows={0}, filter_row=0, freeze=1, widths=[34, 70, 30, 50, 18])
 
     # ---------------- 6 OS_WinCC ----------------
     rows = [[Cell("A) OS projeleri", "section")], ["MP", "OS projesi", "Rol", "Rol notu", "Yer", "Client grubu", "Dosya", "Custom picture",

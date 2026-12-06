@@ -7,6 +7,10 @@
      "desc": "PCS 7 projesi upgrade (ofis çalışması)", "basis": ["as", "os", "custom"]},
     {"id": "blok_degisim", "type": "Engineering", "when": "block_change",
      "desc": "Block değişimi (APL) ve double check", "basis": ["klasor", "custom"]},
+    {"id": "custom_kontrol", "type": "Engineering", "when": "has_custom_check",
+     "desc": "FB Değişim Gerekebilir / Custom block kontrolü ({custom_list})", "basis": ["custom"]},
+    {"id": "user_management", "type": "Engineering", "when": "has_logon",
+     "desc": "User Management", "basis": ["os"]},
     {"id": "opc_konfig", "type": "Engineering", "when": "has_opc",
      "desc": "OPC konfigürasyon", "basis": ["os"]},
     {"id": "sinyal_testi", "type": "Commissioning", "when": "block_change",
@@ -22,8 +26,12 @@
       {"when": "always", "text": "Ekipman ve lisans seçimi mevcut backup'a göre yapılmıştır; liste dışında ürün teklif kapsamında değildir."},
       {"when": "always", "text": "Mevcut {mevcut} projesi PCS 7 V10.0 SP2'ye yükseltilecektir."},
       {"when": "always", "text": "Yenilenen PC'lerde yalnızca lisanslı Windows ve PCS 7 yazılımları kurulacaktır."},
+      {"when": "always", "text": "Siemens programları dışındaki uygulamalar yeni bilgisayarlara aktarılmayacaktır."},
       {"when": "always", "text": "Lisanslar iş bitiminde {musteri} sorumlusuna teslim edilecektir."},
       {"when": "always", "text": "Devreye alma, sipariş onayından sonra 1 yıl içinde yapılacaktır."},
+      {"when": "has_backup_date", "text": "Lisans seçimleri {yedek_tarihi} tarihli PCS 7 proje yedeğine göre yapılmıştır."},
+      {"when": "always", "text": "Mevcut PCS 7 projesinde yalnız upgrade yapılacak, proses yazılımında değişiklik yapılmayacaktır."},
+      {"when": "no_f", "text": "Teklif kapsamında failsafe programlama veya ekipman öngörülmemiştir."},
       {"when": "has_old_std_lib", "text": "Eski Channel driver ve standart library block'ları APL karşılıklarıyla değiştirilecek; değişim sonrası kritik sinyaller test edilecektir."},
       {"when": "apl_update", "text": "APL block'ları V10.0 SP2 ile uyumlu library sürümüne güncellenecek (library update); değişim sonrası kritik sinyaller test edilecektir."},
       {"when": "has_opc", "text": "OPC lisansı tek istasyon için seçilmiştir."},
@@ -35,7 +43,10 @@
       {"when": "always", "text": "Test giderleri {musteri} tarafından karşılanacaktır."},
       {"when": "always", "text": "Mevcut yazılım hataları ve safety eksiklikleri {musteri} sorumluluğundadır."},
       {"when": "always", "text": "Üretim kayıpları {musteri} sorumluluğundadır."},
-      {"when": "has_f", "text": "Safety sertifikasının yenilenmesi {musteri} sorumluluğundadır."},
+      {"when": "always", "text": "Güncel ve kullanımdaki proje yedeklerinin teyidi ve Siemens'e iletilmesi {musteri} sorumluluğundadır."},
+      {"when": "always", "text": "Devreye alma sırasında yetkin teknik personel ve operatör hazır bulunmalıdır."},
+      {"when": "has_f", "text": "Safety programı upgrade edileceği için safety imza kodu değişecektir; sertifikasyon yenileme süreç ve masrafları {musteri} sorumluluğundadır."},
+      {"when": "always", "text": "Upgrade sonrası tüm fonksiyonların testi için ortak planlama yapılmalıdır."},
       {"when": "has_upgrade_pkgs", "text": "Upgrade paketleri için lisans seri numaraları sipariş öncesi {musteri} tarafından paylaşılmalıdır."}
     ],
     "out_of_scope": [
@@ -44,7 +55,9 @@
       {"when": "always", "text": "Yeni 3rd party haberleşme eklenmesi."},
       {"when": "always", "text": "Mevcut yazılım hatalarının ve safety eksikliklerinin giderilmesi."},
       {"when": "always", "text": "Saha kablolama ve montaj işleri."},
-      {"when": "always", "text": "Test giderleri."}
+      {"when": "always", "text": "Test giderleri."},
+      {"when": "always", "text": "MES / Cloud sistemlerine veri aktarımı."},
+      {"when": "no_hw_change", "text": "Uzak I/O istasyonlarında güncelleme."}
     ]
   }
 }

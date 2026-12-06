@@ -1,0 +1,25 @@
+{
+  "_comment": "Block author / block / HW / WinCC izinden gerekli setup ve add-on eşlemesi. Yalnız repoda (parsers/subblk AUTHOR_LIBRARY, analyze features) zaten tanınan kalıplar; yeni kalıp eklenmez. 'library' = subblk library adı (BlockFolderResult.libraries anahtarı), 'feature' = BlockFolderResult.features etiketi, 'detect' = özel tespit. 'installed_category' = parsers/installed_sw sınıfı, 'installed_regex' = Installed Software ürün adı kalıbı. 'evidence' = Neden sütunu.",
+  "setups": [
+    {"id": "apl", "name": "Advanced Process Library (APL)", "library": "APL", "installed_category": "apl",
+     "evidence": "AdvLib* author'lu block'lar"},
+    {"id": "basis", "name": "Basis Library", "library": "Basis Library", "installed_category": "basis_library",
+     "evidence": "DRIVER* author'lu block'lar"},
+    {"id": "industry", "name": "PCS 7 Industry Library", "library": "PCS 7 Industry Library", "installed_category": "industry_library",
+     "evidence": "AdvLibIL author'lu block'lar"},
+    {"id": "logic_matrix", "name": "Logic Matrix", "library": "Logic Matrix", "installed_regex": "logic matrix",
+     "evidence": "AdvLibLM author'lu block'lar"},
+    {"id": "modbus", "name": "Modbus TCP (Siemens add-on)", "feature": "Modbus TCP / Siemens add-on", "installed_regex": "modbus",
+     "evidence": "SIEMENS author'lu / MB_* block'lar"},
+    {"id": "f_systems", "name": "S7 F Systems (Failsafe Blocks)", "feature": "F-System", "installed_regex": "s7 f systems|failsafe",
+     "evidence": "F_SAFE* author'lu / F-block'lar"},
+    {"id": "sfc", "name": "SFC", "feature": "SFC", "installed_category": "sfc",
+     "evidence": "ES_SFC author'lu SFC system block'ları"},
+    {"id": "pdm", "name": "SIMATIC PDM", "detect": "pdm", "installed_regex": "\\bpdm\\b",
+     "evidence": "HW Config'te PDM ile parametrelenmiş cihaz (PDM_PARAM)"},
+    {"id": "opc", "name": "OPC / OpenPCS 7", "detect": "os_opc", "installed_regex": "openpcs",
+     "evidence": "WinCC projesinde OPC konfigürasyonu"},
+    {"id": "safety_matrix", "name": "Safety Matrix", "detect": "installed_only", "installed_regex": "safety matrix",
+     "evidence": "Installed Software listesinde kurulu"}
+  ]
+}

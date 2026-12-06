@@ -292,6 +292,11 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
         log(f"Yol haritası: {p or out_dir / 'yol_haritasi.html'}")
     out("yol_haritasi.html", roadmap)
 
+    def pricing_files():
+        from .pricing import write_outputs as write_pricing
+        write_pricing(an, out_dir, st, customer, None, log)
+    out("fiyatlama_taslak.xlsx", pricing_files)
+
     def qa():
         from .qa import write_report
         p, n_err = write_report(out_dir)
@@ -324,7 +329,7 @@ def _revision(ir: dict, compare_to: Path, out_dir: Path, log) -> None:
     log(f"Revizyon r{rev}: {len(d['new'])} yeni, {len(d['closed'])} kapanan, {len(d['changed'])} değişen (revizyon.md)")
 
 
-SUBCOMMANDS = ("compare", "kb", "diag", "qa", "learn", "extract-style", "release-check")
+SUBCOMMANDS = ("compare", "kb", "diag", "qa", "learn", "extract-style", "release-check", "teklif", "fiyatlama")
 
 
 def _support_bundle(folder: Path, dest: Path | None) -> int:
@@ -364,6 +369,29 @@ def _sub_main(argv: list[str]) -> int:
     if cmd == "extract-style":
         from .docx_style import main as style_main
         return style_main(rest)
+    if cmd in ("teklif", "fiyatlama"):          # 'fiyatlama' = takma ad
+        fp = argparse.ArgumentParser(prog=f"pcs7_analyzer {cmd}",
+                                     description="Backup'tan teklif taslağı (fiyat yok); --template ile kendi şablonunuzu doldurur")
+        fp.add_argument("source", type=Path, help="Backup klasörü veya .zip (salt okunur)")
+        fp.add_argument("--template", type=Path, help="Boş fiyatlama şablonu (.xlsx); doldurulmuş kopya teklif_taslak.xlsx")
+        fp.add_argument("-o", "--out-dir", type=Path)
+        fp.add_argument("--customer", help="Teknik açıklamalarda müşteri adı (varsayılan: 'Müşteri')")
+        fa = fp.parse_args(rest)
+        if not fa.source.exists():
+            fp.error(f"bulunamadı: {fa.source}")
+        if fa.template and not fa.template.is_file():
+            fp.error(f"şablon bulunamadı: {fa.template}")
+        out = fa.out_dir or default_out_dir(fa.source)
+        if fa.source.is_dir() and _inside(out, fa.source):
+            fp.error(f"çıktı kaynak klasörün içine yazılamaz (salt okuma kuralı): {out}")
+
+        def flog(msg):
+            print(msg, file=sys.stderr)
+        from .pricing import run_pricing
+        files = run_pricing(fa.source, out, fa.template, fa.customer, flog)
+        for p in files:
+            print(p)
+        return 0
     if cmd == "qa":
         qp = argparse.ArgumentParser(prog="pcs7_analyzer qa", description="Rapor klasöründe QA (qa_report.md)")
         qp.add_argument("folder", type=Path)

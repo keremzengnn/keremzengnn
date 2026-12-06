@@ -306,10 +306,10 @@ def test_forbidden_kanit_and_json(tmp_path):
 
 
 def test_forbidden_as_stop_page_and_removed_items(tmp_path):
-    (tmp_path / "rapor.md").write_text("Library update AS STOP gerektirir (s. 38). PC hardware envanteri.\n", encoding="utf-8")
+    (tmp_path / "rapor.md").write_text("Library update AS STOP gerektirir [1, Bölüm 9.5, s. 75]. PC hardware envanteri.\n", encoding="utf-8")
     c = checks(tmp_path)
     msgs = " ".join(i.message for i in c["FORBIDDEN_WORDS"])
-    assert "AS STOP" in msgs and "s. 38" in msgs and "PC hardware" in msgs
+    assert "AS STOP" in msgs and "PC hardware" in msgs and "yasak kalıp 's. 75'" not in msgs     # doküman sayfa numarası serbest
 
 
 def test_source_paths_flagged_in_findings(tmp_path):

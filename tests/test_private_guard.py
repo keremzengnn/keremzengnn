@@ -38,5 +38,6 @@ def test_no_unexpected_spreadsheets_or_pdfs_tracked():
 
 def test_gitignore_protects_private_patterns():
     text = (ROOT / ".gitignore").read_text(encoding="utf-8")
-    for pat in ("work/", "*katalog*", "*fiyat*", "*price*", "*.xlsm", "10_Offers/", "20_Reports/"):
+    for pat in ("work/", "*katalog*", "*fiyat*", "*price*", "*.xlsm", "10_Offers/", "20_Reports/",
+                "*Fiyatlama*", "offer_eval*", "offer_structure_local*"):
         assert pat in text, f".gitignore'da {pat} yok"

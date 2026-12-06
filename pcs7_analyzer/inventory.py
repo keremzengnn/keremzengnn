@@ -1239,6 +1239,15 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         rows.append(["Library", "Custom FB", f"{nc} FB integratör author'lu ({per(custom['custom']) or '-'}); "
                      + (f"{nu} FB tanınmayan author'lu ({per(custom['unknown'])}); " if nu else "") + f"{nh} FB "
                      f"header'sız ({per(custom['headerless']) or '-'}) -> 'Özel bloklar'"])
+    # Gerekli setup / add-on: tek satır (library author'larından; data/required_setups.json, analiz raporundaki 'Setup_Addon' ile aynı eşleme)
+    from .analyze import _load_required_setups
+    lib_names = {lib for info, bf in inv.block_data if info.project not in stale for lib in library_summary(bf)}
+    feature_lib = {"Modbus TCP / Siemens add-on": "Siemens add-on (ör. Modbus TCP)", "F-System": "S7 F Systems Failsafe Blocks",
+                   "SFC": "SFC system"}
+    need = [r["name"] for r in _load_required_setups()
+            if (r.get("library") or feature_lib.get(r.get("feature", ""))) in lib_names]
+    if need:
+        rows.append(["Library", "Gerekli setup / add-on", f"{len(need)}: {', '.join(need)} -> analiz raporu 'Setup_Addon'"])
     special = getattr(inv, "special_blocks", None) or []
     if special:
         cats = Counter(str(r[2]) if len(r) > 2 else "-" for r in special)

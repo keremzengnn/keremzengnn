@@ -305,6 +305,28 @@ class ManualInputs:
                    d.get("existing_licenses") or {}, warns + w2)
 
 
+PROJECT_CLASS_CUSTOM_RATIO = 0.20      # custom FB / toplam FB: bunun üstü -> Standart dışı
+PROJECT_CLASS_CUSTOM_COUNT = 25        # custom FB sayısı: bunun üstü -> Standart dışı
+PROJECT_STANDARD, PROJECT_NONSTANDARD = "Standart", "Standart dışı"
+
+
+@dataclass
+class ProjectClass:
+    label: str                                   # 'Standart' | 'Standart dışı'
+    reasons: list = field(default_factory=list)  # list[str]: sayılabilir ölçütler
+    metrics: dict = field(default_factory=dict)  # custom_fb, total_fb, ratio, ... ('confirmed': teyitli ölçüt var mı)
+
+
+@dataclass
+class RequiredSetup:
+    name: str                       # ürün / library adı
+    reason: str                     # hangi author / block / kaynak
+    source: str                     # dosya yolu / kaynak
+    installed: str                  # 'Evet (V10.0 SP1)' / 'Listede yok' / 'Installed Software verilmedi' / '-'
+    confidence: str = Confidence.HIGH.value
+    setup_id: str = ""
+
+
 @dataclass
 class BackupCopy:
     name: str
@@ -355,6 +377,9 @@ class Analysis:
     po: object = None                                                # parsers.po_count.PoEstimate (backup'tan PO; kesin değil)
     netpro: object = None                                            # parsers.netpro.NetPro (bağlantılar; okunamadıysa None)
     net_structure: object = None                                     # {proje: parsers.netze.NetStructure} (netpro_view)
+    project_class: object = None                                     # ProjectClass (AS block klasörü yoksa None)
+    required_setups: list = field(default_factory=list)              # list[RequiredSetup]
+    global_features: list = field(default_factory=list)              # proje geneli özellikler (ör. 'Safety Matrix': Installed Software'den)
 
     @property
     def as_folders(self) -> list:
@@ -1174,6 +1199,141 @@ def _analyze_netpro(src: Source, d, an: Analysis) -> None:
     an.net_structure = netpro_view.collect_structure(src, pdirs, an.unknown) or None
 
 
+def _load_required_setups() -> list[dict]:
+    """data/required_setups.json (kullanıcı data/ klasörü paket içi dosyadan önce)."""
+    import json
+    for d in data_dirs():
+        try:
+            return list(json.loads((d / "required_setups.json").read_text(encoding="utf-8")).get("setups", []))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return []
+
+
+def _fmt_few(items, n: int = 4) -> str:
+    items = list(items)
+    return ", ".join(items[:n]) + (f" (+{len(items) - n})" if len(items) > n else "")
+
+
+def _installed_status(an: Analysis, rule: dict) -> tuple[bool, str]:
+    """(eşleşti mi, 'Kurulu mu' metni). Installed Software export'u yoksa 'Installed Software verilmedi'."""
+    sw = an.installed_software
+    if sw is None or not getattr(sw, "items", None):
+        return False, "Installed Software verilmedi"
+    cat = rule.get("installed_category")
+    pat = re.compile(rule["installed_regex"], re.I) if rule.get("installed_regex") else None
+    labels, hit = [], False
+    for i in sw.items:
+        if (cat and i.category == cat) or (pat and pat.search(i.name)):
+            hit = True
+            if i.label and i.label not in labels:
+                labels.append(i.label)
+    if not hit:
+        return False, "Listede yok"
+    return True, "Evet" + (f" ({_fmt_few(labels, 3)})" if labels else "")
+
+
+def _analyze_required_setups(an: Analysis) -> None:
+    """Gerekli setup / add-on listesi: block author / feature / HW / WinCC izinden (data/required_setups.json) +
+    tanınmayan author'lar. Kurulu mu: Installed Software listesi varsa eşleştirilir."""
+    folders = [b for b in an.as_folders if b.counts]
+    out: list[RequiredSetup] = []
+    for r in _load_required_setups():
+        det = r.get("detect", "")
+        labels: list[str] = []
+        srcs: list[str] = []
+        if det == "pdm":
+            sts = [s for s in an.stations if s.pdm_used]
+            labels, srcs = sorted({s.name for s in sts}), [s.source.split(", ")[0] for s in sts]
+        elif det == "os_opc":
+            osl = [o for o in an.os_projects if o.opc]
+            labels, srcs = sorted({o.info.name for o in osl}), [o.info.path for o in osl]
+        elif det == "installed_only":
+            ok, _ = _installed_status(an, r)
+            if not ok:
+                continue
+            srcs = [an.installed_software.source_file] if an.installed_software.source_file else []
+            if "Safety Matrix" not in an.global_features:
+                an.global_features.append("Safety Matrix")
+        else:
+            for b in folders:
+                if (r.get("library") and r["library"] in b.libraries) or (r.get("feature") and r["feature"] in b.features):
+                    labels.append(b.as_label)
+                    srcs.append(b.info.dbf)
+        if not labels and det != "installed_only":
+            continue
+        uniq = list(dict.fromkeys(srcs))
+        src = ", ".join(uniq[:2]) + (f" (+{len(uniq) - 2})" if len(uniq) > 2 else "")
+        reason = r.get("evidence", "") + (f" ({_fmt_few(labels)})" if labels else "")
+        out.append(RequiredSetup(r["name"], reason, src or "-", _installed_status(an, r)[1], Confidence.HIGH.value, r.get("id", "")))
+    by_author: dict[str, list] = defaultdict(list)
+    for b in folders:
+        for a in b.unknown_authors:
+            n = sum(b.libraries.get(k, {}).get(a, 0) for k in ("custom", "custom/unknown"))
+            by_author[a].append((b, n))
+    for a, lst in sorted(by_author.items()):
+        total = sum(n for _, n in lst)
+        out.append(RequiredSetup(f"Tanınmayan add-on: {a}",
+                                 f"Siemens library kalıbına uymayan author, {total} block ({_fmt_few(sorted({b.as_label for b, _ in lst}))})",
+                                 lst[0][0].info.dbf, "-", Confidence.LOW.value, "unknown_author"))
+    an.required_setups = out
+
+
+def _analyze_project_class(an: Analysis) -> None:
+    """Proje standart sınıfı: sayılabilir ölçütler (eşikler PROJECT_CLASS_*). Plant hierarchy ölçütü yok (okuyucu yok)."""
+    from .checks import STD_LIB_NAMES
+    from .parsers.subblk import CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR
+    folders = [b for b in an.as_folders if b.counts]
+    if not folders:
+        return
+    reasons: list[str] = []
+    confirmed = False
+    prot = sum(len(b.protected) for b in folders)
+    if prot:
+        reasons.append(f"know-how protected Siemens dışı block: {prot}")
+    cats = Counter(c.category for b in folders for c in b.custom_blocks)
+    integ = cats[CAT_CUSTOM]
+    non_siemens = integ + cats[CAT_UNKNOWN_AUTHOR] + cats[CAT_PROTECTED_NON_SIEMENS]
+    if non_siemens:
+        authors = sorted({c.author for b in folders for c in b.custom_blocks
+                          if c.author and c.category in (CAT_CUSTOM, CAT_UNKNOWN_AUTHOR, CAT_PROTECTED_NON_SIEMENS)})
+        reasons.append(f"Siemens dışı / tanınmayan author'lu FB: {non_siemens}" + (f" ({_fmt_few(authors)})" if authors else ""))
+        confirmed = confirmed or integ > 0
+    old = []
+    if any("PCS 7 Lib V7.1" in b.features for b in folders):
+        old.append("PCS 7 Library V7.1")
+        confirmed = True
+    if any(n.upper() in STD_LIB_NAMES for b in folders
+           for n in ({x.split(" ", 1)[-1] for x in b.unused_library_fbs} | {c.name for c in b.custom_blocks} | set(b.block_names))):
+        old.append("Standard Library")
+    legacy = sorted({a for b in folders for libs in b.libraries.values() for a in libs
+                     if re.match(r"^(DRIVER|COMM)(60|70)$", a, re.I)})
+    if legacy:
+        old.append("eski author (" + ", ".join(legacy) + ")")
+    if old:
+        reasons.append("eski library: " + ", ".join(old))
+    addons = []
+    if any("Modbus TCP / Siemens add-on" in b.features for b in folders):
+        addons.append("Modbus TCP / Siemens add-on")
+    if any("PCS 7 Industry Library" in b.libraries for b in folders):
+        addons.append("PCS 7 Industry Library")
+    if addons:
+        reasons.append("add-on library: " + ", ".join(addons))
+        confirmed = True
+    custom_fb = sum(len(b.custom_blocks) for b in folders)
+    total_fb = sum(b.counts.get("FB", 0) for b in folders)
+    ratio = custom_fb / total_fb if total_fb else 0.0
+    if custom_fb > PROJECT_CLASS_CUSTOM_COUNT or ratio > PROJECT_CLASS_CUSTOM_RATIO:
+        reasons.append(f"custom FB {custom_fb} / {total_fb} (%{ratio * 100:.0f}); eşik: >%{PROJECT_CLASS_CUSTOM_RATIO * 100:.0f} "
+                       f"veya >{PROJECT_CLASS_CUSTOM_COUNT}")
+        confirmed = True
+    an.project_class = ProjectClass(
+        PROJECT_NONSTANDARD if reasons else PROJECT_STANDARD, reasons,
+        {"custom_fb": custom_fb, "total_fb": total_fb, "ratio": round(ratio, 3), "protected_non_siemens": prot,
+         "non_siemens_author_fb": non_siemens, "ratio_threshold": PROJECT_CLASS_CUSTOM_RATIO,
+         "count_threshold": PROJECT_CLASS_CUSTOM_COUNT, "confirmed": confirmed})
+
+
 def author_version_confirmed(author: str) -> str:
     """PCS 7 sürümü için kullanılabilir author sürümü: yalnız 2 haneli ('AdvLib91' -> 'V9.1'). 3 haneli kod
     ('AdvLb100' = APL V10.0 author kodu) teyitsizdir: PCS 7 sürümü olarak kullanılmaz."""
@@ -1365,6 +1525,8 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "PO sayımı", log, _analyze_po, src, an)
     _stage(an, "NetPro bağlantıları", log, _analyze_netpro, src, d, an)
     _stage(an, "Versiyon tespiti", log, _versions, an)
+    _stage(an, "Gerekli setup / add-on", log, _analyze_required_setups, an)
+    _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)
 
     log("Kontroller...")
     from .checks import run_checks

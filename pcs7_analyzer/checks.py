@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from dataclasses import dataclass
 
+from . import docrefs
 from .fmt import fmt_date, fmt_month, fmt_num
 from .model import Confidence, Finding, Severity
 from .parsers.subblk import lang_name
@@ -53,9 +54,22 @@ def _src_name(s) -> str:
     return s
 
 
+_REF_PLAIN = re.compile(r"^\[(\d+)\] (.+), (\d+(?:\.\d+)*)$")
+
+
+def _ref(ref: str) -> str:
+    """Manual referansına sayfa ekler: '[1, Bölüm 9.5]' ve '[1] <başlık>, 9.5' biçimleri (docrefs; sayfa yoksa değişmez)."""
+    m = _REF_PLAIN.match(ref)
+    if m and "s. " not in ref:
+        page = docrefs.page_for(m.group(1), m.group(3))
+        if page is not None:
+            return f"{ref}, s. {page}"
+    return docrefs.with_page(ref)
+
+
 def _f(c: "Check", detail: str, sources=(), confidence=Confidence.HIGH, severity=None, scope="",
        blocking=False, confirm="") -> Finding:
-    srcs = [_src_name(s) for s in sources if s] + ([c.manual_ref] if c.manual_ref != "-" else [])
+    srcs = [_src_name(s) for s in sources if s] + ([_ref(c.manual_ref)] if c.manual_ref != "-" else [])
     return Finding(c.id, c.topic, severity or c.severity, detail, srcs, confidence, scope, blocking,
                    confirm_action=confirm)
 
@@ -330,8 +344,10 @@ def comm_std(c, an):
             if nr in STD_COMM_SFB and n:
                 hits.append(f"{STD_COMM_SFB[nr]} (SFB{nr}, {n} inst.)")
         if hits:
-            out.append(_f(c, f"{b.as_label}: haberleşme block'ları: " + _short(hits, 8) + ". Bağlantı parametreleri "
-                             "(ID / R_ID / IP / port / unit ID) ve NetPro bağlantıları backup'tan okunmadı (VERİ YOK): "
+            np_txt = ("NetPro bağlantıları 'Bağlantılar' bölümünde; bağlantı parametreleri (ID / R_ID / IP / port / unit ID) okunmadı"
+                      if getattr(an, "netpro", None) else
+                      "Bağlantı parametreleri (ID / R_ID / IP / port / unit ID) ve NetPro bağlantıları backup'tan okunmadı")
+            out.append(_f(c, f"{b.as_label}: haberleşme block'ları: " + _short(hits, 8) + f". {np_txt} (VERİ YOK): "
                              "R_ID çakışması ve karşı taraf kontrol edilmeli.", [b.info.dbf], scope=b.as_label))
     return out
 
@@ -412,6 +428,79 @@ def comm_as_as(c, an):
                           [b.info.dbf], Confidence.LOW, scope=b.as_label,
                           confirm=f"{b.as_label}: AS-AS haberleşme block'larının ({_short(hits, 3)}) karşı tarafını NetPro'dan kontrol et."))
     return out
+
+
+HIDDEN_COMM_NAMES = {"PUT", "GET", "BSEND", "BRCV", "USEND", "URCV"}     # SFB 8/9/12/13/14/15 (STD_COMM_SFB) isimleri
+
+
+def _hidden_comm_hits(b) -> list[str]:
+    """Block klasöründe PUT/GET/BSEND/BRCV/USEND/URCV: SFB 8/9/12/13/14/15 instance'ı veya isimle (FB / header'sız standart)."""
+    hits, seen = [], set()
+    for nr, n in sorted(b.sfb_instances.items()):
+        if nr in STD_COMM_SFB and n:
+            hits.append(f"{STD_COMM_SFB[nr]} (SFB{nr}, {n} inst.)")
+            seen.add(STD_COMM_SFB[nr])
+    for name, nr in sorted(b.fb_by_name.items()):
+        if name.upper() in HIDDEN_COMM_NAMES and name.upper() not in seen:
+            hits.append(f"{name} (FB{nr}, {b.fb_instances.get(nr, 0)} inst.)")
+            seen.add(name.upper())
+    for x in b.standard_blocks:
+        ref, _, nm = x.partition(" ")
+        if nm.upper() in HIDDEN_COMM_NAMES and nm.upper() not in seen:
+            hits.append(f"{nm} ({ref}, isimden)")
+            seen.add(nm.upper())
+    return hits
+
+
+def comm_hidden(c, an):
+    """PUT/GET/BSEND/BRCV/USEND/URCV block'u var ama o station / CPU için NetPro bağlantısı yok -> tanımsız haberleşme."""
+    out = []
+    n = getattr(an, "netpro", None)
+    bm = getattr(an, "blockmap", None)
+    for b in an.as_folders:
+        hits = _hidden_comm_hits(b)
+        if not hits:
+            continue
+        head = f"{b.as_label}: {_short(hits, 6)}."
+        ask = (f"{b.as_label}: karşı CPU / sistemleri müşteriyle teyit et; sahada haberleşme testi planla "
+               f"({_short(hits, 3)}).")
+        if n is None:
+            out.append(_f(c, f"{head} NetPro bağlantıları backup'tan okunamadı: bağlantı karşılaştırması yapılamadı.",
+                          [b.info.dbf], Confidence.LOW, severity=M, scope=b.as_label, confirm=ask))
+            continue
+        link = bm.for_folder(b.info.path) if bm else None
+        station = ((link.station_name if link else "") or "").strip()
+        proj = [x for x in n.connections if x.project == b.info.project and b.info.project != "-"]
+        read = any(d.get("project") == b.info.project for d in n.per_station_counts.values())
+        if station:
+            low = station.lower()
+            if any(x.station.strip().lower() == low or x.partner_station.strip().lower() == low for x in proj):
+                continue                                         # bu station için bağlantı var
+            sure = (b.mapping_confidence == Confidence.HIGH.value and n.consistent and read
+                    and all(x.station for x in proj))
+            where = f"bu station ({station}) için"
+        elif not proj:
+            sure, where = False, "bu proje için"
+        else:
+            continue                                             # bağlantılar var ama station'a eşlenemiyor: hüküm verilmez
+        out.append(_f(c, f"{head} PUT/GET ile tanımsız haberleşme olabilir: NetPro'da {where} bağlantı yok.",
+                      [b.info.dbf, "CONN/CO_*/HOMOVERB.DBF"], Confidence.HIGH if sure else Confidence.LOW,
+                      severity=H if sure else M, scope=b.as_label, confirm=ask))
+    return out
+
+
+def proj_standard(c, an):
+    """Proje standart sınıfı (`an.project_class`): 'Standart dışı' ise tek bulgu; nedenler sayılabilir ölçütlerden."""
+    pc = getattr(an, "project_class", None)
+    if pc is None:
+        raise NotChecked("AS block klasörü okunamadı: proje sınıfı belirlenemedi")
+    if pc.label == "Standart":
+        return []
+    sure = bool(pc.metrics.get("confirmed"))
+    scopes = [b.info.dbf for b in an.as_folders if b.counts][:3]
+    return [_f(c, "Proje standart dışı: " + "; ".join(pc.reasons) + ".", scopes,
+               Confidence.HIGH if sure else Confidence.LOW, severity=M,
+               confirm="Standart dışı kalemleri (" + _short(pc.reasons, 3) + ") müşteriyle gözden geçir; kapsam ve efora ayrı kalem olarak ekle.")]
 
 
 # PCS 7 Standard Library (V6/V7) block isimleri: APL öncesi library
@@ -1261,6 +1350,10 @@ CHECKS: list[Check] = [
     Check("COMM_STD", "Haberleşme block'ları", "TCON/TSEND/BSEND/PUT/GET/Modbus… kullanımı (parametreler VERİ YOK)", M, "-",
           comm_std),
     Check("COMM_AS_AS", "AS-AS haberleşme", "AS-AS / multiproject'ler arası haberleşme", M, "-", comm_as_as),
+    Check("COMM_HIDDEN", "Tanımsız haberleşme", "PUT/GET/BSEND/BRCV/USEND/URCV block'u var, NetPro'da bağlantı yok", H, "-",
+          comm_hidden),
+    Check("PROJ_STANDARD", "Proje standart sınıfı", "Standart dışı proje (custom / Siemens dışı block, eski library, add-on)", M, "-",
+          proj_standard),
     # --- OS ---
     Check("OS_OPC", "OPC", "OPC konfigürasyonu / harici OPC client", M, "-", os_opc),
     Check("OS_PO_INCREASE", "PO lisansı", "Update sonrası OS RT PO sayısı artabilir", L, f"{SW_UPDATE}, 4.3", os_po),
@@ -1374,6 +1467,9 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "BLK_KNOW_HOW": ("Korumalı block'ların şifresini veya üreticinin V10 sürümünü müşteriden iste.", "Müşteri"),
     "COMM_STD": ("Bağlantı parametrelerini (ID, R_ID, IP, port) ve NetPro'yu kontrol et; karşı tarafı teyit et.", "Siemens + Müşteri"),
     "COMM_AS_AS": ("Karşı taraf AS / sistemleri ve haberleşme şeklini müşteriyle teyit et.", "Müşteri"),
+    "COMM_HIDDEN": ("Karşı CPU/sistemleri müşteriyle teyit et; sahada haberleşme testi planla.", "Siemens + Müşteri"),
+    "PROJ_STANDARD": ("Standart dışı kalemleri (custom / Siemens dışı block, eski library, add-on) iş planında "
+                      "ayrı kalem olarak kapsama ekle; custom block kaynak kodlarını müşteriden iste.", "Siemens + Müşteri"),
     "OS_OPC": ("Harici OPC client'ları ve bağlantı ayarlarını müşteriden al.", "Müşteri"),
     "OS_PO_INCREASE": ("Mevcut OS RT PO kullanımını ve lisansını teyit et.", "Müşteri"),
     "OS_MIGRATION_VOLUME": ("CCMigrator süresini iş planına ayrı kalem olarak koy.", "Siemens"),

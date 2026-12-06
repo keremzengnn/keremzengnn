@@ -22,7 +22,7 @@ SHEET_INVENTORY = "Teyit edilecekler"    # envanter.xlsx sayfası
 FORBIDDEN = re.compile(
     r"çıkarım|\baday\b|teyit edilmeli|teyit edilecek(?! noktalar)|heuristic|ham tarama|tahmini|"
     r"\(çıkarım\)|güven\s*:\s*(low|düşük)|\w\?(?=[\s,;)]|$)|"
-    r"AS STOP|\bs\. ?\d+\b|\[metin kalitesi düşük\]|\[farklı sürüm\]",
+    r"AS STOP|\[metin kalitesi düşük\]|\[farklı sürüm\]",
     re.IGNORECASE,
 )
 

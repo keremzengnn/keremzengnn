@@ -21,7 +21,7 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 
-from . import confirm
+from . import confirm, docrefs
 from .confirm import ConfirmItem
 from .fmt import fmt_date, fmt_num
 from .analyze import Analysis, author_version, staged_path_from
@@ -130,6 +130,7 @@ GROUPS = {
     "LIB_STD_LIB": ("Eski PCS 7 Standard Library", 35),
     "LIB_APL_V8": ("Library update (APL)", 40),
     "BLK_CUSTOM": ("Custom block'lar", 50), "COMM_AS_AS": ("Custom block'lar", 50),
+    "COMM_HIDDEN": ("Tanımsız haberleşme", 48), "PROJ_STANDARD": ("Proje standart sınıfı", 52),
     "BLK_SYMBOL_MISMATCH": ("Custom block'lar", 50), "BLK_UNUSED": ("Custom block'lar", 50),
     "OS_OPC": ("OS migration", 60), "OS_MIGRATION_VOLUME": ("OS migration", 60),
     "CONS_ES_SERVER": ("ENG / SRV / Client tutarlılığı", 70), "CONS_CLIENTS": ("ENG / SRV / Client tutarlılığı", 70),
@@ -412,7 +413,7 @@ def _wcap(text: str, n: int = WORD_CELL_MAX) -> str:
 
 
 def _finding_text(f: Finding, group: str, short: bool = False, words: int = WORD_CELL_WORDS) -> str:
-    d = f.detail
+    d = docrefs.with_page(f.detail)
     if f.scope and group.startswith(f.scope + " ") and d.startswith(f.scope + ": "):
         d = d[len(f.scope) + 2:]
         d = d[:1].upper() + d[1:]
@@ -471,7 +472,7 @@ def version_note(fam: str) -> str:
         notes.append(SP_CHECK_ACTION)
     if (major, minor) >= (9, 0):
         notes.append("Proje V9.0 SP3 ve üzeriyse AS library update'siz update mümkün [1].")
-    return " ".join(notes)
+    return docrefs.with_page(" ".join(notes))
 
 
 def _mp_phrase(an: Analysis) -> str:
@@ -580,7 +581,7 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
         rows.append(["OS bağlantısı", STATUS_ATTN, by_id["OS_CONN_REDUNDANCY"][0].detail.split(". ")[0] + "."])
     if "CAS_PH" in by_id:
         rows.append(["Arşiv (CAS / PH)", STATUS_ATTN, "CAS desteklenmiyor → Process Historian."])
-    return rows
+    return [[r[0], r[1], docrefs.with_page(r[2])] for r in rows]
 
 
 def _version_bullets(an: Analysis) -> list[str]:
@@ -626,7 +627,7 @@ def _version_bullets(an: Analysis) -> list[str]:
            f"archive tag {m.archive_tags}" if m.archive_tags else "archive tag: eksik"]
     items.append("**Lisans ihtiyacı:** " + "; ".join(lic)
                  + ". V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut ALM key'leri ile karşılaştırılmalı.")
-    return items
+    return [docrefs.with_page(x) for x in items]
 
 
 def _slave_family(order: str, name: str) -> str:
@@ -796,7 +797,7 @@ def prep_list(an: Analysis) -> list[str]:
         items.append("IM_DRV block'ları update öncesi system chart'lardan geçici chart'lara taşınmalı [1, Bölüm 6.1].")
     if "LIB_LOGIC_MATRIX" in ids:
         items.append("Logic Matrix: kullanılıyorsa library update zorunlu [1, Bölüm 9.9.4]; kullanılmıyorsa kaldırma kararı.")
-    return items
+    return [docrefs.with_page(x) for x in items]
 
 
 def _existing_summary(an: Analysis) -> str:
@@ -929,6 +930,69 @@ def _software_rows(an: Analysis, full: bool = True) -> list[list[str]]:
     return rows
 
 
+ARCH_MAX = 6       # "Mevcut mimari" madde üst sınırı (Word dahil)
+
+
+def _is_h_station(s) -> bool:
+    return bool(getattr(s, "h_sync", 0)) or any("5H" in (n or o).upper() or "-5H" in o for o, _, n in s.cpus)
+
+
+def architecture_items(an: Analysis) -> list[str]:
+    """Mevcut mimari özeti (≤ ARCH_MAX madde): AS sayısı / tipi (H / H olmayan), OS rolleri, ES, client, subnet, setup."""
+    items: list[str] = []
+    sts = unique_stations(an)
+    if sts:
+        h = sum(1 for s in sts if _is_h_station(s))
+        items.append(f"**AS:** {len(sts)} station (H: {h}, H olmayan: {len(sts) - h}).")
+    else:
+        n = sum(1 for b in an.as_folders if b.counts)
+        if n:
+            items.append(f"**AS:** {n} dolu block klasörü (HW Config okunamadı, H / H olmayan ayrımı yok).")
+    es_any = any(o.in_es for o in an.os_projects)
+    ops = [o for o in an.os_projects if o.in_es or not es_any]
+    if ops:
+        cnt = Counter(o.role for o in ops)
+        srv, stb = cnt.get("server", 0), cnt.get("standby", 0)
+        if srv or stb:
+            items.append(f"**OS server:** {srv + stb}" + (f" (redundant: {stb} standby)" if stb else "") + ".")
+        if cnt.get("client", 0):
+            items.append(f"**OS client:** {cnt['client']}.")
+        if cnt.get("es", 0) or es_any:
+            items.append(f"**ES:** {max(cnt.get('es', 0), 1)}.")
+    from . import netpro_view
+    subnets = sum(len(getattr(s, "subnets", []) or []) for _, s in netpro_view._structures(getattr(an, "net_structure", None)))
+    if subnets:
+        items.append(f"**Ağ:** {subnets} subnet.")
+    rs = getattr(an, "required_setups", None) or []
+    named = [r for r in rs if r.setup_id != "unknown_author"]
+    if named:
+        items.append(f"**Setup / add-on:** {len(named)} gerekli (kurulu eşleşen: "
+                     f"{sum(1 for r in named if r.installed.startswith('Evet'))}); liste aşağıda.")
+    return items[:ARCH_MAX]
+
+
+def project_line(an: Analysis) -> str:
+    """'Proje: Standart / Standart dışı (nedenler)'; nedenler yalnız doğrulanmış ölçütlerse yazılır."""
+    pc = getattr(an, "project_class", None)
+    if pc is None:
+        return ""
+    if pc.label == "Standart":
+        return "**Proje:** Standart."
+    if not pc.metrics.get("confirmed"):
+        return ""
+    return f"**Proje:** {pc.label} ({'; '.join(pc.reasons)})."
+
+
+SETUP_HEADERS = ["Setup / add-on", "Neden", "Kurulu mu"]
+
+
+def required_setup_rows(an: Analysis, full: bool = True) -> list[list[str]]:
+    rows = [[r.name, r.reason, r.installed] for r in getattr(an, "required_setups", None) or []]
+    if not full:
+        rows = [[a, _wcap(b, 18), c] for a, b, c in rows]
+    return rows
+
+
 def build_document(an: Analysis, full: bool = True) -> list:
     doc: list = []
     an_all, an = an, verified_view(an)        # ana bölümler: doğrulanmış bulgular; kalanı son bölüm (teyit)
@@ -957,6 +1021,13 @@ def build_document(an: Analysis, full: bool = True) -> list:
     else:
         doc.append(Para(f"PCS 7 versiyonu backup'tan otomatik tespit edilemedi (HW Config export ve WinCC projesi "
                         f"bulunamadı veya tanınmadı). {last}"))
+    pline = project_line(an)
+    if pline:
+        doc.append(Para(pline if full else _first_sentence(pline, 40)))
+    arch = architecture_items(an)
+    if arch:
+        doc.append(Heading(2, "Mevcut mimari"))
+        doc.append(Bullets(arch))
     summ = _summary_rows(an, by_group)
     if not full:
         summ = [[a, b, _wcap(c)] for a, b, c in summ]
@@ -985,6 +1056,10 @@ def build_document(an: Analysis, full: bool = True) -> list:
     sw = _software_rows(an, full)
     if sw:
         doc.append(Table(["AS", "Library / opsiyon", "Custom block'lar"], sw, cap("Yazılım içeriği"), widths=[10, 45, 45]))
+    srows = required_setup_rows(an, full)
+    if srows:
+        doc.append(Heading(1, "Gerekli setup ve add-on'lar"))
+        doc.append(Table(SETUP_HEADERS, srows, widths=[30, 52, 18]))        # numarasız (Tablo 1-6 numaralandırması bozulmasın)
 
     # ---------------- RİSKLER ----------------
     doc.append(Topline("RİSKLER"))

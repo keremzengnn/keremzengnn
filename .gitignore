@@ -40,4 +40,7 @@ KG_*.pdf
 pricing_local/
 pricing_eval*
 offer_eval*
+offer_structure_local*
 offer_local/
+teklif_taslak*.xlsx
+teklif_dayanak*.xlsx

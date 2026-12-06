@@ -29,6 +29,8 @@ FILES = [
     ("rapor.html", "Önce bakın", "Çalışma raporu (mühendis): tüm bulgular, kaynaklar, açık konular, ekler"),
     ("rapor.docx", "Müşteri / teklif", "Müşteri raporu (Word template'iyle): özet, envanter, riskler"),
     ("rapor.xlsx", "Müşteri / teklif", "Analiz Excel'i: AS envanteri, HW modüller, custom block'lar, OS/WinCC, farklar"),
+    ("teklif_taslak.xlsx", "Müşteri / teklif", "Teklif taslağı: fiyatlama şablonu doldurulmuş (şablon verilmediyse şablonsuz taslak): MLFB / adet / açıklama, mühendislik, teknik açıklamalar; fiyat yok"),
+    ("teklif_dayanak.xlsx", "Müşteri / teklif", "Teklif dayanağı: her satırın nedeni + Finding ID, risk girdileri, teyit edilecek noktalar"),
     ("envanter.xlsx", "Detay", "Envanter Excel'i: backup'taki her şey sayfa sayfa (Mevcut durum ilk sayfa)"),
     ("semboller.xlsx", "Detay", "Symbol table'lar (tüm semboller) ve sembol kontrolleri"),
     ("fark.xlsx", "Detay", "Karşılaştırma: iki backup arasındaki farklar + hangisi baz alınmalı"),
