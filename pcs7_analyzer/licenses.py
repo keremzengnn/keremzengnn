@@ -127,6 +127,23 @@ def packages_for(step: Step, station_type: str | None = None) -> list[Row]:
     return out
 
 
+MIN_PO_DATA = Path(__file__).parent / "data" / "min_po_by_memory.csv"
+
+
+@lru_cache(maxsize=1)
+def _min_po_table() -> dict[tuple[int, int], int]:
+    """FAQ 38855207: {(code_mb, data_mb): minimum PO}. Dosya yoksa boş."""
+    if not MIN_PO_DATA.exists():
+        return {}
+    with MIN_PO_DATA.open(encoding="utf-8", newline="") as f:
+        return {(int(r["code_mb"]), int(r["data_mb"])): int(r["min_po"]) for r in csv.DictReader(f)}
+
+
+def min_po_for_memory(code_mb: int, data_mb: int) -> int | None:
+    """CPU 41x-5H load memory (code MB, data MB; 1..16) için FAQ 38855207 tablosundaki minimum PO; tabloda yoksa None (tahmin yok)."""
+    return _min_po_table().get((int(code_mb), int(data_mb)))
+
+
 def _vkey(v: str) -> tuple[int, int]:
     m = re.match(r"\s*V(\d+)\.(\d+|x)", v or "")
     return (int(m.group(1)), int(m.group(2)) if m.group(2).isdigit() else 0) if m else (0, 0)

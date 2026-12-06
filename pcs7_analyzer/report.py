@@ -95,6 +95,9 @@ REFERENCES = [
     ["[4]", "SIMATIC PCS 7 Software update with utilization of new functions V9.1, Service Manual", "A5E50318285-AA", "02/2021"],
     ["[5]", "SIMATIC PCS 7 Advanced Process Library Readme V10.0 SP2 (Online)", "A5E55664721-AA", "2026"],
     ["[6]", "SIMATIC PCS 7 Software update without utilization of new functions (V7.1 SP4 - V8.1 SP1), Service Manual", "A5E32786218-AB", "03/2015"],
+    ["[7]", "SIMATIC PCS 7 Licenses and configuration limits (V10.0), Function Manual", "A5E52546770-AA", "07/2024"],
+    ["[8]", "SIMATIC PCS 7 Released Modules (V9.1), List Manual", "A5E50382290-AB", "07/2021"],
+    ["[9]", "SIMATIC PCS 7 FAQ 38855207: Minimum PO requirement depending on memory", "38855207", "-"],
 ]
 
 GENERIC_OPEN_ITEMS = [

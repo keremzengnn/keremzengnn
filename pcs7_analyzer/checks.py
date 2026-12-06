@@ -1009,6 +1009,192 @@ def lib_apl_multi_as(c, an):
                confirm="OS-AS atamasını (bir OS'in birden fazla AS'e atanıp atanmadığını) OS compile wizard ayarlarından kontrol et.")]
 
 
+# ---------------------------------------------------------------------------
+# Belgelerden çıkan kurallar (tests/test_doc_rules.py). Lisans / limit kuralları ana kaynak: Licenses V10.0 [7]
+# (V9.1 ile sayısal limitler aynıdır; fark yalnız "OS Server / OS Single Station Basic" notunda).
+# ---------------------------------------------------------------------------
+LICENSES_DOC = "[7] Licenses and configuration limits V10.0"
+RELEASED_V91 = "[8] Released Modules V9.1"
+FAQ_PO = "[9] FAQ 38855207 (minimum PO)"
+
+# Licenses V10.0, 7.3 (OS configuration limits, per multiproject) ve 5.5 (archive tags)
+LIM_SERVERS = 18            # OS / BATCH / Route Control / archive server (çift = 1) per project
+LIM_OS_CLIENTS = 40         # multi-client operation, per multi-station system
+LIM_PO_SINGLE = 8500
+LIM_PO_SERVER = 12000
+LIM_PO_AS = 2600
+LIM_ARCHIVE_TAGS_OS = 80000
+
+
+def _os_pool(an):
+    es_any = any(o.in_es for o in an.os_projects)
+    return [o for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference")
+            and not o.info.is_library]
+
+
+def _os_po_rows(an):
+    """[(OsProject, OS PO)] — Info.LicCount ProcessObjects, OS projesi başına (path eşlemesi, `licenses.os_po_projects` ile aynı)."""
+    by = getattr(getattr(an, "po", None), "os_po_by_project", None) or {}
+    ops = [o for o in an.os_projects if o.info.path]
+    out = []
+    for rel, val in sorted(by.items()):
+        n = val[0] if isinstance(val, (tuple, list)) else val
+        best = None
+        for o in ops:
+            if rel == o.info.path or rel.startswith(o.info.path.rstrip("/") + "/"):
+                if best is None or len(o.info.path) > len(best.info.path):
+                    best = o
+        if best is not None and n:
+            out.append((best, int(n)))
+    return out
+
+
+def os_limits(c, an):
+    pool = _os_pool(an)
+    if not pool:
+        return []
+    out = []
+    sure = not any(o.role_note for o in pool)           # rol proje adından kesinleşmediyse güven düşük
+    conf = Confidence.HIGH if sure else Confidence.LOW
+    n_srv = sum(1 for o in pool if o.role == "server")
+    if n_srv > LIM_SERVERS:
+        out.append(_f(c, f"{n_srv} OS server (çift = 1): projede en fazla {LIM_SERVERS} server / server çifti "
+                         "(OS, BATCH, Route Control, archive server toplamı) olabilir.", [], conf,
+                      confirm="" if sure else "OS server sayısını (proje adından çıkarılan roller) müşteriden teyit et."))
+    n_cli = sum(1 for o in pool if o.role == "client")
+    if n_cli > LIM_OS_CLIENTS:
+        out.append(_f(c, f"{n_cli} OS client: multi-client işletmede en fazla {LIM_OS_CLIENTS} OS client olabilir.", [], conf,
+                      confirm="" if sure else "OS client sayısını (proje adından çıkarılan roller) müşteriden teyit et."))
+    for o, n in _os_po_rows(an):
+        lim = LIM_PO_SINGLE if o.role == "single" else LIM_PO_SERVER if o.role in ("server", "standby") else 0
+        if lim and n > lim:
+            kind = "OS single station" if o.role == "single" else "OS server"
+            out.append(_f(c, f"{o.info.name}: OS PO {fmt_num(n)}; {kind} başına en fazla {fmt_num(lim)} PO.",
+                          [o.info.path], conf, scope=o.info.name,
+                          confirm="" if not o.role_note else f"{o.info.name}: OS rolünü (server / single) müşteriden teyit et."))
+    from . import licenses as _lic
+    for proj, n in _lic.as_po_projects(getattr(an, "po", None)):
+        if n > LIM_PO_AS:
+            out.append(_f(c, f"{proj}: AS RT PO {fmt_num(n)} (MELDOM instance sayımı, proje toplamı); AS başına en fazla "
+                             f"{fmt_num(LIM_PO_AS)} PO. Projede birden fazla AS varsa toplam AS başına bölünür.", [], Confidence.LOW,
+                          scope=proj,
+                          confirm=f"{proj}: projedeki AS sayısını ve AS başına PO dağılımını kontrol et (limit AS başınadır)."))
+    return out
+
+
+def lic_archive_tags(c, an):
+    if not _os_pool(an):
+        return []
+    return [_f(c, "Archive tag sayısı backup'tan okunamıyor (Tag Logging arşiv tanımları). OS server / single station başına en "
+                  f"fazla {fmt_num(LIM_ARCHIVE_TAGS_OS)} archive tag; 'WinCC Archive' lisansları toplanır (1.500'den başlar), "
+                  "redundant sistemde iki arşiv için de lisans gerekir, Process Historian kullanılıyorsa OS'larda yine "
+                  "WinCC Archive gerekir.", [], Confidence.LOW,
+               confirm="Her OS için archive tag sayısını (Tag Logging) ve mevcut WinCC Archive lisanslarını müşteriden / "
+                       "License Information'dan al; OS başına en fazla 80.000.")]
+
+
+def lic_pdm_tags(c, an):
+    sts = [s for s in an.stations if s.pdm_used]
+    if not sts:
+        return []
+    ipb = _mlfb_hits(an, {"6GK14115AB00", "6GK14115AB10", "6GK14115BB00"})
+    n_ipb = sum(n for v in ipb.values() for _, _, _, n in v)
+    d = (f"{', '.join(s.name for s in sts[:4])}: HW Config'te PDM ile parametrelenmiş cihaz var (PDM_PARAM). SIMATIC PDM için "
+         "'PDM TAG' lisansı (count relevant) cihaz sayısına göre gerekir; lisans yoksa PDM demo modunda en fazla 4 cihaz "
+         f"konfigüre edilir [7, Bölüm 5.9 / 5.11]. PDM Routing (S7 DSGW) kullanılıyorsa TAG: PROFIBUS subnet'li gateway başına 10, "
+         "birden fazla subnet'li 20, IE/PB link başına 10, Ethernet / PROFINET için 0.")
+    if n_ipb:
+        d += f" Backup'ta {n_ipb} IE/PB Link var (6GK1 411-5…): PDM Routing ile {n_ipb * 10} TAG."
+    return [_f(c, d, [s.source for s in sts[:1]], Confidence.HIGH, scope=sts[0].name,
+               confirm="PDM ile yönetilen cihaz sayısını ve PDM Routing (S7 DSGW) kullanımını PDM Server'dan / müşteriden teyit et.")]
+
+
+def hw_cpu_props(c, an):
+    labels = [b.as_label for b in an.as_folders if b.counts and ({"APL", "Basis"} & set(b.features))]
+    if not labels:
+        return []
+    return [_f(c, f"{_short(labels, 6)}: block update sonrası CPU properties kontrol edilmeli. Güncellenen block'lar daha fazla "
+                  "bellek ister: Local Data (priority classes) boyutu yetmezse plant download hatalanır. Ayrıca Diagnostics/Clock "
+                  "('In AS' = As slave, 'On MPI' = None), Cycle/Clock Memory ('Update OB1 process image cyclically', OB85 = "
+                  "'Only for incoming and outgoing errors') ayarları gözden geçirilmeli [1, Bölüm 9.3.3].",
+               [f"{SW_UPDATE}, 9.3.3"], Confidence.LOW, scope=labels[0],
+               confirm=f"{_short(labels, 3)}: CPU properties'te Local Data boyutunu ve Clock / OB85 ayarlarını HW Config'ten kontrol et.")]
+
+
+def lib_apl_basis_pair(c, an):
+    from .analyze import author_version
+    out = []
+    for b in an.as_folders:
+        apl = {author_version(a) for a in b.libraries.get("APL", {}) if author_version(a)}
+        bas = {author_version(a) for a in b.libraries.get("Basis Library", {}) if author_version(a)}
+        if not apl:
+            continue
+        if not b.libraries.get("Basis Library"):
+            out.append(_f(c, f"{b.as_label}: APL block'ları var ({', '.join(sorted(apl))}), Basis Library block'u yok. APL yalnız "
+                             "SIMATIC PCS 7 Basis Library kuruluysa kullanılabilir.", [b.info.dbf, f"{SW_UPDATE}, 8.7"],
+                          Confidence.LOW, scope=b.as_label,
+                          confirm=f"{b.as_label}: Basis Library'nin (driver block'ları) hangi block klasöründe / hangi sürümde olduğunu kontrol et."))
+        elif bas and apl and max(apl, key=_ver_key) != max(bas, key=_ver_key):
+            out.append(_f(c, f"{b.as_label}: APL {', '.join(sorted(apl))}, Basis Library {', '.join(sorted(bas))}: farklı sürümler. "
+                             "Interface değişikliği olan update'te tüm library'ler birlikte güncellenmelidir; yalnız bir library "
+                             "için yeni fonksiyon kullanılamaz.", [b.info.dbf, f"{SW_UPDATE}, 8.7"], Confidence.LOW,
+                          scope=b.as_label,
+                          confirm=f"{b.as_label}: APL ve Basis Library sürümlerinin neden farklı olduğunu kontrol et."))
+    return out
+
+
+def _ver_key(v: str):
+    m = re.match(r"V(\d+)[._](\d+)", v or "")
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def _released_v91():
+    from .analyze import data_dirs
+    from .released_modules import ReleasedModules
+    for d in data_dirs():
+        for p in sorted(d.glob("released_modules_V9.1*.csv")) if d.is_dir() else []:
+            return ReleasedModules.load(p)
+    return None
+
+
+def hw_released_dropped(c, an):
+    if not an.stations or not an.released_list:
+        raise NotChecked("HW Config (.cfg / .s7h) veya data/released_modules_<versiyon>.csv yok")
+    old = _released_v91()
+    if old is None:
+        raise NotChecked("data/released_modules_V9.1.csv yok")
+    from .released_modules import MatchStatus
+    hits = [m for m in an.hw_matches if m.kind == "modül" and m.status == MatchStatus.NOT_FOUND.value
+            and old.match(m.order).entries]
+    if not hits:
+        return []
+    return [_f(c, f"{len(hits)} modül tipi Released Modules V9.1 listesinde vardı, V10.0 SP2 listesinde yok: "
+                  + _short([f"{m.order} {m.fw} ×{m.count} ({', '.join(m.stations)})".replace("  ", " ") for m in hits], 6)
+                  + ". V10.0 SP2'de released değil -> değişim planlanmalı.",
+               [an.released_list, "released_modules_V9.1.csv", RELEASED_V91], scope=hits[0].stations[0] if hits[0].stations else "")]
+
+
+def as_min_po_memory(c, an):
+    cpus = sorted({f"{s.name}: {o}" for s in an.stations for o, _, _ in s.cpus if re.match(r"6ES7 ?41[0467]-5H", o or "", re.I)})
+    if not cpus:
+        return []
+    return [_f(c, f"CPU load memory (code / data MB) backup'tan okunamıyor ({_short(cpus, 3)}). Dikkate alınacak minimum PO "
+                  "belleğe göre 90 (1 + 1 MB) ile 1.626 (16 + 16 MB) arasındadır.", [FAQ_PO], Confidence.LOW,
+               confirm=f"{_short(cpus, 3)}: CPU'nun code / data belleğini (MB) HW Config'ten al; minimum PO'yu "
+                       "FAQ 38855207 tablosundan (data/min_po_by_memory.csv) bul ve AS RT PO ile karşılaştır.")]
+
+
+def os_language(c, an):
+    if not an.os_projects:
+        return []
+    return [_f(c, "OS proje dilleri ve PC işletim sistemi dili backup'tan okunamıyor. Asian dil kolonu / Asian OS / Asian "
+                  "PCS 7 sürümü varsa USB hardlock gerekir; Asian metin gerekmiyorsa dil kolonları OS text library'den "
+                  "silinir. Update sonrası eklenen display dillerinde mesaj metinleri block instance'larında İngilizce görünür.",
+               [], Confidence.LOW,
+               confirm="OS proje dillerini ve PC işletim sistemi dilini müşteriden teyit et (Asian dil kolonu olup olmadığı); "
+                       "update sonrası eklenecek display dillerini sor.")]
+
+
 CHECKS: list[Check] = [
     # --- Hardware ---
     Check("HW_RELEASED", "Hardware uyumluluğu", "Released Modules listesinde bulunamayan MLFB/FW", H, RELEASED, hw_released),
@@ -1045,7 +1231,7 @@ CHECKS: list[Check] = [
     Check("LIB_RESERVED_NUMBERS", "SFC ayrılmış numaralar", "FB245/246/300, FC240-250: SFC için ayrılmış, custom block çakışması", H,
           f"{SW_UPDATE}, 9.5.15", lib_reserved_numbers),
     Check("LIB_LEGACY_AUTHOR", "Eski library author'ları", "Eski PCS 7 (V6/V7.0) library block'ları (DRIVER60/70, COMM60/70)", M,
-          f"{SW_UPDATE}, 9.5.11", lib_legacy_author),
+          f"{SW_UPDATE}, 9.5.8 / 9.5.11", lib_legacy_author),
     Check("BLK_PA_CPU_MANUAL", "PA_CPU", "PA_CPU otomatik güncellenmez, elle kopyalanır", L, f"{SW_UPDATE}, 9.5.15", blk_pa_cpu),
     Check("LIB_MIXED_VERSIONS", "Karışık library versiyonları", "Aynı library'nin karışık versiyonları", M,
           f"{SW_UPDATE}, 9.5.2 / 8.7", lib_mixed),
@@ -1090,6 +1276,23 @@ CHECKS: list[Check] = [
     Check("SFC_VISU", "SFC görselleştirme", "SfcRtBase/ChartLst: SFC görselleştirme kullanımı", L, "-", sfc_visu),
     Check("ARCHIVES", "Arşivler", "Arşiv segmentleri ve SQL log boyutu", L, "-", archives),
     Check("CONS_CLIENTS", "Client tutarlılığı", "Client'lar arası içerik farkları", M, "-", cons_clients),
+    # --- Belgelerden çıkan kurallar ---
+    Check("OS_LIMITS", "OS limitleri", "OS server / client sayısı ve OS-AS PO sınırları (OS server 12.000, single 8.500, AS 2.600)",
+          M, f"{LICENSES_DOC}, 7.3", os_limits),
+    Check("LIC_ARCHIVE_TAGS", "Archive tag lisansı", "OS başına en fazla 80.000 archive tag; WinCC Archive lisansları", L,
+          f"{LICENSES_DOC}, 5.5", lic_archive_tags),
+    Check("LIC_PDM_TAGS", "PDM tag lisansı", "SIMATIC PDM kullanımı: PDM TAG lisansı (cihaz sayısı), PDM Routing TAG kuralları", M,
+          f"{LICENSES_DOC}, 5.9 / 5.11", lic_pdm_tags),
+    Check("AS_MIN_PO_MEMORY", "Minimum PO (bellek)", "CPU 41x-5H bellek konfigürasyonuna göre dikkate alınacak minimum PO", L,
+          FAQ_PO, as_min_po_memory),
+    Check("HW_CPU_PROPS", "CPU properties", "Block update sonrası CPU Local Data, clock ve OB85 ayarları", L,
+          f"{SW_UPDATE}, 9.3.3", hw_cpu_props),
+    Check("LIB_APL_BASIS_PAIR", "APL / Basis Library", "APL için Basis Library gerekir; update'te tüm library'ler birlikte", L,
+          f"{SW_UPDATE}, 8.7", lib_apl_basis_pair),
+    Check("HW_RELEASED_DROPPED", "Released Modules geçmişi", "V9.1 listesinde olup V10.0 SP2 listesinde olmayan modüller", M,
+          f"{RELEASED_V91}; {RELEASED}", hw_released_dropped),
+    Check("OS_LANGUAGE", "OS / PC dili", "Asian text / USB hardlock; eklenen display dillerinde İngilizce mesaj metni", L,
+          f"{SW_UPDATE}, 4.2 / 9.5.3", os_language),
 ]
 
 
@@ -1181,6 +1384,16 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "SFC_VISU": ("OS compile'da SFC visualization işaretle; lisansı teyit et.", "Siemens"),
     "ARCHIVES": ("Arşivin taşınıp taşınmayacağını müşteriyle kararlaştır.", "Müşteri"),
     "CONS_CLIENTS": ("Farklı client gruplarının amacını müşteriyle teyit et.", "Müşteri"),
+    "OS_LIMITS": ("Aşılan sınır için OS / AS bölünmesini planla; limit değerlerini Licenses V10.0 7.3 ile doğrula.", "Siemens + Müşteri"),
+    "LIC_ARCHIVE_TAGS": ("OS başına archive tag sayısını ve WinCC Archive lisanslarını müşteriden al.", "Müşteri"),
+    "LIC_PDM_TAGS": ("PDM ile yönetilen cihaz sayısını ve PDM Routing kullanımını müşteriden al; PDM TAG lisansını buna göre belirle.",
+                     "Müşteri"),
+    "AS_MIN_PO_MEMORY": ("CPU bellek konfigürasyonunu (code / data MB) HW Config'ten al; minimum PO tablosuyla karşılaştır.", "Siemens"),
+    "HW_CPU_PROPS": ("Update sonrası CPU properties'te Local Data boyutunu, clock ve OB85 ayarlarını kontrol et.", "Siemens"),
+    "LIB_APL_BASIS_PAIR": ("APL ve Basis Library'yi birlikte güncelle; Basis Library'nin kurulu olduğunu doğrula.", "Siemens"),
+    "HW_RELEASED_DROPPED": ("V10.0 SP2'de released olmayan modülleri değiştir; halef modülü Released Modules / Compatibility Tool ile belirle.",
+                            "Siemens + Müşteri"),
+    "OS_LANGUAGE": ("OS proje dillerini ve PC dilini müşteriden teyit et; Asian text varsa USB hardlock planla.", "Müşteri"),
 }
 
 

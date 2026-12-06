@@ -154,6 +154,15 @@ Müşteri backup'ı ve müşteriye özel beklenen değerler **repoya girmez (rep
 | Basis TCiR sadece CPU 410-5H >= V8.2; APL TCiR ≤V9.1 SP2 -> ≥V10 sadece 410-5H | Basis Readme 5.2, APL Readme 4.4 | HW_CPU410_FW_TCIR (roadmap: "Library update yöntemi (TCiR)") |
 | V10.0/SP1/SP2'de interface'i değişen block listesi | APL Readme 5.x, Basis Readme 6.x | LIB_INTERFACE (data/block_changes_V10.0SP2.csv) |
 | PCS 7 V8.1 = STEP 7 V5.5 SP4 + WinCC V7.3 | PCS 7 Readme V8.1 SP1, Bölüm 5 | versiyon tespiti (diğer eşlemeler confidence low) |
+| OS limitleri: server / server çifti ≤ 18, OS client ≤ 40, PO: OS server 12.000, single 8.500, AS 2.600 (V9.1 ile aynı) | [7] Licenses V10.0, 7.3 | OS_LIMITS |
+| Archive tag: OS başına ≤ 80.000, WinCC Archive lisansları toplanır, PH'de de OS'ta gerekir | [7] 5.5 | LIC_ARCHIVE_TAGS (teyit) |
+| PDM TAG lisansı; lisanssız PDM demo ≤ 4 cihaz; PDM Routing TAG: 10 / 20 / IE-PB link 10 | [7] 5.9, 5.11 | LIC_PDM_TAGS |
+| Minimum PO belleğe göre (CPU 41x-5H code x data MB, 90…1.626) | FAQ 38855207 | AS_MIN_PO_MEMORY (bellek okunamaz: teyit), `data/min_po_by_memory.csv`, `licenses.min_po_for_memory` |
+| Update sonrası CPU properties: Local Data boyutu, clock (In AS = As slave, On MPI = None), OB1 PIP, OB85 | [1] 9.3.3 | HW_CPU_PROPS (teyit) |
+| APL yalnız Basis Library ile; interface değişen update'te tüm library'ler birlikte | [1] 8.7 | LIB_APL_BASIS_PAIR (teyit) |
+| V9.1 listesinde olup V10.0 SP2 listesinde olmayan modül | [8] Released Modules V9.1 + [2] | HW_RELEASED_DROPPED, `data/released_modules_V9.1.csv` (`released_extract --layout`) |
+| Asian text / Asian OS: USB hardlock; eklenen display dillerinde İngilizce mesaj metni | [1] 4.2, 9.5.3 | OS_LANGUAGE (teyit) |
+| PH/IS lisans kademesi V8.x → V9.1: tam paket yoksa aynı from_version'dan daha düşük to_version paketi | Katalog ST PCS 7 2024 (16/30, 16/19) | `licenses._step_rows` |
 
 Veri dosyası yeniden üretimi: `python tools/extract_block_changes.py --apl <AdvLib-Readme.md> --basis <BasLib-Readme.md> -o pcs7_analyzer/data/block_changes_V10.0SP2.csv`
 
