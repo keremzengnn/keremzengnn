@@ -752,7 +752,12 @@ def _os(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     for o in d.os_projects:
         in_es = o.project != "-"
         role = "library" if o.is_library else os_role(o.name)
-        if role in ("?", "client"):
+        from_file = False
+        if role in ("?", "client", "server"):
+            file_role = _file_role(src, o)          # analyze ile aynı kural: dosyadan yüksek güvenli rol addan üstün
+            if file_role:
+                role, from_file = file_role, True
+        if not from_file and role in ("?", "client"):
             arch = archive_files(src.entries, o.path, o.name)
             if arch.get("alg_tlg") or arch.get("segments"):
                 role = "server (arşiv var)"
@@ -772,6 +777,32 @@ def _os(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
         inv.add_confirm("OS projeleri", f"{len(noroll)} OS projesinin rolü proje adından belirlenemedi "
                         f"({_short_list(sorted(noroll), 8)}): rolü (server / client / standby) teyit edin", "OS projeleri")
     inv.sheets.append(sh)
+
+
+def _file_role(src: Source, o) -> str:
+    """OS rolü dosyadan (winccom/SETTINGS.OM ProjectType; analyze._analyze_os ile aynı kural): yalnız yüksek güvenle
+    single/server -> 'server', client -> 'client'. Okunamazsa / düşük güvenliyse boş (ad kuralı kalır)."""
+    from .parsers.wincc_role import read_role
+    try:
+        ev = read_role(src.entries, o.path, src.read_bytes)
+    except Exception:  # noqa: BLE001 - rol okuma hatası envanteri durdurmaz
+        return ""
+    if ev is not None and ev.confidence == "high" and ev.role in ("single", "server", "client"):
+        return "client" if ev.role == "client" else "server"
+    return ""
+
+
+def _wincc_conn(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
+    """WinCC Tag Management bağlantıları (OS .mdf): OS projesi | Bağlantı | Tür/Kanal. Boşsa sayfa yazılmaz."""
+    from .parsers.wincc_conn import read_wincc_connections
+    from .unknown import UnknownRecorder
+    paths = [o.path for o in d.os_projects if not o.is_library]
+    if not paths:
+        return
+    conns = read_wincc_connections(src, UnknownRecorder(), paths)
+    if conns:
+        inv.sheets.append(Sheet("WinCC bağlantıları", ["OS projesi", "Bağlantı", "Tür/Kanal"],
+                                sorted([[c.os_project, c.name, c.channel] for c in conns]), widths=[28, 36, 28]))
 
 
 def wincc_build_label(build: str) -> str:
@@ -914,6 +945,8 @@ def _format_probe(src: Source, max_records: int = 200_000) -> list[str]:
     out += ["", "## .mcp içindeki versiyon dizileri", ", ".join(f"{k}×{v}" for k, v in toks.most_common(20)) or "-"]
     from .probes import wincc_probe   # WinCC klasör yapısı (sadece sayı/kod, maskeli yol)
     out += wincc_probe(src)
+    from .probes import wincc_conn_probe   # Tag Management bağlantıları (.mdf): sayı + ham sabit bayt, ad / adres yok
+    out += ["", "## WinCC bağlantıları (.mdf)"] + wincc_conn_probe(src)
     return out
 
 
@@ -1282,6 +1315,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     stage("Symbol table", _symbols, src, d, inv, fb_sets)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
+    stage("WinCC bağlantıları", _wincc_conn, src, d, inv)
     stage("Kurulu yazılım / lisans export'ları", _software, src, d, inv)
     stage("NetPro bağlantıları", _netpro, src, d, inv)
     stage("Hardware", _hardware, inv)
@@ -1321,7 +1355,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
 
 # Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Özel bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
-SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Özel bloklar", "Özel blok detayı", None, "OS projeleri", "Bağlantılar",
+SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Özel bloklar", "Özel blok detayı", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
                "Projeler", "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 

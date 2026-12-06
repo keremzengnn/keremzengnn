@@ -513,7 +513,11 @@ def licenses(c, an):
     if not an.as_folders:
         return []
     opts = sorted({f for b in an.as_folders for f in b.features} & {"F-System", "Logic Matrix", "Modbus TCP / Siemens add-on", "SFC"})
-    return [_f(c, "Upgrade paketleri kademeli (V7.1 → V8.2, V8.x → V9.x, V9.x → V10.0.x) [1, Bölüm 4.3]."
+    from . import licenses as _lic
+    chain = _lic.upgrade_chain(getattr(an, "pcs7_family", None))
+    head = (f"Lisans upgrade paketleri kademeli: {_lic.chain_text(an.pcs7_family)} [1, Bölüm 4.3]." if chain
+            else f"Lisans upgrade zinciri: {_lic.chain_note(getattr(an, 'pcs7_family', None))}")
+    return [_f(c, head
                + (f" {', '.join(opts)} gibi opsiyonların lisansları ayrıca kontrol edilmeli." if opts else ""))]
 
 
