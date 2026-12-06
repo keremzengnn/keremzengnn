@@ -288,3 +288,13 @@ ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadec
 ## Sürümleme
 SemVer; tek kaynak `pcs7_analyzer/__init__.py` `__version__` (pyproject senkron). Her sürümde `CHANGELOG.md` (Keep a Changelog)
 ilk başlığı aynı sürüm olmalı (`tests/test_version.py`). Release: `v<sürüm>` tag'i -> `windows.yml` `PCS7Analyzer-<sürüm>.exe` yayınlar.
+
+## Çalışma şekli (ana oturum = yönetici)
+- Ana oturum planlar ve dağıtır; kodun büyük kısmını agent'lar yazar (`.claude/agents/`): `pcs7-architect` (opus, plan),
+  `pcs7-developer` / `pcs7-quick` (kod), `pcs7-explorer` (haiku, salt-okur arama), `pcs7-reviewer` (doğrulama),
+  `pcs7-organizer` (açık iş takibi).
+- Plan ve durum dosyada tutulur, sohbette değil: `docs/ROADMAP_v1.md`, `docs/ACIK_ISLER.md`, `docs/DECISIONS.md`.
+- Paralel iş: her agent'a **dosya sahipliği** yaz (sahip olduğu / dokunmayacağı dosyalar); iki agent aynı dosyayı düzenlemez.
+- Her kod değişikliğinden sonra `pcs7-reviewer`: tam test, demo QA, gerçek çıktıda yasak kalıp ve sızıntı taraması.
+- Bitiş adımı: commit → push → CI yeşil → exe'yi `D:\Claude_Terminal\PCS7Analyzer_exe` klasörüne kopyala → `docs/ACIK_ISLER.md` güncelle.
+- Agent'lar dosyayı yalnız Edit/Write ile değiştirir; kod tarama hook'u reddederse atlatılmaz, kullanıcıya bildirilir.
