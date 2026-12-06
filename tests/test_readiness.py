@@ -64,7 +64,11 @@ def test_comm_std_and_min_version(tmp_path):
     assert comm and "SEND_R" in comm[0].detail and "VERİ YOK" in comm[0].detail
     chk = next(c for c in CHECKS if c.id == "PROJ_MIN_VERSION")
     an.pcs7_family = "V7.0"
-    assert chk.func(chk, an)[0].blocking
+    old = chk.func(chk, an)[0]
+    assert old.blocking                                     # önem/blocking değişmez
+    assert "geçiş yolu belgede yok" in old.detail
+    assert "ara versiyon" not in old.detail and "edilemez" not in old.detail   # ara adım / 'yükseltilemez' ifadesi yok
+    assert "Siemens desteğine" in old.confirm_action
     an.pcs7_family = None
     try:
         chk.func(chk, an)

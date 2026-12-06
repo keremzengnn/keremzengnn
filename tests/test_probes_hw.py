@@ -24,7 +24,7 @@ def _build(root: Path):
     write_dbf(hs / "s7hk31ax" / "HRELATI1.DBF",
               [("SOBJID", "N", 10), ("SOBJTYP", "N", 10), ("RELID", "N", 10), ("TOBJID", "N", 10),
                ("TOBJTYP", "N", 10), ("TUNITID", "N", 10), ("TUNITTYP", "N", 10)],
-              [{"SOBJID": 10, "SOBJTYP": 5, "RELID": 16, "TOBJID": 99, "TOBJTYP": 7, "TUNITID": 1, "TUNITTYP": 3}],
+              [{"SOBJID": 10, "SOBJTYP": 5, "RELID": 16, "TOBJID": 99, "TOBJTYP": 1327361, "TUNITID": 1, "TUNITTYP": 3}],
               memo=None)
     write_dbf(hs / "s7hk31ax" / "HATTRIB1.DBF",
               [("IDA", "N", 10), ("ATTRIID", "N", 10), ("ATTFORMAT", "N", 5), ("LONGVALUE", "N", 10),

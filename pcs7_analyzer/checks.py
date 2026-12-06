@@ -259,13 +259,14 @@ def proj_min_version(c, an):
     if not m:
         raise NotChecked("PCS 7 versiyonu tespit edilemedi")
     if (int(m.group(1)), int(m.group(2))) < (7, 1):
-        return [_f(c, f"Proje PCS 7 {fam} ailesinde görünüyor: V7.1 SP4'ten eski proje doğrudan V10.0 SP2'ye update "
-                      "edilemez (önce ara versiyona taşınmalı).", [], Confidence.LOW if an.pcs7_family_confidence != "high"
+        return [_f(c, f"Proje PCS 7 {fam} ailesinde görünüyor: belgelenmiş update prosedürü V7.1 SP4 öncesi sürümleri "
+                      "doğrudan kapsamıyor; geçiş yolu belgede yok.", [], Confidence.LOW if an.pcs7_family_confidence != "high"
                    else Confidence.HIGH, blocking=True,
-                   confirm="Olası engelleyici: PCS 7 sürümünü SIMATIC Manager proje özelliklerinden teyit et; "
-                           "V7.1'den eskiyse doğrudan update edilemez.")]
+                   confirm="Belgelenmiş ara geçiş prosedürü için Siemens desteğine / güncel Software Update dokümanlarına danış; "
+                           "PCS 7 sürümünü SIMATIC Manager proje özelliklerinden teyit et.")]
     if (int(m.group(1)), int(m.group(2))) == (7, 1):
-        return [_f(c, "Proje PCS 7 V7.1 ailesinde: V7.1 SP4 altı doğrudan update edilemez.", [], Confidence.LOW,
+        return [_f(c, "Proje PCS 7 V7.1 ailesinde: belgelenmiş update prosedürü V7.1 SP4 öncesini doğrudan kapsamıyor; "
+                      "geçiş yolu belgede yok.", [], Confidence.LOW,
                    confirm="Projenin PCS 7 V7.1 SP4 veya üzeri olduğunu SIMATIC Manager'daki proje özelliklerinden teyit et.")]
     return []
 
@@ -1174,7 +1175,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "BLK_CUSTOM": ("Custom block source'larını iste; dry-run'da compile ve fonksiyon testi yap.", "Siemens + Müşteri"),
     "BLK_UNUSED": ("Instance'sız block'ların gerçekten kullanılmadığını teyit et (multi-instance olabilir).", "Siemens"),
     "BLK_SYMBOL_MISMATCH": ("Symbol table ile block klasörünü SIMATIC Manager'da karşılaştır.", "Siemens"),
-    "PROJ_MIN_VERSION": ("Projeyi önce V7.1 SP4+ ara versiyona taşı.", "Siemens"),
+    "PROJ_MIN_VERSION": ("Projenin PCS 7 sürümünü teyit et; V7.1 SP4 öncesiyse belgelenmiş geçiş yolu için Siemens desteğine danış.", "Siemens"),
     "BLK_FC_SIZE": ("Büyük runtime group'ları dry-run öncesi böl; compile sonucunu kontrol et.", "Siemens"),
     "BLK_KNOW_HOW": ("Korumalı block'ların şifresini veya üreticinin V10 sürümünü müşteriden iste.", "Müşteri"),
     "COMM_STD": ("Bağlantı parametrelerini (ID, R_ID, IP, port) ve NetPro'yu kontrol et; karşı tarafı teyit et.", "Siemens + Müşteri"),

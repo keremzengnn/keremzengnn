@@ -187,7 +187,7 @@ def _hw_internal(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
         if "/homsave7/" not in "/" + low or not low.endswith(".dbf"):
             continue
         try:
-            table = dbfread.DBF(str(src.materialize(e.rel)), encoding="latin1", char_decode_errors="ignore",
+            table = dbfread.DBF(str(src.materialize_with_memo(e.rel)), encoding="latin1", char_decode_errors="ignore",
                                 ignore_missing_memofile=True)
             found: Counter = Counter()
             for rec in table:

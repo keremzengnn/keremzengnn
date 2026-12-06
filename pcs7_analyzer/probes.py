@@ -80,13 +80,16 @@ def _probe(src) -> list[str]:
 # Gizlilik: NAME yok, STRINGVAL ham yok, ID'ler yalnız oran, MLFB'den ilk 7 karakter, IP/yorum yok.
 # ---------------------------------------------------------------------------------------------------------------
 _HW_LIMIT = 200_000
-_S7H_DIR = re.compile(r"^s7h[a-z0-9]{4,5}$", re.I)
+_S7H_DIR = re.compile(r"^s7h\w{3,8}$", re.I)
 _MLFB = re.compile(r"^[0-9][A-Z]{2}[0-9] ?[0-9A-Z]{3}-[0-9A-Z]{3}", re.I)
 _FW = re.compile(r"^V?\d+\.\d+")
 _IPV4 = re.compile(r"(?<!\d)\d{1,3}(\.\d{1,3}){3}(?!\d)")
 _GSD = re.compile(r"\.gs[a-z]\b|^gsd", re.I)
 _CPU_MLFB = re.compile(r"^6ES7 ?(41\d|31[2-9])-")
 _NUM = re.compile(r"^-?\d+([.,]\d+)?$")
+CPU_TOBJTYP = 1327361          # HRELATI1: RELID 16 + bu TOBJTYP = CPU (diğer TOBJTYP'ler: IM153 / CP / GSD head vb.)
+_MLFB_ANY = re.compile(r"(?<![0-9A-Z])[0-9][A-Z]{2}[0-9] ?[0-9A-Z]{3}-[0-9A-Z]{3}", re.I)
+_FW_ANY = re.compile(r"(?<![\w.])V\d+\.\d+")
 _CAT_OK = re.compile(r"^[A-Za-z0-9_.]{1,20}$")
 _HW_FILES = ("HOBJECT1.DBF", "HRELATI1.DBF", "HATTRIB1.DBF", "HATTRME1.DBF", "HATTARY1.DBF")
 
@@ -114,7 +117,9 @@ def _hw_rows(src, rel: str):
 
     from ._vendor import dbfread
     from .blockmap import _TolerantParser
-    t = dbfread.DBF(str(src.materialize(rel)), encoding="latin1", char_decode_errors="replace",
+    # DBF + aynı adlı .DBT/.FPT birlikte açılır (zip girdide memo da temp'e çıkar); memo gerçekten yoksa ignore
+    mat = getattr(src, "materialize_with_memo", src.materialize)
+    t = dbfread.DBF(str(mat(rel)), encoding="latin1", char_decode_errors="replace",
                     ignore_missing_memofile=True, parserclass=_TolerantParser)
     fields = [(f.name.upper(), f.type) for f in t.fields]
     rows = [{k.upper(): v for k, v in r.items()} for r in islice(iter(t), _HW_LIMIT)]
@@ -231,10 +236,21 @@ def _hw_probe(src) -> list[str]:
                 continue
             cl = Counter(_hw_class(r.get(n)) for r in rs)
             if not cl.get("MLFB"):
+                out.append(f"  - alan {n}: sınıf {_hist(cl)}")
                 continue
             fam = Counter(str(r.get(n)).strip()[:7] for r in rs if _hw_class(r.get(n)) == "MLFB")
             cpu = sum(1 for r in rs if _CPU_MLFB.match(str(r.get(n) or "").strip()))
             out.append(f"  - alan {n}: sınıf {_hist(cl)}; CPU regex eşleşmesi {cpu}; aile (ilk 7) ilk 15: {_hist(fam, 15)}")
+    for title, fn in (("memo (HATTRME1/HATTARY1)", lambda: _x_memo(data)),
+                      ("proje geneli join", lambda: _x_join(data, project_of)),
+                      ("konum tekilliği", lambda: _x_position(data, project_of, labels)),
+                      ("station / .s7h karşılaştırma", lambda: _x_stations(src, entries, data, project_of, labels)),
+                      ("yazılım", lambda: _x_software(src, entries)),
+                      ("PO", lambda: _x_po(src, entries))):
+        try:
+            out += fn()
+        except Exception as ex:  # noqa: BLE001
+            out.append(f"- Bölüm '{title}': okunamadı ({type(ex).__name__})")
     return out
 
 
@@ -264,15 +280,26 @@ def _hw_label(lab, keys, data, station_ids, project_of) -> list[str]:
 
     cpu_pos: Counter = Counter()
     n_cpu = 0
+    other_head: Counter = Counter()
     for k, (_, hrows) in ho:
         if "HRELATI1.DBF" not in data[k]:
             continue
-        cpu_ids = {_int(r.get("SOBJID")) for r in data[k]["HRELATI1.DBF"][1] if _int(r.get("RELID")) == 16}
+        cpu_ids = set()
+        for r in data[k]["HRELATI1.DBF"][1]:
+            if _int(r.get("RELID")) != 16:
+                continue
+            if _int(r.get("TOBJTYP")) == CPU_TOBJTYP:
+                cpu_ids.add(_int(r.get("SOBJID")))
+            else:
+                other_head[_int(r.get("TOBJTYP"))] += 1
         for r in hrows:
             if _int(r.get("ID")) in cpu_ids:
                 n_cpu += 1
                 cpu_pos[(_int(r.get("SUBSTATN")), _int(r.get("MODULN")))] += 1
-    out.append(f"  - RELID=16 SOBJID CPU nesneleri (n={n_cpu}) (SUBSTATN, MODULN): " + _hist(cpu_pos))
+    out.append(f"  - RELID=16 ve TOBJTYP={CPU_TOBJTYP} SOBJID nesneleri (CPU varsayımı, n={n_cpu}) "
+               f"(SUBSTATN, MODULN): " + _hist(cpu_pos))
+    if other_head:
+        out.append("  - RELID=16, TOBJTYP CPU değil (IM153 / CP / GSD head vb.) TOBJTYP×adet: " + _hist(other_head))
 
     rel_rows = [r for k in keys if "HRELATI1.DBF" in data[k] for r in data[k]["HRELATI1.DBF"][1]]
     if rel_rows:
@@ -292,19 +319,9 @@ def _hw_label(lab, keys, data, station_ids, project_of) -> list[str]:
                     hit += v in ids
         return f"{fn[:-4]}.{field} {_pct(hit, tot)}"
 
-    tu = [0, 0]
-    for k in keys:
-        if "HRELATI1.DBF" in data[k]:
-            sids = station_ids.get(project_of(k), set())
-            for r in data[k]["HRELATI1.DBF"][1]:
-                v = _int(r.get("TUNITID"))
-                if v is not None:
-                    tu[1] += 1
-                    tu[0] += v in sids
     out.append("  - HOBJECT1.ID içinde olma: " + "; ".join([
         join("HRELATI1.DBF", "SOBJID"), join("HRELATI1.DBF", "TOBJID"), join("HATTRIB1.DBF", "IDA"),
-        join("HATTARY1.DBF", "IDY"), join("HATTRME1.DBF", "IDM")]) +
-        f"; HRELATI1.TUNITID in s7hstatx station ID {_pct(*tu)}")
+        join("HATTARY1.DBF", "IDY"), join("HATTRME1.DBF", "IDM")]))
 
     at = [r for k in keys if "HATTRIB1.DBF" in data[k] for r in data[k]["HATTRIB1.DBF"][1]]
     if at:
@@ -339,3 +356,270 @@ def _hw_label(lab, keys, data, station_ids, project_of) -> list[str]:
                     sigs[sg] += 1
         out.append(f"    - memo uzunluk {_minmax(lens)}; ilk 4 byte imzası (hex) ilk 10: " + _hist(sigs, 10))
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Prob turu 2 (aynı gizlilik kuralı: NAME / ham STRINGVAL / IP / tam MLFB yok; MLFB'den ilk 7 karakter; ID yalnız oran)
+# ---------------------------------------------------------------------------------------------------------------
+def _memo_text(v) -> str | None:
+    if v is None:
+        return None
+    b = bytes(v) if isinstance(v, (bytes, bytearray)) else str(v).encode("latin1", "replace")
+    return b.replace(b"\x00", b"").decode("latin1")
+
+
+def _by_project(data, project_of) -> dict:
+    """{proje: {dosya: [(alanlar, kayıtlar, klasör anahtarı)]}}"""
+    out: dict = {}
+    for key, files in data.items():
+        for fn, (fl, rs) in files.items():
+            out.setdefault(project_of(key), {}).setdefault(fn, []).append((fl, rs, key))
+    return out
+
+
+def _x_memo(data) -> list[str]:
+    out = []
+    for fn, idf in (("HATTRME1.DBF", "ATTRIIDM"), ("HATTARY1.DBF", "ATTRIIDY")):
+        got = [v for files in data.values() for f2, v in files.items() if f2 == fn]
+        if not got:
+            continue
+        rs = [r for _, rr in got for r in rr]
+        mf = sorted({n for fl, _ in got for n, t in fl if t in ("M", "B", "G")})
+        lens: list = []
+        cls: Counter = Counter()
+        fam: Counter = Counter()
+        by_id: Counter = Counter()
+        has_mlfb = has_fw = 0
+        for r in rs:
+            for f in mf:
+                txt = _memo_text(r.get(f))
+                if txt is None:
+                    continue
+                lens.append(len(txt))
+                c = _hw_class(txt.strip())
+                cls[c] += 1
+                by_id[(r.get(idf), c)] += 1
+                m = _MLFB_ANY.search(txt)
+                if m:
+                    has_mlfb += 1
+                    fam[m.group()[:7].upper()] += 1
+                has_fw += bool(_FW_ANY.search(txt))
+        out.append(f"- {fn[:-4]} memo ({mf}): {len(rs)} kayıt, memo dolu {len(lens)}; uzunluk {_minmax(lens)}; "
+                   f"{idf} ilk 40: " + _hist(Counter(r.get(idf) for r in rs)))
+        out.append(f"  - memo biçim sınıfı: {_hist(cls)}; MLFB içeren {has_mlfb}; FW içeren {has_fw}")
+        out.append(f"  - ({idf}, sınıf) ilk 30: {_hist(by_id, 30)}")
+        out.append(f"  - MLFB aile (ilk 7 karakter) ilk 20: {_hist(fam, 20)}")
+    return out
+
+
+def _x_join(data, project_of) -> list[str]:
+    pdata = _by_project(data, project_of)
+    hit_t = tot_t = hit_u = tot_u = 0
+    for files in pdata.values():
+        ids = {_int(r.get("ID")) for _, rs, _ in files.get("HOBJECT1.DBF", []) for r in rs}
+        for _, rs, _k in files.get("HRELATI1.DBF", []):
+            for r in rs:
+                v = _int(r.get("TOBJID"))
+                if v is not None:
+                    tot_t += 1
+                    hit_t += v in ids
+        for _, rs, _k in files.get("HOBJECT1.DBF", []):
+            for r in rs:
+                v = _int(r.get("UNITID"))
+                if v is not None:
+                    tot_u += 1
+                    hit_u += v in ids
+    return [f"- Proje geneli (tüm hOmSave7 alt klasörleri) HOBJECT1.ID içinde çözülme: HRELATI1.TOBJID "
+            f"{_pct(hit_t, tot_t)}; HOBJECT1.UNITID {_pct(hit_u, tot_u)}"]
+
+
+def _x_position(data, project_of, labels) -> list[str]:
+    pdata = _by_project(data, project_of)
+    n_rows = n_keys = n_dup = max_rep = 0
+    rep: Counter = Counter()
+    for files in pdata.values():
+        c: Counter = Counter()
+        for _, rs, key in files.get("HOBJECT1.DBF", []):
+            if labels.get(key) == "s7hstatx":
+                continue
+            for r in rs:
+                c[tuple(_int(r.get(f)) for f in ("UNITID", "DPSUBSN", "SUBSTATN", "MODULN", "SUBMODN"))] += 1
+        n_rows += sum(c.values())
+        n_keys += len(c)
+        for v in c.values():
+            rep[v] += 1
+            n_dup += v > 1
+            max_rep = max(max_rep, v)
+    return [f"- Konum tekilliği (UNITID, DPSUBSN, SUBSTATN, MODULN, SUBMODN; s7hstatx hariç): kayıt {n_rows}, "
+            f"tekil anahtar {n_keys}, tekrarlı anahtar {n_dup}, en çok tekrar {max_rep}; tekrar sayısı×anahtar: "
+            + _hist(rep, 10)]
+
+
+def _x_stations(src, entries, data, project_of, labels) -> list[str]:
+    from .parsers.hwconfig import scan_s7h
+    pdata = _by_project(data, project_of)
+    s7h: dict[str, list[str]] = {}
+    for e in entries:
+        if not e.name.lower().endswith(".s7h"):
+            continue
+        parts = e.rel.split("/")
+        for i, p in enumerate(parts[:-1]):
+            if p.lower() == "homsave7":
+                s7h.setdefault("/".join(parts[:i]), []).append(e.rel)
+                break
+    out = ["- Station bazında HOBJECT1 nesne adedi (UNITID'e göre) ↔ .s7h MLFB adedi "
+           "(anonim sıra; eşleşme varsayımı yok):"]
+    for pi, proj in enumerate(sorted(set(pdata) | set(s7h))[:30], 1):
+        by_unit: dict = {}
+        for _, rs, key in pdata.get(proj, {}).get("HOBJECT1.DBF", []):
+            if labels.get(key) == "s7hstatx":
+                continue
+            for r in rs:
+                by_unit.setdefault(_int(r.get("UNITID")), Counter())[r.get("OBJTYP")] += 1
+        st = sorted(((sum(c.values()), len(c)) for c in by_unit.values()), reverse=True)[:40]
+        m = []
+        for rel in s7h.get(proj, [])[:200]:
+            try:
+                m.append(sum(scan_s7h(src.materialize(rel)).values()))
+            except Exception:  # noqa: BLE001
+                m.append(-1)
+        m.sort(reverse=True)
+        eq = len({a for a, _ in st} & {x for x in m if x >= 0})
+        out.append(f"  - proje p{pi}: station {len(by_unit)} (nesne adedi, OBJTYP çeşidi): "
+                   + (", ".join(f"({a},{b})" for a, b in st) or "(yok)")
+                   + f"; .s7h {len(m)} dosya, MLFB adedi: {m[:40] or '(yok)'}; eşit sayı kesişimi {eq}")
+    return out
+
+
+_STD_DIRS = frozenset((
+    "ombstx", "homsave7", "ydbs", "xutils", "hrs", "global", "s7asrcom", "s7cfc", "s7cfcom", "s7sfc", "s7hstatx",
+    "s7hk41ax", "s7hk31ax", "s7hkcomx", "s7wb", "s7bibli", "s7rscom", "wincproj", "offline", "online", "gracs",
+    "scriptlib", "scriptact", "pas", "textlib", "archivemanager", "sfcrtbase", "opc", "umcproj", "s7ds", "s7mat",
+    "s7topo"))
+_CREATOR_OK = re.compile(
+    r"^(STEP ?7|SIMATIC[ A-Z0-9.]{0,20}|SIEMENS|S7[A-Z0-9_]{0,8}|PCS ?7|WINCC|CFC|SFC|NETPRO|HWCONFIG)$", re.I)
+_VER_OK = re.compile(r"^[0-9.]{1,12}$")
+_S7VERS_OK = re.compile(r"^(?=.*\d)[\w.+ ]{1,24}$")
+
+
+def _safe(v, pat, other="(diğer)") -> str:
+    s = str(v if v is not None else "").replace("\x00", "").strip()
+    return s if s and pat.match(s) else ("(boş)" if not s else other)
+
+
+def _x_software(src, entries) -> list[str]:
+    out = []
+
+    def rows_of(name: str):
+        res = []
+        for e in entries:
+            if e.name.upper() == name:
+                try:
+                    res += _hw_rows(src, e.rel)[1]
+                except Exception as ex:  # noqa: BLE001
+                    out.append(f"  - {name}: okunamadı ({type(ex).__name__})")
+        return res
+
+    tx = rows_of("TEXTOM.DBF")
+    out.append(f"- TEXTOM.DBF {len(tx)} kayıt; S7VERS: "
+               + _hist(Counter(_safe(r.get("S7VERS"), _S7VERS_OK) for r in tx), 20))
+    for nm in ("S7CONTAI.DBF", "GNRESOFF.DBF", "BSTCNTOF.DBF"):
+        rs = rows_of(nm)
+        out.append(f"- {nm[:-4]} {len(rs)} kayıt; CREATOR: "
+                   + _hist(Counter(_safe(r.get("CREATOR"), _CREATOR_OK, "diğer") for r in rs), 15)
+                   + "; VERSION: " + _hist(Counter(_safe(r.get("VERSION"), _VER_OK) for r in rs), 15)
+                   + "; INTVERSION: " + _hist(Counter(_safe(r.get("INTVERSION"), _VER_OK) for r in rs), 15))
+    lic = [e for e in entries if e.name.lower().endswith(".liccount")]
+    out.append(f"- .liccount: {len(lic)} dosya; boyut {_minmax([e.size for e in lic])}")
+    out.append(f"- .ver {sum(1 for e in entries if e.name.lower().endswith('.ver'))}; "
+               f".xdb {sum(1 for e in entries if e.name.lower().endswith('.xdb'))}; "
+               f"*_TransferLog.zip {sum(1 for e in entries if e.name.lower().endswith('_transferlog.zip'))}; "
+               f"UMCPROJ.DBF {'var' if any(e.name.upper() == 'UMCPROJ.DBF' for e in entries) else 'yok'}")
+    files_by: Counter = Counter()
+    exts_by: dict = {}
+    for e in entries:
+        for p in {x.lower() for x in e.rel.split("/")[:-1]}:
+            files_by[p] += 1
+            exts_by.setdefault(p, Counter())[_ext(e.name)] += 1
+    masked: dict[str, str] = {}
+    parts = []
+    for p, n in files_by.most_common(40):
+        nm = p if p in _STD_DIRS else masked.setdefault(p, f"d{len(masked) + 1}")
+        parts.append(f"{nm}={n} ({', '.join(k for k, _ in exts_by[p].most_common(3))})")
+    out.append("- Teknik klasör adı histogramı (dosya sayısı, en çok 3 uzantı; Siemens sabit adları açık, "
+               "diğerleri maskeli): " + "; ".join(parts))
+    return out
+
+
+_AUTHOR_OK = ("ADVL", "DRIV", "ELEM", "ES_", "COMM", "F_SAFE", "SIEMENS")
+
+
+def _x_po(src, entries) -> list[str]:
+    from .parsers import subblk as sb
+    out = []
+    mel = []
+    for e in entries:
+        if e.name.upper() == "MELDOM.DBF":
+            try:
+                mel += _hw_rows(src, e.rel)[1]
+            except Exception as ex:  # noqa: BLE001
+                out.append(f"- MELDOM.DBF: okunamadı ({type(ex).__name__})")
+    out.append(f"- MELDOM.DBF {len(mel)} kayıt; SUBCOUNT toplamı {sum(_int(r.get('SUBCOUNT')) or 0 for r in mel)}; "
+               "ATYPE: " + _hist(Counter(_safe(r.get("ATYPE"), _CAT_OK) for r in mel), 20))
+    n_if = n_mc = n_files = 0
+    where: Counter = Counter()
+    authors: Counter = Counter()
+    for e in [x for x in entries if x.name.upper() == "SUBBLK.DBF"][:40]:
+        try:
+            p = src.materialize_with_memo(e.rel)
+            n_files += 1
+            c_if, c_mc, w = _scan_smc(p)
+            n_if += c_if
+            n_mc += c_mc
+            where.update(w)
+            bf = sb.parse_subblk(p)
+            auth = {(h.kind, h.number): (h.author or "(boş)") for h in bf.blocks}
+            for (kind, nr), n in bf.instances_per_fb.items():
+                a = auth.get((kind, nr), "(block yok)")
+                authors[a if a.upper().startswith(_AUTHOR_OK) or a.startswith("(") else "diğer"] += n
+        except Exception as ex:  # noqa: BLE001
+            out.append(f"  - SUBBLK: okunamadı ({type(ex).__name__})")
+    out.append(f"- SUBBLK interface kaydı (SUBBLKTYP 00004) {n_if}; 'S7_m_c' içeren {n_mc} ({n_files} klasör); "
+               f"memo alanı: {_hist(where)}")
+    out.append("- Author bazında instance DB (whitelist + 'diğer'): " + _hist(authors, 15))
+    return out
+
+
+def _scan_smc(dbf_path, limit: int = 5000):
+    """SUBBLK interface (SUBBLKTYP 4) kayıtlarının memo'larında 'S7_m_c' ara -> (interface sayısı, eşleşen, {alan: n})."""
+    from ._vendor import dbfread
+    from .parsers.subblk import RawMemoFile
+    t = dbfread.DBF(str(dbf_path), encoding="latin1", raw=True, ignore_missing_memofile=True, load=False)
+    mfields = [f.name for f in t.fields if f.type == "M"]
+    n_if = n_mc = 0
+    where: Counter = Counter()
+    rm = RawMemoFile(t.memofilename) if t.memofilename else None
+    try:
+        for rec in t:
+            if bytes(rec.get("SUBBLKTYP") or b"").strip() not in (b"00004", b"4"):
+                continue
+            n_if += 1
+            if n_if > limit:
+                break
+            if rm is None:
+                continue
+            hit = False
+            for f in mfields:
+                try:
+                    idx = int(bytes(rec.get(f) or b"").strip() or 0)
+                except ValueError:
+                    continue
+                data = rm[idx] if idx else None
+                if data and b"S7_m_c" in data:
+                    where[f] += 1
+                    hit = True
+            n_mc += hit
+    finally:
+        if rm is not None:
+            rm.close()
+    return min(n_if, limit), n_mc, where

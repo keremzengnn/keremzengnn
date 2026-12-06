@@ -1,0 +1,122 @@
+# Kaynak: Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages; teslim: goods/online/ASIA
+from_version,to_version,package,station_type,delivery,mlfb,catalog_page,source
+V9.x,V10.0,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V9.x to V10.0,Engineering AS/OS,goods,6ES7651-5AX78-0YE5,16/3,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V9.x to V10.0,Engineering AS/OS,online,6ES7651-5AX78-0YK5,16/3,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V9.x to V10.0,Engineering AS/OS,ASIA,6ES7651-5AX78-0CE5,16/3,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 ES Single Station SN ASIA Upgrade Package V9.x to V10.0,Engineering (ES Single Station),ASIA,6ES7651-5AA78-6CE0,16/3,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Logic Matrix Viewer Upgrade from V9.x to V10.0,Logic Matrix Viewer,goods,6ES7658-1JB78-2YE0,16/4,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Logic Matrix Viewer Upgrade from V9.x to V10.0,Logic Matrix Viewer,online,6ES7658-1JB78-2YK0,16/4,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Single Station Upgrade Package V9.x to V10.0,OS Single Station,goods,6ES7652-5AX78-0YE0,16/5,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Single Station Upgrade Package V9.x to V10.0,OS Single Station,online,6ES7652-5AX78-0YK0,16/5,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Single Station Upgrade Package V9.x to V10.0,OS Single Station,ASIA,6ES7652-5AX78-0CE0,16/5,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Single Station SN ASIA Upgrade Package V9.x to V10.0,OS Single Station,ASIA,6ES7658-2AA78-6CE0,16/5,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Server Upgrade Package V9.x to V10.0,OS Server,goods,6ES7652-5BX78-0YE0,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Server Upgrade Package V9.x to V10.0,OS Server,online,6ES7652-5BX78-0YK0,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Server Upgrade Package V9.x to V10.0,OS Server,ASIA,6ES7652-5BX78-0CE0,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Server SN ASIA Upgrade Package V9.x to V10.0,OS Server,ASIA,6ES7658-2BA78-6CE0,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V9.x to V10.0,OS Client / SFC Visualization,goods,6ES7652-5CX78-0YF5,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V9.x to V10.0,OS Client / SFC Visualization,online,6ES7652-5CX78-0YK5,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V9.x to V10.0,OS Client / SFC Visualization,ASIA,6ES7652-5CX78-0CF5,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Web Server Upgrade Package V9.x to V10.0,Web Server,goods,6ES7652-5DX78-0YF0,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Web Server Upgrade Package V9.x to V10.0,Web Server,online,6ES7652-5DX78-0YK0,16/6,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 PH/IS Upgrade Package V9.x to V10.0,PH / IS,goods,6ES7652-7AX78-2YE0,16/7,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 PH/IS Upgrade Package V9.x to V10.0,PH / IS,online,6ES7652-7AX78-2YK0,16/7,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 IS Upgrade Package V9.x to V10.0,PH / IS,goods,6ES7652-7BX78-2YE0,16/7,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 IS Upgrade Package V9.x to V10.0,PH / IS,online,6ES7652-7BX78-2YK0,16/7,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Maintenance Station Upgrade Package V9.x to V10.0,Maintenance Station,goods,6ES7652-5FX78-0YF0,16/8,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC PCS 7 Maintenance Station Upgrade Package V9.x to V10.0,Maintenance Station,online,6ES7652-5FX78-0YK0,16/8,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC BATCH Server Upgrade Package V9.x to V10.0,BATCH Server,goods,6ES7657-5XX78-0YF0,16/9,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC BATCH Server Upgrade Package V9.x to V10.0,BATCH Server,online,6ES7657-5XX78-0YK0,16/9,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC BATCH Client Upgrade Package V9.x to V10.0,BATCH Client,goods,6ES7657-5XX78-0YF5,16/9,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC BATCH Client Upgrade Package V9.x to V10.0,BATCH Client,online,6ES7657-5XX78-0YK5,16/9,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC Route Control Upgrade Package V9.x to V10.0,Route Control,goods,6ES7652-5XX78-0YF0,16/10,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC Route Control Upgrade Package V9.x to V10.0,Route Control,online,6ES7652-5XX78-0YK0,16/10,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC Route Control Center Upgrade V9.x to V10.0,Route Control Center,goods,6ES7658-7EX78-0YF0,16/10,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.x,V10.0,SIMATIC Route Control Center Upgrade V9.x to V10.0,Route Control Center,online,6ES7658-7EX78-0YK0,16/10,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V9.0 to V9.1,Engineering AS/OS,goods,6ES7651-8AX68-0YE5,16/14,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V9.0 to V9.1,Engineering AS/OS,online,6ES7651-8AX68-0YK5,16/14,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V9.0 to V9.1,Engineering AS/OS,ASIA,6ES7651-8AX68-0CE5,16/14,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 ES Single Station SN ASIA Upgrade Package V9.0 to V9.1,Engineering (ES Single Station),ASIA,6ES7651-8AA68-6CE0,16/14,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Logic Matrix Viewer Upgrade from V9.0 to V9.1,Logic Matrix Viewer,goods,6ES7658-8JB68-2YE0,16/14,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V8.x to V9.1,Engineering AS/OS,goods,6ES7651-5AX68-0YE5,16/15,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V8.x to V9.1,Engineering AS/OS,online,6ES7651-5AX68-0YK5,16/15,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 Engineering Upgrade Package AS/OS V8.x to V9.1,Engineering AS/OS,ASIA,6ES7651-5AX68-0CE5,16/15,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 ES Single Station SN ASIA Upgrade Package V8.x to V9.1,Engineering (ES Single Station),ASIA,6ES7651-5AA68-6CE0,16/15,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.2,V9.1,SIMATIC PCS 7 Logic Matrix Viewer Upgrade from V8.2 to V9.1,Logic Matrix Viewer,goods,6ES7658-1JB68-2YE0,16/15,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Single Station Upgrade Package V9.0 to V9.1,OS Single Station,goods,6ES7652-8AX68-0YE0,16/16,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Single Station Upgrade Package V9.0 to V9.1,OS Single Station,online,6ES7652-8AX68-0YK0,16/16,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Single Station Upgrade Package V9.0 to V9.1,OS Single Station,ASIA,6ES7652-8AX68-0CE0,16/16,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Single Station SN ASIA Upgrade Package V9.0 to V9.1,OS Single Station,ASIA,6ES7658-8AA68-6CE0,16/16,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Server Upgrade Package V9.0 to V9.1,OS Server,goods,6ES7652-8BX68-0YE0,16/16,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Server Upgrade Package V9.0 to V9.1,OS Server,online,6ES7652-8BX68-0YK0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Server Upgrade Package V9.0 to V9.1,OS Server,ASIA,6ES7652-8BX68-0CE0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Server SN ASIA Upgrade Package V9.0 to V9.1,OS Server,ASIA,6ES7658-8BA68-6CE0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V9.0 to V9.1,OS Client / SFC Visualization,goods,6ES7652-8CX68-0YF5,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V9.0 to V9.1,OS Client / SFC Visualization,online,6ES7652-8CX68-0YK5,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V9.0 to V9.1,OS Client / SFC Visualization,ASIA,6ES7652-8CX68-0CF5,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Single Station Upgrade Package V8.x to V9.1,OS Single Station,goods,6ES7652-5AX68-0YE0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Single Station Upgrade Package V8.x to V9.1,OS Single Station,online,6ES7652-5AX68-0YK0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Single Station Upgrade Package V8.x to V9.1,OS Single Station,ASIA,6ES7652-5AX68-0CE0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Single Station SN ASIA Upgrade Package V8.x to V9.1,OS Single Station,ASIA,6ES7658-2AA68-6CE0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Server Upgrade Package V8.x to V9.1,OS Server,goods,6ES7652-5BX68-0YE0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Server Upgrade Package V8.x to V9.1,OS Server,online,6ES7652-5BX68-0YK0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Server Upgrade Package V8.x to V9.1,OS Server,ASIA,6ES7652-5BX68-0CE0,16/17,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Server SN ASIA Upgrade Package V8.x to V9.1,OS Server,ASIA,6ES7658-2BA68-6CE0,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V8.x to V9.1,OS Client / SFC Visualization,goods,6ES7652-5CX68-0YF5,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V8.x to V9.1,OS Client / SFC Visualization,online,6ES7652-5CX68-0YK5,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 OS Client/SFC Visualization Upgrade Package V8.x to V9.1,OS Client / SFC Visualization,ASIA,6ES7652-5CX68-0CF5,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Web Server Upgrade Package V9.0 to V9.1,Web Server,goods,6ES7652-8DX68-0YF0,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Web Server Upgrade Package V9.0 to V9.1,Web Server,online,6ES7652-8DX68-0YK0,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 Web Server Upgrade Package V8.x to V9.1,Web Server,goods,6ES7652-5DX68-0YF0,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 Web Server Upgrade Package V8.x to V9.1,Web Server,online,6ES7652-5DX68-0YK0,16/18,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 PH/IS Upgrade Package V9.0 to V9.1,PH / IS,goods,6ES7652-8AX68-2YE0,16/19,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 PH/IS Upgrade Package V9.0 to V9.1,PH / IS,online,6ES7652-8AX68-2YK0,16/19,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 IS Upgrade Package V9.0 to V9.1,PH / IS,goods,6ES7652-8BX68-2YE0,16/19,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 IS Upgrade Package V9.0 to V9.1,PH / IS,online,6ES7652-8BX68-2YK0,16/19,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 Maintenance Station Upgrade Package V8.x to V9.1,Maintenance Station,goods,6ES7652-5FX68-0YF0,16/20,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC PCS 7 Maintenance Station Upgrade Package V8.x to V9.1,Maintenance Station,online,6ES7652-5FX68-0YK0,16/20,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Maintenance Station Upgrade Package V9.0 to V9.1,Maintenance Station,goods,6ES7652-8FX68-0YF0,16/20,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC PCS 7 Maintenance Station Upgrade Package V9.0 to V9.1,Maintenance Station,online,6ES7652-8FX68-0YK0,16/20,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC BATCH Server Upgrade Package V9.0 to V9.1,BATCH Server,goods,6ES7657-8XX68-0YF0,16/21,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC BATCH Server Upgrade Package V9.0 to V9.1,BATCH Server,online,6ES7657-8XX68-0YK0,16/21,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC BATCH Client Upgrade Package V9.0 to V9.1,BATCH Client,goods,6ES7657-8XX68-0YF5,16/21,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC BATCH Client Upgrade Package V9.0 to V9.1,BATCH Client,online,6ES7657-8XX68-0YK5,16/21,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC BATCH Server Upgrade Package V8.x to V9.1,BATCH Server,goods,6ES7657-5XX68-0YF0,16/21,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC BATCH Server Upgrade Package V8.x to V9.1,BATCH Server,online,6ES7657-5XX68-0YK0,16/21,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC BATCH Client Upgrade Package V8.x to V9.1,BATCH Client,goods,6ES7657-5XX68-0YF5,16/22,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC BATCH Client Upgrade Package V8.x to V9.1,BATCH Client,online,6ES7657-5XX68-0YK5,16/22,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC Route Control Upgrade Package V8.x to V9.1,Route Control,goods,6ES7652-5XX68-0YF0,16/23,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC Route Control Upgrade Package V8.x to V9.1,Route Control,online,6ES7652-5XX68-0YK0,16/23,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.1,SIMATIC Route Control Center Upgrade V8.x to V9.1,Route Control Center,online,6ES7658-7EX68-0YK0,16/23,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC Route Control Upgrade Package V9.0 to V9.1,Route Control,goods,6ES7652-8XX68-0YF0,16/23,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC Route Control Upgrade Package V9.0 to V9.1,Route Control,online,6ES7652-8XX68-0YK0,16/23,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V9.0,V9.1,SIMATIC Route Control Center Upgrade V9.0 to V9.1,Route Control Center,online,6ES7658-8EX68-0YK0,16/23,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 Engineering upgrade package AS/OS V8.x to V9.0,Engineering AS/OS,goods,6ES7651-5AX58-0YE5,16/27,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 Engineering upgrade package AS/OS V8.x to V9.0,Engineering AS/OS,online,6ES7651-5AX58-0YK5,16/27,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 Engineering upgrade package AS/OS V8.x to V9.0,Engineering AS/OS,ASIA,6ES7651-5AX58-0CE5,16/27,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 ES Single Station SN ASIA upgrade package V8.x to V9.0,Engineering (ES Single Station),ASIA,6ES7651-5AA58-6CE0,16/27,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.2,V9.0,SIMATIC PCS 7 Logic Matrix Viewer Upgrade from V8.2 to V9.0,Logic Matrix Viewer,goods,6ES7658-1JB58-2YE0,16/27,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS single station upgrade package V8.x to V9.0,OS Single Station,goods,6ES7652-5AX58-0YE0,16/28,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS single station upgrade package V8.x to V9.0,OS Single Station,online,6ES7652-5AX58-0YK0,16/28,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS single station upgrade package V8.x to V9.0,OS Single Station,ASIA,6ES7652-5AX58-0CE0,16/28,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Single Station SN ASIA upgrade package V8.x to V9.0,OS Single Station,ASIA,6ES7658-2AA58-6CE0,16/28,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Server upgrade package V8.x to V9.0,OS Server,goods,6ES7652-5BX58-0YE0,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Server upgrade package V8.x to V9.0,OS Server,online,6ES7652-5BX58-0YK0,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Server upgrade package V8.x to V9.0,OS Server,ASIA,6ES7652-5BX58-0CE0,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Server SN ASIA upgrade package V8.x to V9.0,OS Server,ASIA,6ES7658-2BA58-6CE0,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Client/SFC Visualization upgrade package V8.x to V9.0,OS Client / SFC Visualization,goods,6ES7652-5CX58-0YF5,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Client/SFC Visualization upgrade package V8.x to V9.0,OS Client / SFC Visualization,online,6ES7652-5CX58-0YK5,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 OS Client/SFC Visualization upgrade package V8.x to V9.0,OS Client / SFC Visualization,ASIA,6ES7652-5CX58-0CF5,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 Web Server upgrade package V8.x to V9.0,Web Server,goods,6ES7652-5DX58-0YF0,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 Web Server upgrade package V8.x to V9.0,Web Server,online,6ES7652-5DX58-0YK0,16/29,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 PH/IS Upgrade Package V8.x to V9.0,PH / IS,goods,6ES7652-7AX58-2YE0,16/30,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 PH/IS Upgrade Package V8.x to V9.0,PH / IS,online,6ES7652-7AX58-2YK0,16/30,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 Maintenance Station Upgrade Package V8.x to V9.0,Maintenance Station,goods,6ES7652-5FX58-0YF0,16/31,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC PCS 7 Maintenance Station Upgrade Package V8.x to V9.0,Maintenance Station,online,6ES7652-5FX58-0YK0,16/31,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC BATCH Server Upgrade Package V8.x to V9.0,BATCH Server,goods,6ES7657-5XX58-0YF0,16/32,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC BATCH Server Upgrade Package V8.x to V9.0,BATCH Server,online,6ES7657-5XX58-0YK0,16/32,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC BATCH Client Upgrade Package V8.x to V9.0,BATCH Client,goods,6ES7657-5XX58-0YF5,16/32,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC BATCH Client Upgrade Package V8.x to V9.0,BATCH Client,online,6ES7657-5XX58-0YK5,16/32,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC Route Control Upgrade Package V8.x to V9.0,Route Control,goods,6ES7652-5XX58-0YF0,16/33,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC Route Control Upgrade Package V8.x to V9.0,Route Control,online,6ES7652-5XX58-0YK0,16/33,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages
+V8.x,V9.0,SIMATIC Route Control Center upgrade V8.x to V9.0,Route Control Center,online,6ES7658-7EX58-0YK0,16/33,Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages

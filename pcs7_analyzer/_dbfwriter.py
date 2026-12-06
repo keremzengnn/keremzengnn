@@ -180,3 +180,106 @@ def write_xutils(proj: Path, set_no: int, calls: list[tuple], blocks: list[tuple
     write_dbf(ov, [("ID", "N", 10), ("NAME", "C", 40), ("CRDATE1", "C", 8), ("CRDATE2", "C", 8),
                    ("VERSION", "N", 5), ("LASTID", "N", 10)], rows, memo=None)
     return d
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Sentetik H station hOmSave7 fixture'ı (prob / envanter testleri). OBJTYP kodları ve alan şeması gerçek veriden
+# kanıtlı DEĞİL: sadece prob'un okuduğu alan adlarını taklit eder (HOBJECT1 / HRELATI1 / HATTRIB1 / HATTRME1 / HATTARY1).
+# ---------------------------------------------------------------------------------------------------------------
+HW_OBJ_STATION, HW_OBJ_RACK, HW_OBJ_PS, HW_OBJ_CPU = 1315650, 1327104, 1327105, 1327361
+HW_OBJ_IF, HW_OBJ_DPSYS, HW_OBJ_HEAD, HW_OBJ_SM, HW_OBJ_PN = 1327362, 1327106, 1327367, 1327108, 1327368
+HW_FW_ATTR = 111577
+HW_HOBJECT_FIELDS = [("ID", "N", 10), ("OBJTYP", "N", 10), ("UNITID", "N", 10), ("UNITTYP", "N", 10), ("NAME", "C", 80),
+                     ("EXTOBJT", "N", 10), ("CEXTTYPE", "C", 100), ("DPSUBSN", "N", 5), ("SUBSTATN", "N", 5),
+                     ("MODULN", "N", 5), ("SUBMODN", "N", 5), ("OBJLEVEL", "N", 5)]
+HW_HRELATI_FIELDS = [("SOBJID", "N", 10), ("SOBJTYP", "N", 10), ("RELID", "N", 10), ("TOBJID", "N", 10),
+                     ("TOBJTYP", "N", 10), ("TUNITID", "N", 10), ("TUNITTYP", "N", 10)]
+HW_HATTRIB_FIELDS = [("IDA", "N", 10), ("ATTRIID", "N", 10), ("ATTFORMAT", "N", 5), ("LONGVALUE", "N", 10),
+                     ("STRINGVAL", "C", 100), ("CATNAME", "C", 20)]
+
+
+def write_hw_station(proj: Path, *, station_id: int = 1, station_name: str = "STATION_A",
+                     cpu_mlfb: str = "6ES7 414-5HM06-0AB0", cpu_fw: str = "V6.0",
+                     im_mlfb: str = "6ES7 153-2BA02-0XB0", im_fw: str = "V3.2",
+                     sm_mlfb: str = "6ES7 321-1BH02-0AA0", pn_mlfb: str = "6ES7 155-5AA01-0AB0",
+                     gsd: str = "SIEM8047.GSD", memo: str | None = "db4", with_memo_files: bool = True) -> dict:
+    """
+    <proj>/hOmSave7/{s7hstatx,s7hk41ax}: H station için 2 rack, PS@1, CPU@3 (OBJTYP/RELID 1327361), IF submodule,
+    DP master system, ET 200M slave (IM@2, SM@4..11, FW attribute 111577), GSD slave (CEXTTYPE), PN device.
+    HATTRME1 / HATTARY1 memo'larında MLFB + FW metni gerçek .DBT olarak yazılır (with_memo_files=False -> DBT yok).
+    Döner: {"cpu_id", "im_id", "sm_ids", "gsd_id", "pn_id", "station_id", "cpu_dir", "memo_texts"}.
+    """
+    proj = Path(proj)
+    stx = proj / "hOmSave7" / "s7hstatx"
+    cd = proj / "hOmSave7" / "s7hk41ax"
+    stx.mkdir(parents=True, exist_ok=True)
+    cd.mkdir(parents=True, exist_ok=True)
+
+    def ho(i, typ, name, *, ct="", dp=0, sub=0, mod=0, smod=0, lvl=2):
+        return {"ID": i, "OBJTYP": typ, "UNITID": station_id, "UNITTYP": 5, "NAME": name, "EXTOBJT": 0, "CEXTTYPE": ct,
+                "DPSUBSN": dp, "SUBSTATN": sub, "MODULN": mod, "SUBMODN": smod, "OBJLEVEL": lvl}
+
+    base = station_id * 1000
+    ids = {"rack0": base + 1, "rack1": base + 2, "ps": base + 3, "cpu": base + 4, "if": base + 5, "dpsys": base + 6,
+           "im": base + 10, "gsd": base + 30, "pn": base + 40}
+    sm_ids = [base + 11 + k for k in range(8)]
+    rows = [ho(ids["rack0"], HW_OBJ_RACK, "RACK_0", sub=0), ho(ids["rack1"], HW_OBJ_RACK, "RACK_1", sub=1),
+            ho(ids["ps"], HW_OBJ_PS, "PS", ct="6ES7 407-0KA02-0AA0", mod=1),
+            ho(ids["cpu"], HW_OBJ_CPU, "CPU", ct=cpu_mlfb, mod=3),
+            ho(ids["if"], HW_OBJ_IF, "IF", mod=3, smod=1, lvl=3),
+            ho(ids["dpsys"], HW_OBJ_DPSYS, "DP_MASTER_SYSTEM", dp=1),
+            ho(ids["im"], HW_OBJ_HEAD, "IM", ct=im_mlfb, dp=1, sub=3, mod=2)]
+    rows += [ho(i, HW_OBJ_SM, f"SM{k + 4}", ct=sm_mlfb, dp=1, sub=3, mod=4 + k) for k, i in enumerate(sm_ids)]
+    rows += [ho(ids["gsd"], HW_OBJ_HEAD, "GSD_SLAVE", ct=gsd, dp=1, sub=5),
+             ho(ids["pn"], HW_OBJ_PN, "PN_DEVICE", ct=pn_mlfb, dp=100, sub=1)]
+    write_dbf(stx / "HOBJECT1.DBF", HW_HOBJECT_FIELDS,
+              [{"ID": station_id, "OBJTYP": HW_OBJ_STATION, "UNITID": station_id, "UNITTYP": 5, "NAME": station_name,
+                "EXTOBJT": 0, "CEXTTYPE": "", "DPSUBSN": 0, "SUBSTATN": 0, "MODULN": 0, "SUBMODN": 0, "OBJLEVEL": 1}],
+              memo=None)
+    write_dbf(cd / "HOBJECT1.DBF", HW_HOBJECT_FIELDS, rows, memo=None)
+
+    def rel(s, st, rid, t, tt, tu=0):
+        return {"SOBJID": s, "SOBJTYP": st, "RELID": rid, "TOBJID": t, "TOBJTYP": tt, "TUNITID": tu, "TUNITTYP": 0}
+
+    rels = [rel(ids["cpu"], HW_OBJ_CPU, 16, ids["cpu"], HW_OBJ_CPU, station_id),
+            rel(ids["im"], HW_OBJ_HEAD, 16, ids["im"], HW_OBJ_HEAD, station_id),
+            rel(ids["gsd"], HW_OBJ_HEAD, 16, ids["gsd"], HW_OBJ_HEAD, station_id),
+            rel(ids["rack0"], HW_OBJ_RACK, 1, ids["ps"], HW_OBJ_PS), rel(ids["rack0"], HW_OBJ_RACK, 1, ids["cpu"], HW_OBJ_CPU),
+            rel(ids["cpu"], HW_OBJ_CPU, 1, ids["if"], HW_OBJ_IF), rel(ids["dpsys"], HW_OBJ_DPSYS, 1, ids["im"], HW_OBJ_HEAD)]
+    rels += [rel(ids["im"], HW_OBJ_HEAD, 1, i, HW_OBJ_SM) for i in sm_ids]
+    write_dbf(cd / "HRELATI1.DBF", HW_HRELATI_FIELDS, rels, memo=None)
+
+    write_dbf(cd / "HATTRIB1.DBF", HW_HATTRIB_FIELDS,
+              [{"IDA": ids["cpu"], "ATTRIID": HW_FW_ATTR, "ATTFORMAT": 1, "LONGVALUE": 0, "STRINGVAL": cpu_fw, "CATNAME": "FW"},
+               {"IDA": ids["im"], "ATTRIID": HW_FW_ATTR, "ATTFORMAT": 1, "LONGVALUE": 0, "STRINGVAL": im_fw, "CATNAME": "FW"}],
+              memo=None)
+
+    texts = {"cpu": f"{cpu_mlfb}\r\n{cpu_fw}", "im": f"{im_mlfb}\r\n{im_fw}", "sm": f"{sm_mlfb}\r\n"}
+    mm = memo if with_memo_files else None
+    write_dbf(cd / "HATTRME1.DBF", [("IDM", "N", 10), ("ATTRIIDM", "N", 10), ("MEMOVAL", "M", 10)],
+              [{"IDM": ids["cpu"], "ATTRIIDM": 7, "MEMOVAL": texts["cpu"].encode("latin1")},
+               {"IDM": ids["im"], "ATTRIIDM": 7, "MEMOVAL": texts["im"].encode("latin1")}], memo=mm)
+    write_dbf(cd / "HATTARY1.DBF", [("IDY", "N", 10), ("ATTRIIDY", "N", 10), ("ARRAYVAL", "M", 10)],
+              [{"IDY": i, "ATTRIIDY": 9, "ARRAYVAL": texts["sm"].encode("latin1")} for i in sm_ids], memo=mm)
+    return {"cpu_id": ids["cpu"], "im_id": ids["im"], "sm_ids": sm_ids, "gsd_id": ids["gsd"], "pn_id": ids["pn"],
+            "station_id": station_id, "cpu_dir": cd, "memo_texts": texts}
+
+
+def write_meldom(proj: Path, rows: list[tuple] | None = None) -> Path:
+    """Test: <proj>/wincproj-dışı basit MELDOM.DBF (kayıt: (ID, SUBCOUNT, ATYPE))."""
+    proj = Path(proj)
+    proj.mkdir(parents=True, exist_ok=True)
+    rows = rows if rows is not None else [(1, 40, "1"), (2, 25, "1"), (3, 5, "2")]
+    write_dbf(proj / "MELDOM.DBF", [("ID", "N", 10), ("SUBCOUNT", "N", 10), ("ATYPE", "C", 10)],
+              [{"ID": a, "SUBCOUNT": b, "ATYPE": c} for a, b, c in rows], memo=None)
+    return proj / "MELDOM.DBF"
+
+
+def write_textom(proj: Path, s7vers: list[str] | None = None) -> Path:
+    """Test: <proj>/TEXTOM.DBF (S7VERS alanı)."""
+    proj = Path(proj)
+    proj.mkdir(parents=True, exist_ok=True)
+    vals = s7vers if s7vers is not None else ["V5.5+SP4", "V5.5+SP4"]
+    write_dbf(proj / "TEXTOM.DBF", [("ID", "N", 10), ("S7VERS", "C", 24)],
+              [{"ID": i, "S7VERS": v} for i, v in enumerate(vals, 1)], memo=None)
+    return proj / "TEXTOM.DBF"

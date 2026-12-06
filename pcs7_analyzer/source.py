@@ -55,6 +55,29 @@ class Source:
     def read_head(self, rel: str, n: int) -> bytes:
         raise NotImplementedError
 
+    def materialize_with_memo(self, rel: str) -> Path:
+        """
+        DBF'yi aç ve aynı adlı memo dosyasını (.DBT / .FPT, harf büyüklüğüne duyarsız) aynı klasöre çıkar;
+        dbfread'in memo'yu bulacağı DBF path'ini döndür. Memo yoksa (veya pakette içeriği yoksa) sadece DBF.
+        Memo akışla kopyalanır (materialize), belleğe alınmaz. Klasör ve zip kaynağında sonuç aynıdır.
+        """
+        p = self.materialize(rel)
+        idx = getattr(self, "_lc_index", None)
+        if idx is None:
+            idx = {e.rel.lower(): e.rel for e in self.entries}
+            self._lc_index = idx
+        stem = rel.rsplit(".", 1)[0] if "." in rel.rsplit("/", 1)[-1] else rel
+        for ext in (".fpt", ".dbt"):
+            mrel = idx.get((stem + ext).lower())
+            if mrel is None:
+                continue
+            try:
+                self.materialize(mrel)
+            except (OSError, KeyError):
+                continue
+            break
+        return p
+
     def read_bytes(self, rel: str) -> bytes:
         return self.materialize(rel).read_bytes()
 
