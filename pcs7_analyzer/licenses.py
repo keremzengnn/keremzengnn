@@ -1,6 +1,6 @@
 """Lisans upgrade paketleri: hangi PCS 7 ailesinden V10.0'a hangi adımlarla, hangi paketlerle.
 
-Kaynak: `data/license_upgrades_V10.0.csv` (Siemens ST PCS 7 2024 Bölüm 16, `tools/extract_license_upgrades.py`).
+Kaynak: `data/license_upgrades_V10.0.csv` (Katalog ST PCS 7 2024, Update/upgrade packages, `tools/extract_license_upgrades.py`).
 Fiyat / maliyet yok. V10.0 ve V10.0 SP2 aynı lisansları kullanır (kullanıcı bilgisi): V9.x -> V10.0 paketleri SP2 için de
 geçerli, ayrı SP2 paketi yok. Zincir kuralları `analyze.staged_path_from` ile uyumlu; ara adım / halef tahmini yapılmaz.
 """
@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import csv
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
 DATA = Path(__file__).parent / "data" / "license_upgrades_V10.0.csv"
-CATALOG_SOURCE = "Siemens ST PCS 7 (2024) Bölüm 16 Update/upgrade packages"
+CATALOG_SOURCE = "Katalog ST PCS 7 (2024), Update/upgrade packages"
 UNSUPPORTED_NOTE = ("Katalogda bu paket yok / belgelenmiş geçiş yolu yok: lisans yolunu Siemens ile teyit et "
                     "(ara adım veya halef paket eklenmedi).")
 
@@ -308,7 +309,7 @@ def _key_for(package: str, station_type: str) -> str:
     return COUNT_KEYS.get(station_type, "")
 
 
-COLUMNS = ["Kademe", "Paket", "İstasyon tipi", "Adet", "MLFB (goods)", "MLFB (online)", "Katalog sayfası",
+COLUMNS = ["Kademe", "Paket", "İstasyon tipi", "Adet", "MLFB (goods)", "MLFB (online)", "Kaynak",
            "Mevcut lisans", "Gereken"]
 EXISTING_COLUMNS = ["Mevcut lisans kalemi", "Adet", "Sürüm", "Upgrade paketi", "Backup'tan"]
 
@@ -321,23 +322,78 @@ def _date(ts) -> str:
         return "tarih yok"
 
 
+def os_po_projects(an) -> list[tuple[str, int, float | None]]:
+    """OS projesi (server) başına OS PO: [(etiket, N, mtime)]. 0 değerli kopyalar (standby / client) yazılmaz.
+    Kaynak: `po.os_po_by_project` ({Info.LicCount yolu: (N, mtime)}); proje adı yoldan eşlenen OS projesinden."""
+    po = getattr(an, "po", None)
+    by = getattr(po, "os_po_by_project", None) or {}
+    ops = [o for o in getattr(an, "os_projects", []) if o.info.path]
+    rows: list[tuple[str, str, int, float | None]] = []
+    for rel, (n, mt) in sorted(by.items()):
+        if not n:
+            continue
+        best = None
+        for o in ops:
+            if rel == o.info.path or rel.startswith(o.info.path.rstrip("/") + "/"):
+                if best is None or len(o.info.path) > len(best.info.path):
+                    best = o
+        if best is not None:
+            rows.append((best.info.name, best.info.project if best.info.project != "-" else "", n, mt))
+        else:
+            parts = [p for p in rel.split("/") if p]
+            rows.append((parts[-2] if len(parts) > 1 else rel, "", n, mt))
+    names = Counter(r[0] for r in rows)
+    out = []
+    for name, proj, n, mt in rows:
+        label = f"{name} ({proj})" if names[name] > 1 and proj else name
+        out.append((label, n, mt))
+    return out
+
+
 def po_from_backup(an) -> dict[str, dict]:
     """Backup'tan okunan PO (parsers.po_count): {anahtar: {'qty': N, 'exact': bool, 'text': kaynak + tarihli metin}}.
+    OS PO OS projesi başına yazılır ('en büyük' değer yok); 'qty' toplam, 'values' proje değerleri, 'per_project' listesi.
     Değer ASLA kesin yazılmaz: 'backup'taki son OS compile'a göre N (kaynak, tarih)'. Okunamayan anahtar yoktur."""
     po = getattr(an, "po", None)
     out: dict[str, dict] = {}
     if po is None:
         return out
-    if po.os_po is not None:
-        out["os_po"] = {"qty": po.os_po, "exact": True,
-                        "text": f"backup'taki son OS compile'a göre {po.os_po} (kaynak: Info.LicCount, {_date(po.os_po_date)})"}
-    if po.as_po_exact is not None:
-        out["as_rt_po"] = {"qty": po.as_po_exact, "exact": True,
-                           "text": f"backup'taki OS compile kayıtlarına göre {po.as_po_exact} "
+    per = os_po_projects(an)
+    if len(per) > 1:
+        out["os_po"] = {"qty": sum(n for _, n, _ in per), "exact": True, "values": [n for _, n, _ in per],
+                        "per_project": per,
+                        "text": "backup'taki son OS compile'a göre " + " · ".join(
+                            f"{lb}: {n} ({_date(mt)})" for lb, n, mt in per)
+                                + f"; toplam {sum(n for _, n, _ in per)} (kaynak: Info.LicCount)"}
+    elif po.os_po is not None:
+        n, mt = (per[0][1], per[0][2]) if per else (po.os_po, po.os_po_date)
+        out["os_po"] = {"qty": n, "exact": True, "values": [n], "per_project": per,
+                        "text": f"backup'taki son OS compile'a göre {n} (kaynak: Info.LicCount, {_date(mt)})"}
+    by_proj = as_po_projects(po)
+    # Birincil kaynak: MELDOM instance sayımı (driver FB'ler hariç, library .s7l hariç, projeler toplamı).
+    # TransferLog yalnız MELDOM yoksa kullanılır (0 = çıkarılamadı, sayılmaz); fark kullanıcıya gösterilmez.
+    meldom = getattr(po, "as_po_meldom", None)
+    if meldom is None:
+        meldom = getattr(po, "as_po_upper", None)
+    exact_tl = getattr(po, "as_po_exact", None)
+    if meldom is not None:
+        out["as_rt_po"] = {"qty": meldom, "exact": True, "per_project": by_proj,
+                           "text": f"{meldom} (kaynak: backup MELDOM instance sayımı, driver hariç)"}
+    elif exact_tl is not None and exact_tl > 0:
+        out["as_rt_po"] = {"qty": exact_tl, "exact": True, "per_project": by_proj,
+                           "text": f"backup'taki OS compile kayıtlarına göre {exact_tl} "
                                    f"(kaynak: {po.as_po_exact_src}, {_date(po.as_po_exact_date)})"}
-    elif po.as_po_upper is not None:
-        out["as_rt_po"] = {"qty": po.as_po_upper, "exact": False,
-                           "text": f"en çok {po.as_po_upper} (üst sınır; kaynak: MELDOM.DBF)"}
+    return out
+
+
+def as_po_projects(po) -> list[tuple[str, int]]:
+    """AS RT PO proje başına döküm [(proje, N)] (MELDOM.DBF yolundan proje klasörü adı; library .s7l hariç)."""
+    out = []
+    for rel, n in sorted((getattr(po, "as_po_by_project", None) or {}).items()):
+        r = rel.replace("\\", "/")
+        i = r.lower().rfind("/meldeom/")
+        pre = r[:i] if i >= 0 else r
+        out.append((pre.rstrip("/").rsplit("/", 1)[-1] or rel, int(n)))
     return out
 
 
@@ -358,6 +414,8 @@ class LicenseView:
     existing_given: bool
     inputs: LicenseInputs
     confirm: list[tuple[str, str]] = field(default_factory=list)      # (konu, aksiyon)
+    os_po: str = ""                             # OS PO, OS projesi başına (backup metni)
+    as_po_projects: str = ""                    # AS RT PO proje başına döküm ("" = tek proje / veri yok)
 
     @property
     def chain_text(self) -> str:
@@ -378,9 +436,15 @@ def build_view(an) -> LicenseView:
     rows: list[list] = []
     used: set[str] = set()
     unknown_qty: list[str] = []
+    lm_used = any(a == "Logic Matrix" and b.startswith("var") for a, b, _ in inp.flags)
     for ql in quote_lines(chain, qty):
         key = _key_for(ql.package, ql.station_type)
         e = ex.get(key)
+        # Projede karşılığı olmayan, adedi 0 / bilinmeyen paket listelenmez (ör. Logic Matrix Viewer yalnız LM kullanılıyorsa).
+        if e is not None and e.qty == 0:
+            continue
+        if e is None and not (ql.qty or 0) and not (key == "logic_matrix" and lm_used):
+            continue
         if e is not None:
             used.add(key)
         if e is not None and e.qty is not None:
@@ -392,7 +456,7 @@ def build_view(an) -> LicenseView:
             unknown_qty.append(ql.station_type)
         rows.append([f"{ql.step.from_v} → {ql.step.to_v}", ql.package, ql.station_type,
                      ql.qty if ql.qty is not None else "", ql.mlfbs.get("goods", ""), ql.mlfbs.get("online", ""),
-                     ql.page, e.text if e is not None else "girilmedi", need])
+                     ql.step.source, e.text if e is not None else "girilmedi", need])
     erows = []
     pkg_keys = {_key_for(r.package, r.station_type) for r in _rows()}
     for key, e in ex.items():
@@ -409,12 +473,14 @@ def build_view(an) -> LicenseView:
     conf: list[tuple[str, str]] = []
     for key, b in bk.items():                 # girilen / ALM değeri ile backup değeri farkı
         e = ex.get(key)
-        if e is None or e.qty is None or e.qty == b["qty"]:
+        if e is None or e.qty is None or e.qty == b["qty"] or e.qty in b.get("values", ()):
             continue
         if not b["exact"] and e.qty >= b["qty"]:
             continue                          # üst sınır: mevcut lisans ondan büyük / eşitse çelişki yok
         conf.append((f"{EXISTING_KEYS[key]} farkı", f"{EXISTING_KEYS[key]}: girilen / ALM değeri {e.qty}, {b['text']}: "
                      "farkı PCS 7 License Information ile doğrula."))
+    if "os_po" in bk and "os_po" not in ex:
+        conf.append(("OS PO", "OS PO sayısı backup'taki son OS compile tarihine aittir: PCS 7 License Information ile karşılaştır."))
     if not ex:
         conf.append(("Mevcut lisanslar", "Mevcut lisans listesi girilmedi: ALM / PCS 7 License Information çıktısı manuel girişe "
                      "(--manual, existing_licenses) eklenmeli; adetler girdi sayımına göre."))
@@ -424,7 +490,10 @@ def build_view(an) -> LicenseView:
     if unknown_qty:
         conf.append(("Lisans adetleri", ", ".join(sorted(set(unknown_qty))) + " paket adedi backup'tan belirlenemedi; "
                      "müşteriden alınmalı veya manuel girişe eklenmeli."))
-    return LicenseView(fam or "", chain, note, rows, erows, bool(ex), inp, conf)
+    asp = bk.get("as_rt_po") or {}
+    as_proj = " · ".join(f"{p}: {n}" for p, n in asp.get("per_project", ())) if len(asp.get("per_project", ())) > 1 else ""
+    return LicenseView(fam or "", chain, note, rows, erows, bool(ex), inp, conf, (bk.get("os_po") or {}).get("text", ""),
+                       as_proj)
 
 
 def section_lines(view: LicenseView) -> list[str]:
@@ -439,5 +508,9 @@ def section_lines(view: LicenseView) -> list[str]:
     out.append("**Mevcut lisans:** " + ("girişe göre aşağıda." if view.existing_given else
                                         f"{NO_EXISTING}; adetler girdi sayımına göre (backup)."))
     out += [f"**Girdi sayımı:** {n}" for n in view.inputs.notes]
+    if view.os_po:
+        out.append("**OS PO (OS projesi başına):** " + view.os_po + ".")
+    if view.as_po_projects:
+        out.append("**AS RT PO (AS projesi başına):** " + view.as_po_projects + ".")
     out.append("**Opsiyon durumu:** " + "; ".join(f"{a}: {b}" for a, b, _ in view.inputs.flags) + ".")
     return out

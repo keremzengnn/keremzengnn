@@ -109,11 +109,17 @@ def test_et200m_distributed_grouping(tmp_path):
     assert ts.et200m == {"ET 200M (IM 153-2)": 1} and sum(ts.gsd.values()) == 1
     assert ts.distributed_text == "ET 200M ×1 (IM 153-2) · GSD ×1"
     assert ts.line.startswith("CPU 410-5H V8.3 ×2 · ET 200M ×1 (IM 153-2)")
-    rows = hw_view.hw_tree_rows(nodes)
-    dist = [r for r in rows if str(r[6]).startswith("Dağıtık I/O: ET 200M (IM 153-2)")]
-    assert len(dist) >= 2 and all("DP 1 / slave 1" in r[6] for r in dist)       # head + altındaki modüller aynı grupta
-    assert {r[1] for r in rows if r[6] == "Merkezi"} == {0, 1}
-    assert all(len(r) == len(hw_view.HW_TREE_HEADERS) for r in rows)
+    rows = hw_view.hw_summary_rows(nodes)
+    assert all(len(r) == len(hw_view.HW_HEADERS) for r in rows)
+    assert hw_view.HW_HEADERS == ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"]
+    cpu = [r for r in rows if r[1] == "CPU"]
+    assert len(cpu) == 1 and cpu[0][5] == 2                                      # H: CPU ×2, tek satır
+    assert any(r[1] == "IM" and "153-2" in r[2] and r[5] == 1 for r in rows)      # ET 200M head: MLFB + adet
+    assert any(r[1] == "GSD" and r[3].startswith("GSD cihazı") for r in rows)
+    keys = [(r[0], r[1], r[2], r[4]) for r in rows]
+    assert len(keys) == len(set(keys))                                           # tekrarsız
+    kinds = [r[1] for r in rows]
+    assert kinds == sorted(kinds, key=hw_view.KIND_ORDER.index)
 
 
 def test_word_field_io_column_not_dash(tmp_path):
@@ -141,23 +147,33 @@ def test_released_check_uses_tree_mlfbs_including_rack(tmp_path):
     assert any(m.order == "6ES7 960-1AA06-0XA0" and m.status.startswith("bulunamadı") for m in an.hw_matches)
 
 
-def test_excel_hw_agaci_sheet_and_json_no_internal_fields(tmp_path):
+def test_excel_hw_ozet_sheet_and_json_no_internal_fields(tmp_path):
     _proj(tmp_path)
     an = analyze(tmp_path)
     wb = build_workbook(an)
-    assert "HW_Agaci" in wb.names
+    assert "HW_Ozet" in wb.names and "HW_Agaci" not in wb.names
+    rows = hw_view.analysis_rows(an)
+    assert rows and all(r[6] for r in rows)
+    assert not any("uyumlu" in str(r[6]).lower() for r in rows if r[1] != "Aksesuar")
     js = render_json(an)
     assert '"hw_tree"' in js and "aday" not in js and '"mlfb_src"' not in js
 
 
-def test_confirm_items_dp_address_single_and_no_forbidden(tmp_path):
+def test_dp_address_not_in_outputs_and_no_forbidden(tmp_path):
     _proj(tmp_path)
     an = analyze(tmp_path)
     items = confirm_collect(an)
-    dp = [i for i in items if "DP adreslerini HW Config" in i.action]
-    assert len(dp) == 1
-    for r in hw_view.hw_tree_rows(an.hw_tree):
+    assert not [i for i in items if "DP adres" in i.action]            # DP adresi çıktıdan kalktı
+    for r in hw_view.hw_summary_rows(an.hw_tree) + hw_view.analysis_rows(an):
         assert not FORBIDDEN.search(" ".join(map(str, r)))
+        assert "DP adres" not in " ".join(map(str, r))
+
+
+def test_word_as_rows_have_v10_summary(tmp_path):
+    _proj(tmp_path)
+    rows = _as_rows(analyze(tmp_path))
+    assert rows and len(rows[0]) == 5 and rows[0][4] != "-"
+    assert not FORBIDDEN.search(rows[0][4])
 
 
 def test_quality_counts_tree_station_as_sure(tmp_path):
@@ -182,14 +198,16 @@ def test_inventory_hardware_from_tree(tmp_path):
     _proj(tmp_path)
     inv = build_inventory(tmp_path)
     hw = inv.sheet("Hardware")
-    assert hw.headers[:4] == ["Station", "Rack", "Slot", "Modül"] and len(hw.rows) >= 10
-    assert any("hOmSave7" in hw.note for _ in [0])
+    assert hw.headers == ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"] and len(hw.rows) >= 4
+    assert "hOmSave7" in hw.note
+    assert not any(r[1] in ("submodule", "interface") for r in hw.rows)
+    assert all(len(r) == 7 for r in hw.rows)
     cur = {(r[0], r[1]): r for r in inv.sheet("Mevcut durum").rows}
     row = cur[("Hardware", "STATION_A")]
     assert row[2].startswith("CPU 410-5H V8.3 ×2") and "ET 200M ×1 (IM 153-2)" in row[2]
     assert not any(r[:3] == ["Hardware", "-", "HW Config export yok"] for r in inv.sheet("Mevcut durum").rows)
     conf = " ".join(c.action for c in inv.confirm)
-    assert "HW Config export'u (.cfg) yok" not in conf and "DP adreslerini HW Config" in conf
+    assert "HW Config export'u (.cfg) yok" not in conf and "DP adres" not in conf
 
 
 def test_inventory_tree_not_double_counted_with_s7h(tmp_path):
@@ -197,8 +215,8 @@ def test_inventory_tree_not_double_counted_with_s7h(tmp_path):
     (p / "hOmSave7" / "s7hstatx" / "7.s7h").write_bytes(_s7h(CPU_S7H))
     inv = build_inventory(tmp_path)
     assert not inv.hw_scan
-    cpu_rows = [r for r in inv.sheet("Hardware").rows if r[4] == "6ES7 410-5HX08-0AB0"]
-    assert len(cpu_rows) == 2                                  # rack 0 + rack 1
+    cpu_rows = [r for r in inv.sheet("Hardware").rows if r[2] == "6ES7 410-5HX08-0AB0"]
+    assert len(cpu_rows) == 1 and cpu_rows[0][5] == 2           # rack 0 + rack 1 tek satır, Adet 2
 
 
 def test_inventory_zip_equals_folder(tmp_path):
@@ -233,3 +251,20 @@ def test_probe_umf_section_masks_names(tmp_path):
         text = "\n".join(hw_probe(src))
     assert "S7hMetaData.umf: var" in text and "ObjType -> MLFB çözülme oranı" in text
     assert "GIZLI_STATION" not in text and "410-5HX08" not in text
+
+
+def test_hsync_submodules_listed_as_accessory_no_interface_rows():
+    from pcs7_analyzer.parsers.hwtree import HwNode
+
+    def node(role, mlfb, family="", slot=1):
+        return HwNode("P", "H1", "H", "central", "", 0, slot, None, 0, family, mlfb, "catalog", "", "", "", "high",
+                      "t", role=role)
+    nodes = [node("rack", "6ES7 400-1JA11-0AA0"),
+             node("module", "6ES7 410-5HX08-0AB0", slot=3)]
+    nodes += [node("submodule", "6ES7 960-1AA06-0XA0", "H-Sync", 4) for _ in range(4)]
+    nodes += [node("submodule", "", "X1"), node("submodule", "", "PN-IO")]
+    rows = hw_view.hw_summary_rows(nodes)
+    acc = [r for r in rows if r[1] == "Aksesuar"]
+    assert len(acc) == 1 and acc[0][2].startswith("6ES7 960-1AA") and acc[0][5] == 4
+    assert "uyumluluk sorunu değildir" in acc[0][6]
+    assert not any(r[1] in ("submodule", "interface") or r[2] in ("-", "") for r in rows)

@@ -84,25 +84,115 @@ def _page(lnk: bytes, linkref: int):
 
 def read_netze(src, prefix: str, unknown=None) -> list[NetNode]:
     """`prefix` projesinin S7Netze'sinden node'lar. Dosya yoksa / bozuksa boş liste (çökme yok)."""
+    return _read(src, prefix, unknown)[0]
+
+
+def read_structure(src, prefix: str, unknown=None) -> "NetStructure":
+    """Ağ yapısı özeti (subnet listesi + node sayıları + station başına arayüz sayısı). Dosya yoksa boş yapı."""
+    nodes, tab, rel = _read(src, prefix, unknown)
+    if tab is None:
+        return NetStructure([], nodes, 0, {}, "")
+    try:
+        return build_structure(nodes, tab, rel)
+    except Exception as e:
+        _unk(unknown, rel, f"Ağ yapısı çözülemedi: {type(e).__name__}", "", str(e)[:60])
+        return NetStructure([], nodes, 0, {}, rel)
+
+
+def _read(src, prefix: str, unknown=None):
     try:
         base = f"{prefix}/" if prefix else ""
         index = {e.rel.lower(): e.rel for e in src.entries}
         trel, lrel = index.get(f"{base}{_REL_TAB}".lower()), index.get(f"{base}{_REL_LNK}".lower())
         if not trel or not lrel:
-            return []
+            return [], None, ""
         tp, lp = src.materialize(trel), src.materialize(lrel)
         if tp.stat().st_size > _MAX_FILE or lp.stat().st_size > _MAX_FILE:
             _unk(unknown, trel, "S7Netze dosyası çok büyük, okunmadı")
-            return []
+            return [], None, ""
         tab, lnk = tp.read_bytes(), lp.read_bytes()
     except Exception as e:
         _unk(unknown, prefix or "-", f"S7Netze okunamadı: {type(e).__name__}", "", str(e)[:60])
-        return []
+        return [], None, ""
     try:
-        return _parse(tab, lnk, trel, unknown)
+        return _parse(tab, lnk, trel, unknown), tab, trel
     except Exception as e:                                   # bozuk içerik: uyarı, çökme yok
         _unk(unknown, trel, f"S7Netze çözülemedi: {type(e).__name__}", "", str(e)[:60])
-        return []
+        return [], None, ""
+
+
+@dataclass
+class NetSubnet:
+    subnet_id: int
+    kind: str                           # 'ETH' | 'PB' | 'OTHER' (ham kod `raw_type`'ta; tahmin yok)
+    raw_type: int
+    type_name: str                      # 'Industrial Ethernet' | 'PROFIBUS' | 'kod <N>'
+    node_count: int                     # lnk'de bu subnet'e bağlı (rol 9) node'lar
+    name: str = ""                      # subnet adı bu sürümde çözülmedi (boş); IP/mask asla okunmaz
+    source: str = ""
+
+
+@dataclass
+class NetStructure:
+    subnets: list
+    nodes: list
+    unconnected_eth: int                # hiçbir subnet'e bağlı olmayan Ethernet arayüzü
+    station_interfaces: dict            # {(unittyp, unitid) station: {'ETH': n, 'DP': n}}
+    source: str = ""
+
+    def counts(self) -> dict:
+        """{'ETH': subnet sayısı, 'PB': ..., 'OTHER': ...}"""
+        out: dict = {}
+        for s in self.subnets:
+            out[s.kind] = out.get(s.kind, 0) + 1
+        return out
+
+    def subnet_nodes(self, subnet_id: int) -> list:
+        return [n for n in self.nodes if n.subnet_id == subnet_id]
+
+
+_SUBHDR = re.compile(rb"([\x01-\x0f])\x51\x14\x00(.{4})\x00{8}\x01\x20\x11\x00", re.S)
+_SUBTYPE = {T_PB_SUBNET: ("PB", "PROFIBUS"), T_ETH_SUBNET: ("ETH", "Industrial Ethernet")}
+ROLE_STATION_TYP = 1122305
+
+
+def build_structure(nodes: list, tab: bytes, rel: str = "") -> NetStructure:
+    """Subnet başlıkları (.tab) + node bağları (.lnk'den `nodes`). Tip kodu bilinmiyorsa 'OTHER' + ham kod."""
+    by_subnet: dict[int, int] = {}
+    unconnected = 0
+    st: dict = {}
+    for n in nodes:
+        if n.subnet_id is not None:
+            by_subnet[n.subnet_id] = by_subnet.get(n.subnet_id, 0) + 1
+        elif n.kind == "ETH":
+            unconnected += 1
+        for e in n.links:
+            if e[4] == ROLE_STATION and e[0] == ROLE_STATION_TYP:
+                d = st.setdefault((e[0], e[1]), {"ETH": 0, "DP": 0})
+                d[n.kind] += 1
+                break
+    subs, seen = [], set()
+    for m in _SUBHDR.finditer(tab):
+        sid = _u32(m.group(2))
+        raw = 0x145100 | m.group(1)[0]
+        if sid in seen:
+            continue
+        seen.add(sid)
+        kind, label = _SUBTYPE.get(raw, ("OTHER", f"kod {raw}"))
+        subs.append(NetSubnet(sid, kind, raw, label, by_subnet.get(sid, 0), "", f"{rel}: subnet {sid}"))
+    return NetStructure(subs, nodes, unconnected, st, rel)
+
+
+def probe_lines(s: NetStructure) -> list[str]:
+    """yapi_tanisi için maskeli satırlar: yalnız tip kodu, id, sayılar (ad / IP / MAC yok)."""
+    out = [f"netze: subnet {len(s.subnets)} · bağsız Ethernet arayüzü {s.unconnected_eth} · station {len(s.station_interfaces)}"]
+    for x in s.subnets:
+        out.append(f"netze: subnet id {x.subnet_id} tip {x.kind} ham-kod {x.raw_type} node {x.node_count}")
+    unk = sorted({x.raw_type for x in s.subnets if x.kind == "OTHER"})
+    if unk:
+        out.append(f"netze: çözülemeyen subnet tip kodları {unk}")
+    out.append("netze: subnet adı bu sürümde çözülmedi (blob içinde ad alanı ofseti doğrulanmadı)")
+    return out
 
 
 def _parse(tab: bytes, lnk: bytes, rel: str, unknown) -> list[NetNode]:
@@ -173,4 +263,5 @@ def _moduln(o) -> int | None:
         return None
 
 
-__all__ = ["NetNode", "NetAddr", "read_netze", "hw_addresses"]
+__all__ = ["NetNode", "NetAddr", "NetSubnet", "NetStructure", "read_netze", "read_structure", "build_structure",
+           "probe_lines", "hw_addresses"]

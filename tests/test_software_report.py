@@ -26,7 +26,7 @@ def _state(inv):
 def test_inventory_current_state_has_installed_versions(tmp_path):
     inv = build_inventory(_bk(tmp_path, **{"installedsftwexport.csv": SW_BODY}))
     st = _state(inv)
-    assert st[("Yazılım", "PCS 7")][2] == "V10.0 SP1" and st[("Yazılım", "PCS 7")][3] == "Installed Software export'u"
+    assert st[("Yazılım", "PCS 7")][2] == "V10.0 SP1" and len(st[("Yazılım", "PCS 7")]) == 3
     assert st[("Yazılım", "STEP 7 (kurulu)")][2] == "V5.7 SP3 HF1"
     assert st[("Yazılım", "CFC (kurulu)")][2] == "V10.0 SP1" and st[("Yazılım", "SFC (kurulu)")][2] == "V10.0 SP1"
     assert st[("Yazılım", "WinCC (kurulu)")][2] == "V8.0 Upd7"

@@ -67,9 +67,11 @@ def list_os_project_from_csv(csv_path: Path, project: str, warnings: list | None
 
 def compare_os(a: dict, b: dict) -> dict:
     """ES vs SRV veya client vs client. mtime karşılaştırması 'hangisi daha yeni' için."""
-    only_a = sorted(set(a) - set(b))
-    only_b = sorted(set(b) - set(a))
-    diff = sorted(k for k in set(a) & set(b) if a[k][0] != b[k][0])
+    def std(k: str) -> bool:             # '@' ile başlayan dosyalar WinCC / PCS 7 standart dosyası
+        return k.rsplit("/", 1)[-1].startswith("@")
+    only_a = sorted(k for k in set(a) - set(b) if not std(k))
+    only_b = sorted(k for k in set(b) - set(a) if not std(k))
+    diff = sorted(k for k in set(a) & set(b) if a[k][0] != b[k][0] and not std(k))
     return {
         "only_a": only_a,
         "only_b": only_b,
@@ -113,7 +115,8 @@ STANDARD_TYPICALS = ("@pcs7typicals.pdl", "@@pcs7typicals.pdl", "@template.pdl",
 
 
 def picture_kind(rel: str) -> str:
-    """gracs/*.pdl sınıfı: custom / faceplate / f_faceplate / typicals / custom_typicals / other."""
+    """gracs/*.pdl sınıfı: custom / system / faceplate / f_faceplate / typicals / other.
+    '@' ile başlayan hiçbir dosya custom (standart dışı) sayılmaz."""
     name = rel.rsplit("/", 1)[-1].lower()
     if not (rel.lower().startswith("gracs/") and rel.count("/") == 1 and name.endswith(".pdl")):
         return "other"
@@ -124,7 +127,7 @@ def picture_kind(rel: str) -> str:
     if name.startswith(F_FACEPLATE_PREFIXES):
         return "f_faceplate"
     if "typicals" in name or name.startswith("@template"):
-        return "typicals" if name in STANDARD_TYPICALS else "custom_typicals"
+        return "typicals"
     return "faceplate"
 
 

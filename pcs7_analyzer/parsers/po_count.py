@@ -4,7 +4,9 @@ Process Object (PO) sayımı: backup'tan okunabilen üç kaynak.
 1. OS PO: `wincproj/<OS>/Info.LicCount` -> `ProcessObjects: N` (WinCC'nin kendi sayımı).
 2. AS RT PO üst sınırı: `meldeom/MELDOM.DBF` (OBJTYPE 17960961 = instance, PARTYPN = FB tipi;
    17960962 = mesaj, PAROI = bağlı instance OBJID). 'Mesajlı ve driver olmayan instance' sayısı = ÜST SINIR
-   (S7_m_c bilgisini görmez).
+   (S7_m_c bilgisini görmez). Her proje (AS) kendi MELDOM'una sahiptir: toplam = projelerin toplamı (library .s7l hariç);
+   MELDOM içinde AS / CPU anahtarı yok (blok instance'ları tek birimde), AS başına bölünemez. TransferLog ile yerel
+   karşılaştırma: biri tam (1241 = 1241), biri +1 -> kesin sayılmaz (`as_po_meldom`, `as_po_meldom_vs_exact`).
 3. AS RT PO (belgeye uyan sayım): `protocols/OS_Compiling/*_TransferLog.zip` ve `wincproj/<OS>/TRANSFER.LOG`:
    structured tag oluşan instance'lar ∩ mesaj origin'i (driver hariç). Tam compile state'i sıfırlar, delta'lar
    sırayla uygulanır.
@@ -45,6 +47,15 @@ class PoEstimate:
     as_po_exact_date: float | None = None
     as_po_upper: int | None = None
     as_po_upper_src: str = ""
+    # MELDOM'dan driver FB'ler (TransferLog kuralıyla aynı dışlama: Basis Library / ELEMENTA) çıkarılarak PROJE başına sayım:
+    # {MELDOM.DBF rel: n}; library projeleri (.s7l) toplama girmez. as_po_meldom = proje toplamı (kaynak 'meldom_driver_excluded').
+    # Doğrulama (yerel, 2 proje): TransferLog = 1241 iken toplam 1241 (tam), TransferLog = 370 iken 371 (+1: MELDOM ES'in güncel
+    # durumu, TransferLog son OS compile) -> kesin sayılmaz, as_po_exact'a TERFİ ETMEZ; as_po_upper bu toplamdır.
+    as_po_meldom: int | None = None
+    as_po_meldom_src: str = ""
+    as_po_by_project: dict = field(default_factory=dict)
+    as_po_library_projects: list = field(default_factory=list)
+    as_po_meldom_vs_exact: tuple | None = None   # (meldom_toplam, transferlog_exact) - ikisi de varsa; fark raporlanır
     os_po_by_project: dict = field(default_factory=dict)   # {rel: (N, mtime)}
     source_notes: list = field(default_factory=list)
 
@@ -248,6 +259,15 @@ def driver_info(src, unknown=None) -> tuple[set, set]:
 
 
 # ---------------------------------------------------------------- toplam
+def _library_prefixes(src) -> set[str]:
+    """Doğrudan altında .s7l bulunan proje klasörleri (küçük harf prefix): library projesi, AS PO toplamına girmez."""
+    out: set[str] = set()
+    for e in src.entries:
+        if e.name.lower().endswith(".s7l"):
+            out.add(e.rel.lower().rpartition("/")[0])
+    return out
+
+
 def po_estimate(src, driver_fbs=None, driver_types=None, unknown=None) -> PoEstimate:
     """
     src: Source veya yol. driver_fbs / driver_types verilmezse block klasörlerinden okunur (header'sız driver
@@ -286,6 +306,7 @@ def po_estimate(src, driver_fbs=None, driver_types=None, unknown=None) -> PoEsti
         drv_t = {str(t).upper() for t in (driver_types or ())}
 
         # 2) AS üst sınır (MELDOM)
+        libs = _library_prefixes(src)
         for e in src.entries:
             if e.name.upper() == "MELDOM.DBF" and "/meldeom/" in "/" + e.rel.lower():
                 try:
@@ -294,8 +315,20 @@ def po_estimate(src, driver_fbs=None, driver_types=None, unknown=None) -> PoEsti
                     _unk(unknown, "po_count", e.rel, f"MELDOM açılamadı ({type(ex).__name__})")
                     continue
                 n = as_po_upper(p, driver_fbs, unknown)
-                if n is not None and (est.as_po_upper is None or n > est.as_po_upper):
-                    est.as_po_upper, est.as_po_upper_src = n, e.rel
+                if n is None:
+                    continue
+                prefix = e.rel.lower().rsplit("/meldeom/", 1)[0] if "/meldeom/" in e.rel.lower() else ""
+                if prefix in libs:                       # .s7l library projesi: AS PO değil
+                    est.as_po_library_projects.append(e.rel)
+                    continue
+                est.as_po_by_project[e.rel] = n
+        if est.as_po_by_project:
+            # AS RT PO = tüm AS projelerinin toplamı (her proje kendi MELDOM'u); en büyük değer üst sınır DEĞİLDİR
+            est.as_po_meldom = sum(est.as_po_by_project.values())
+            est.as_po_meldom_src = "meldom_driver_excluded"
+            est.as_po_upper = est.as_po_meldom
+            est.as_po_upper_src = (max(est.as_po_by_project, key=est.as_po_by_project.get)
+                                   if len(est.as_po_by_project) == 1 else f"{len(est.as_po_by_project)} MELDOM.DBF toplamı")
         if est.as_po_upper is None:
             est.source_notes.append("MELDOM.DBF yok / okunamadı: AS PO üst sınırı bulunamadı")
         else:
@@ -313,6 +346,11 @@ def po_estimate(src, driver_fbs=None, driver_types=None, unknown=None) -> PoEsti
             est.as_po_exact = len(exact)
             est.as_po_exact_src = f"protocols/OS_Compiling ({st.logs} TransferLog, {st.full_logs} tam compile)"
             est.as_po_exact_date = newest
+            if est.as_po_meldom is not None:
+                est.as_po_meldom_vs_exact = (est.as_po_meldom, est.as_po_exact)
+                if est.as_po_meldom != est.as_po_exact:
+                    est.source_notes.append(f"MELDOM (driver hariç, proje toplamı) {est.as_po_meldom} ↔ TransferLog "
+                                            f"{est.as_po_exact}: fark {est.as_po_meldom - est.as_po_exact:+d}")
             if st.duplicates:
                 est.source_notes.append(f"TransferLog'ta {st.duplicates} mükerrer 'created' satırı tek sayıldı")
         else:

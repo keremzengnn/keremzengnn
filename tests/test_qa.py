@@ -234,7 +234,7 @@ def test_unreadable_docx(tmp_path):
 def test_every_qa_check_has_a_firing_fixture():
     """Yeni QA kontrolü eklenirse bu dosyaya bozuk fixture eklenmeli."""
     covered = {"qa_unreadable", "qa_placeholders", "qa_actions", "qa_glossary", "qa_counts", "qa_highlight", "qa_direct_format",
-               "qa_excel_errors", "qa_forbidden_words", "qa_empty_sections", "qa_omitted_blocker", "qa_mask", "qa_cell_words",
+               "qa_excel_errors", "qa_forbidden_words", "qa_source_paths", "qa_empty_sections", "qa_omitted_blocker", "qa_mask", "qa_cell_words",
                "qa_table_layout", "qa_repeats"}
     assert {c.__name__ for c in QA_CHECKS} == covered
 
@@ -302,6 +302,22 @@ def test_forbidden_kanit_and_json(tmp_path):
     c = checks(tmp_path)
     where = {i.where for i in c["FORBIDDEN_WORDS"]}
     assert {"rapor.md", "rapor.json"} <= where and "findings.json" not in where
+
+
+def test_forbidden_as_stop_page_and_removed_items(tmp_path):
+    (tmp_path / "rapor.md").write_text("Library update AS STOP gerektirir (s. 38). PC hardware envanteri.\n", encoding="utf-8")
+    c = checks(tmp_path)
+    msgs = " ".join(i.message for i in c["FORBIDDEN_WORDS"])
+    assert "AS STOP" in msgs and "s. 38" in msgs and "PC hardware" in msgs
+
+
+def test_source_paths_flagged_in_findings(tmp_path):
+    (tmp_path / "findings.json").write_text(json.dumps([
+        {"fid": "F-001", "check_id": "X", "sources": [r"C:\Users\x\AppData\Local\Temp\_MEI123\data\a.csv"]},
+        {"fid": "F-002", "check_id": "Y", "sources": ["released_modules_V10.0SP2.csv", "DEMO_MP/AS01/ombstx/SUBBLK.DBF"]}]),
+        encoding="utf-8")
+    c = checks(tmp_path)
+    assert len(c["SOURCE_PATH"]) == 1 and "F-001" in c["SOURCE_PATH"][0].where
 
 
 def test_render_json_clean_status():

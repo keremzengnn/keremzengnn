@@ -28,13 +28,20 @@ def page_bytes(offset: int, entries: list[tuple], *, count: int | None = None, f
     return struct.pack("<128I", *words[:128])
 
 
+def subnet_bytes(kind, sid: int) -> bytes:
+    """Subnet başlığı (tip 0x1451xx). kind: 'PB' | 'ETH' | ham alt tip byte'ı (int, bilinmeyen tip için)."""
+    low = {"PB": 2, "ETH": 3}.get(kind, kind)
+    b = bytes([low]) + b"\x51\x14\x00" + struct.pack("<I", sid) + b"\x00" * 8 + b"\x01\x20\x11\x00" + struct.pack("<I", 149)
+    return b + b"\x00" * 24 + b"Industrial Ethernet\x00" + b"\x00" * 8
+
+
 def write_netze(proj: Path, nodes: list[dict], pages: dict[int, list[tuple]] | None = None, *, bad_first: set | None = None,
-                count_override: dict | None = None) -> Path:
+                count_override: dict | None = None, subnets: list[dict] | None = None) -> Path:
     """nodes: [{kind, id, ref, ts?, ip?}]. pages: {linkref(çift): [(unittyp, unitid, objtyp, objid, rol, x)]}.
     bad_first: bozuk ilk-word'lü sayfalar; count_override: {linkref: sahte girdi sayısı}."""
     d = Path(proj) / "S7Netze"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "S7NONFGX.tab").write_bytes(b"\x00" * 16 + b"".join(
+    (d / "S7NONFGX.tab").write_bytes(b"\x00" * 16 + b"".join(subnet_bytes(s["kind"], s["id"]) for s in (subnets or [])) + b"".join(
         node_bytes(n["kind"], n["id"], n["ref"], n.get("ts"), n.get("ip")) for n in nodes))
     size = (max(pages) * 256 + 512) if pages else 512
     buf = bytearray(size)

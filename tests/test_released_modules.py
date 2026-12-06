@@ -60,3 +60,23 @@ def test_markdown_extract():
     assert rows[("6ES7 414-5HM06-0AB0", "V6.x")]["note"].startswith("21.6 H-CPU")
     assert rows[("6ES7 321-1BH01-0AA0", "")]["status"] == "discontinued 10/04"
     assert ("6ES7652-0XX00-1XD2", "") in rows and ("6ES7155-6BA01-0CN0", "") in rows
+
+
+def test_v10_status_column(tmp_path):
+    from pcs7_analyzer import hw_view
+    rm = _load(tmp_path)
+    st = hw_view.v10_status
+    assert st("CPU", "6ES7414-5HM06-0AB0", "V6.0", rm) == "Released listesinde"
+    assert st("CPU", "6ES7414-5HM06-0AB0", "V6.1", rm).startswith("FW güncellemesi gerekli (listede: ")
+    assert st("CPU", "6ES7414-5HM06-0AB0", "", rm) == "Released listesinde (FW okunamadı)"
+    assert st("modül", "6ES7 321-1BH01-0AA0", "", rm) == "Released listesinde"      # listede FW yok
+    assert st("modül", "6ES7 999-9XX99-0XX0", "V1.0", rm) == "Released listesinde yok, halef belirlenemedi"
+    assert st("Aksesuar", "6ES7 960-1AA06-0XA0", "", rm) == "Aksesuar, uyumluluk sorunu değildir"
+    assert "uyumlu" not in st("modül", "6ES7 999-9XX99-0XX0", "", rm).replace("uyumluluk", "")
+
+
+def test_accessory_text():
+    from pcs7_analyzer.released_modules import accessory_note
+    assert accessory_note("6ES7 960-1AA06-0XA0") == ("H-Sync modülü 6ES7 960-1AA… bir aksesuardır; Released Modules "
+                                                      "listesinde ayrıca yer almaz, uyumluluk sorunu değildir.")
+

@@ -72,5 +72,5 @@ def test_not_checked_and_unmatched_copy_items():
     an.unmatched_os_copies = ["OS_X"]
     items = confirm.collect(an)
     assert any("WinCC Configuration Studio export'u yok" in i.action for i in items)
-    assert any("OS_X" in i.action for i in items)
+    assert not any("OS_X" in i.action for i in items)           # OS PC kopyası maddesi teyit listesinden çıktı
     assert not any("boom" in i.action for i in items)           # dahili hata kullanıcıya gitmez

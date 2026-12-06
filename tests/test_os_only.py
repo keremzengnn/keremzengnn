@@ -58,8 +58,7 @@ def test_unmatched_copy_is_partial_not_var(tmp_path):
     an = analyze(tmp_path)
     assert an.unmatched_os_copies and not an.os_diffs
     assert any("eşleşmedi" in w for w in an.warnings)
-    row = next(r for r in backup_coverage(an) if r[0].startswith("OS PC'den"))
-    assert row[1] == KISMEN and "eşlenmedi" in row[3]
+    assert not any(r[0].startswith("OS PC'den") for r in backup_coverage(an))      # yeterlilik maddesi kaldırıldı
 
 
 def test_probe_counts_and_mask(tmp_path):

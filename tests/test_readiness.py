@@ -19,9 +19,15 @@ def test_coverage_and_inputs(tmp_path):
     an = analyze(build_demo_project(tmp_path))
     cov = {r[0]: r for r in backup_coverage(an)}
     assert cov["Multiproject / proje (.s7f / .s7p)"][1] == "Var"
-    assert cov["HW Config export (.cfg)"][1] == "Var"
+    assert not any(k.startswith(("HW Config export", "Hardware (HW Config", "HW backup içi")) for k in cov)   # HW okundu: madde yok
     assert cov["Lisans (PO, archive tag, ALM key)"][1] == "VERİ YOK"
-    assert cov["DIAGNOSTICS (SQL ERRORLOG, evtx, WinCC diagnose)"][1] == "Yok"
+    removed = ("DIAGNOSTICS", "Aynı projenin farklı tarihli", "OS PC'den alınmış", "CFC / SFC chart", "PC station envanteri",
+               "Archive SQL")
+    assert not any(k.startswith(removed) for k in cov)
+    assert not any("SIMATIC Logon" in k for k in cov)
+    assert not any(k.startswith("NetPro bağlantıları") for k in cov)   # demo'da NetPro okundu: madde yok
+    an.netpro = None
+    assert any(k.startswith("NetPro bağlantıları") for k in {r[0] for r in backup_coverage(an)})   # okunamadı -> teyit
     q = {r[0]: r[1] for r in quote_inputs(an)}
     assert q["AS (HW station)"].startswith("2 station") and "AS02" in q["F-System"]
     rows = findings_rows(an)

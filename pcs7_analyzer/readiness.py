@@ -62,42 +62,23 @@ def backup_coverage(an) -> list[list[str]]:
         f"{len(full)} dolu, {len(d.block_folders) - len(full)} boş",
         "Block / library / instance analizi yapılamaz",
         partial=bool(no_dbt), impact_partial=f"{len(no_dbt)} klasörde SUBBLK.DBT yok: instance sayıları eksik")
-    row("HW Config export (.cfg)", bool(d.cfg_exports), f"{len(d.cfg_exports)}: {_ex(d.cfg_exports)}",
-        "Rack/slot, adres, F-capable, PDM bilgisi yok; HW sadece MLFB/FW düzeyinde listelenir. "
-        "F-I/O için export S7 F Configuration Pack kurulu PC'den alınmalı")
-    row("HW backup içi (.s7h)", bool(d.s7h_files), f"{len(d.s7h_files)}", "Export da yoksa AS hardware'i çıkarılamaz")
+    hw_read = bool(an.stations or getattr(an, "hw_tree", None) or d.cfg_exports or d.s7h_files)
+    if not hw_read:      # HW backup'tan hiç okunamadıysa tek teyit maddesi; hOmSave7 / .s7h / export okunduysa madde yok
+        row("Hardware (HW Config export / .s7h / hOmSave7)", False, "-", "AS hardware'i çıkarılamaz: HW Config export'u gerekli")
     row("Symbol table (SYMLIST.DBF / .asc)", bool(d.symbol_tables or d.symbol_exports),
         f"{len(d.symbol_tables)} SYMLIST, {len(d.symbol_exports)} export",
         "Block klasörü ↔ AS eşlemesi ve header'sız F-block isimleri doğrulanamaz")
     src_n = mk.get("s7asrcom", 0) + mk.get("awl", 0) + mk.get("scl", 0)
     row("Block source'ları (s7asrcom / AWL / SCL)", bool(src_n), f"{fmt_num(src_n)} dosya",
         "Custom block source'u backup'ta yok: recompile edilebilirlik kontrol edilemedi")
-    row("CFC / SFC chart verisi (s7cfc)", bool(mk.get("s7cfc")), f"{fmt_num(mk.get('s7cfc', 0))} dosya",
-        "Chart verisi yok", partial=bool(mk.get("s7cfc")),
-        impact_partial="Var, ama chart / runtime group içeriği bu sürümde okunmuyor (FC 64 KB riski VERİ YOK)")
     row("OS projeleri (wincproj / .mcp)", bool(d.os_projects), f"{len(d.os_projects)}: {_ex(o.name for o in d.os_projects)}",
         "OS analizi yapılamaz (picture, script, OPC, SFC visualization)")
     row("OS picture'ları (.pdl)", bool(mk.get("pdl")), f"{fmt_num(mk.get('pdl', 0))} dosya",
         "Picture analizi yapılamaz")
     row("OS veritabanı (.mdf)", bool(mk.get("mdf")), f"{mk.get('mdf', 0)} .mdf, {mk.get('ldf', 0)} .ldf",
-        "Arşiv / SQL boyutu değerlendirilemez")
+        "SQL boyutu değerlendirilemez")
     row("Configuration Studio export (tag / alarm)", bool(d.wincc_exports), f"{len(d.wincc_exports)}",
         "Tag / alarm / connection sayıları ve 3rd party OPC VERİ YOK (.mdf export'suz okunamıyor)")
-    copies = [o for o in an.os_projects if not o.in_es]
-    n_cmp = sum(1 for x in an.os_diffs if x.kind == "copy")
-    unm = getattr(an, "unmatched_os_copies", [])
-    row("OS PC'den alınmış wincproj kopyası", bool(copies), f"{len(copies)}: {_ex(o.info.path or o.info.name for o in copies)}",
-        "ES ↔ OS server karşılaştırması yapılamaz (sadece ES içindeki OS projeleri karşılaştırıldı)",
-        partial=bool(copies) and (not n_cmp or bool(unm)),
-        impact_partial=(("Kopya var ama karşılaştırma koşmadı" if not n_cmp else "Bazı kopyalar karşılaştırılamadı")
-                        + ": aynı adlı ES OS projesi yok"
-                        + (f" ({len(unm)} kopya eşleşmedi)" if unm else "")
-                        + "; farklı adlı kopyalar eşlenmedi, ES↔OS farkı VERİ YOK"))
-    row("Aynı projenin farklı tarihli backup'ı", bool(an.backups), f"{len(an.backups)}",
-        "Tek backup: güncellik karşılaştırması yok (normal)")
-    diag_n = mk.get("sql_errorlog", 0) + mk.get("evtx", 0) + mk.get("diagnose", 0)
-    row("DIAGNOSTICS (SQL ERRORLOG, evtx, WinCC diagnose)", bool(diag_n), f"{fmt_num(diag_n)} dosya",
-        "Server fail / redundancy analizi yapılamaz (gerekmiyorsa normal)")
     from pathlib import Path
     rows.append(["Released Modules listesi", VAR if an.released_list else YOK, Path(an.released_list).name if an.released_list else "-",
                  "-" if an.released_list else "HW uyumluluk kontrolü yapılamaz"])
@@ -130,17 +111,15 @@ def _extra_coverage(an) -> list[list[str]]:
     rows.append(["Process Historian / Information Server (sürüm, update seviyesi, OS)", VERI_YOK, "-",
                  "Desteklenen yol: PH 2014 SP3 Upd6 / 2020 SP2 Upd6 / 2024 SP1 Upd2 -> 2024 SP1 Upd3; PH OS server'lardan ÖNCE "
                  "yükseltilir, OS değişirse Windows Server 2019/2022 ve tam backup/restore gerekir [1, 4.2 / 4.3 / 9.8.2]"])
-    rows.append(["PC station envanteri (OS sürümü, Server/Workstation, NIC / CP tipi)", VERI_YOK, "-",
-                 "OS değişiminde network adapter sırası ve HW Config atamaları değişebilir; PC OS'i backup'tan okunamaz [1, 4.3 / 9.4.1]"])
     rows.append(["ES yazılım versiyonları (Step7Bas.ver / SIMATIC Version View: STEP 7, CFC, SFC, Basis/APL, PDM, F Systems)", VERI_YOK, "-",
                  "Kurulu yazılım sürümü backup'tan okunamaz; müşteriden Version View çıktısı istenmeli"])
     rows.append(["Time synchronization (time master, NetPro time-of-day mode, WinCC Time Sync)", VERI_YOK, "-",
                  "V5-uyumlu mod kullanımı ve saat kaynağı bilinmiyor; ES / OS CP'lerinin time-of-day ayarı NetPro'da kontrol edilmeli [1, 4.3 / 9.4.1]"])
-    rows.append(["Archive SQL yapılandırması (bağlı DB / segment sayısı, segment süresi)", KISMEN if mk.get("mdf") else VERI_YOK,
-                 f"{mk.get('mdf', 0)} .mdf" if mk.get("mdf") else "-",
-                 "Segment config / bağlı DB sayısı (redundant OS download riski) için sys.databases ve archive config müşteriden alınmalı"])
-    rows.append(["Lifebeat Monitoring / OPC DA Server / SIMATIC Logon (parola koruması, FDA)", VERI_YOK, "-",
-                 "OS rolü başına lifebeat / OPC DA beklentisi ve SIMATIC Logon gereksinimi bilinmiyor [1, 4.3 / 8.3 / 9.2.2]"])
+    rows.append(["Lifebeat Monitoring / OPC DA Server", VERI_YOK, "-",
+                 "OS rolü başına lifebeat / OPC DA beklentisi bilinmiyor [1, 4.3 / 8.3 / 9.2.2]"])
+    if not getattr(an, "netpro", None):       # NetPro backup'tan okunduysa madde yok; okunamadıysa teyit
+        rows.append(["NetPro bağlantıları / PC station konfigürasyonu", VERI_YOK, "-",
+                     "Backup'tan okunamadı: bağlantı listesi NetPro'dan alınmalı"])
     rows.append(["ES compile log'u (son compile / download zaman damgaları)", VERI_YOK, "-",
                  "ES ile AS'deki program aynı mı (Last compilation vs loaded program) teyit edilemez [1, 6.1.3 - 6.1.8]"])
     return rows
@@ -224,9 +203,10 @@ def _kb(an, check_id: str) -> list[str]:
     refs = getattr(an, "kb_refs", None)
     if not refs:
         return []
-    from .kb import ref_text
+    from .kb import ref_name
     got = refs.get(check_id) or []
-    return [f"Doküman: {ref_text(r)}" for r in got] or ["Doküman: kaynak bulunamadı"]
+    names = list(dict.fromkeys(ref_name(r) for r in got))        # yalnız doküman adı, tekrarsız
+    return [f"Doküman: {n}" for n in names] or ["Doküman: kaynak bulunamadı"]
 
 
 FINDINGS_COLUMNS = ["ID", "Konu", "Durum", "Önem", "Güven", "Detay", "Aksiyon (sorumlu)", "Kaynak"]

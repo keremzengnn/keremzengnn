@@ -20,16 +20,39 @@ def test_analysis_carries_po_with_source_and_date(tmp_path):
     bk = licenses.po_from_backup(an)
     assert bk["os_po"]["qty"] == 12 and "backup'taki son OS compile'a göre 12" in bk["os_po"]["text"]
     assert "Info.LicCount" in bk["os_po"]["text"] and "tarih yok" not in bk["os_po"]["text"]
-    assert bk["as_rt_po"]["qty"] == an.po.as_po_exact and bk["as_rt_po"]["exact"]
-    assert "OS_Compiling" in bk["as_rt_po"]["text"]
+    assert bk["as_rt_po"]["qty"] == an.po.as_po_meldom != an.po.as_po_exact and bk["as_rt_po"]["exact"]   # birincil: MELDOM
+    assert "MELDOM instance sayımı, driver hariç" in bk["as_rt_po"]["text"] and "fark" not in bk["as_rt_po"]["text"]
     assert root.exists()
+
+
+def test_meldom_primary_over_transferlog(tmp_path):
+    """MELDOM 371, TransferLog 370 -> AS RT PO 371; fark metni kullanıcıya yok."""
+    _project(tmp_path)
+    an = analyze(tmp_path)
+    an.po.as_po_meldom, an.po.as_po_upper, an.po.as_po_exact = 371, 371, 370
+    b = licenses.po_from_backup(an)["as_rt_po"]
+    assert b["qty"] == 371 and b["exact"] and b["text"].startswith("371 (")
+    assert "370" not in b["text"] and "fark" not in b["text"].lower() and "üst sınır" not in b["text"]
 
 
 def test_upper_bound_only_is_marked(tmp_path):
     root = _project(tmp_path, with_logs=False)
     an = analyze(tmp_path)
     b = licenses.po_from_backup(an)["as_rt_po"]
-    assert not b["exact"] and b["text"].startswith("en çok") and "üst sınır" in b["text"] and "MELDOM.DBF" in b["text"]
+    assert b["text"].startswith(f"{an.po.as_po_meldom} (kaynak: backup MELDOM instance sayımı, driver hariç)")
+    assert "üst sınır" not in b["text"] and "en çok" not in b["text"] and b["per_project"]
+
+
+def test_zero_exact_is_not_used(tmp_path):
+    _project(tmp_path)
+    an = analyze(tmp_path)
+    an.po.as_po_exact = 0
+    b = licenses.po_from_backup(an)["as_rt_po"]
+    assert b["qty"] == an.po.as_po_meldom
+    an.po.as_po_meldom = an.po.as_po_upper = None                      # MELDOM yok + TransferLog 0 -> değer yok
+    assert "as_rt_po" not in licenses.po_from_backup(an)
+    an.po.as_po_exact = 5                                              # MELDOM yok + TransferLog > 0 -> TransferLog
+    assert licenses.po_from_backup(an)["as_rt_po"]["qty"] == 5
 
 
 def test_no_po_data_means_manual(tmp_path):
@@ -59,7 +82,7 @@ def test_license_view_backup_column_and_difference(tmp_path):
 def test_upper_bound_no_difference_when_existing_not_below(tmp_path):
     _project(tmp_path, with_logs=False)
     an = analyze(tmp_path)
-    an.manual = ManualInputs(as_rt_po="5000")
+    an.manual = ManualInputs(as_rt_po=str(an.po.as_po_meldom))
     assert not [c for c in licenses.build_view(an).confirm if c[0] == "AS RT PO farkı"]
     an.manual = ManualInputs(as_rt_po="0")
     assert [c for c in licenses.build_view(an).confirm if c[0] == "AS RT PO farkı"]

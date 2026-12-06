@@ -213,7 +213,6 @@ class OsProject:
     role: str
     in_es: bool
     pictures: Counter = field(default_factory=Counter)
-    custom_typicals: list[str] = field(default_factory=list)
     f_faceplates: list[str] = field(default_factory=list)
     scripts: list[str] = field(default_factory=list)
     opc: list[str] = field(default_factory=list)
@@ -351,6 +350,7 @@ class Analysis:
     alm_licenses: object = None                                      # parsers.alm_keys.AlmKeys (list[LicenseKey]; export yoksa None)
     hw_tree: list = field(default_factory=list)                      # parsers.hwtree.HwNode (station'ın HW kaynağı olarak kabul edilenler)
     po: object = None                                                # parsers.po_count.PoEstimate (backup'tan PO; kesin değil)
+    netpro: object = None                                            # parsers.netpro.NetPro (bağlantılar; okunamadıysa None)
 
     @property
     def as_folders(self) -> list:
@@ -868,9 +868,7 @@ def _analyze_os(src: Source, d: DiscoveryResult, an: Analysis) -> None:
                 op.pictures[k] += 1
             if rel.endswith("@pcs7typicalsapc.pdl"):
                 op.apc_typicals = True
-            if k == "custom_typicals":
-                op.custom_typicals.append(display.get(rel, rel).rsplit("/", 1)[-1])
-            elif k == "f_faceplate":
+            if k == "f_faceplate":
                 op.f_faceplates.append(display.get(rel, rel).rsplit("/", 1)[-1])
             if rel.endswith(".pck") and "cas" in rel.rsplit("/", 1)[-1]:
                 op.cas_packages.append(display.get(rel, rel))
@@ -921,7 +919,8 @@ def _analyze_os(src: Source, d: DiscoveryResult, an: Analysis) -> None:
     clients = [o for o in an.os_projects if o.role == "client" and o.in_es]
     groups: dict[frozenset, list[OsProject]] = defaultdict(list)
     for o in clients:
-        sig = frozenset(r for r in listings[o.info.path] if not r.startswith("<pc>/"))
+        sig = frozenset(r for r in listings[o.info.path]
+                        if not r.startswith("<pc>/") and not r.rsplit("/", 1)[-1].startswith("@"))
         groups[sig].append(o)
     if groups:
         ref_sig = max(groups, key=lambda s: (len(groups[s]), len(s)))
@@ -1136,6 +1135,16 @@ def _analyze_po(src: Source, an: Analysis) -> None:
     an.po = po_estimate(src, unknown=an.unknown)
 
 
+def _analyze_netpro(src: Source, d, an: Analysis) -> None:
+    """NetPro bağlantıları (CONN/HOMOVERB…) + PC station adları. Hiç bağlantı / PC station bulunmadıysa an.netpro None kalır
+    (rapor 'backup'tan okunamadı' maddesini o zaman gösterir)."""
+    from .parsers.netpro import read_netpro
+    pdirs = sorted({p.rsplit("/", 1)[0] if "/" in p else "" for p in d.projects})
+    n = read_netpro(src, an.unknown, pdirs)
+    if n.connections or n.pc_stations:
+        an.netpro = n
+
+
 def author_version_confirmed(author: str) -> str:
     """PCS 7 sürümü için kullanılabilir author sürümü: yalnız 2 haneli ('AdvLib91' -> 'V9.1'). 3 haneli kod
     ('AdvLb100' = APL V10.0 author kodu) teyitsizdir: PCS 7 sürümü olarak kullanılmaz."""
@@ -1323,6 +1332,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Diagnostics (SQL / WinCC / event log)", log, _analyze_diag, src, an, log)
     _stage(an, "Kurulu yazılım / lisans export'ları", log, _analyze_software, src, d, an)
     _stage(an, "PO sayımı", log, _analyze_po, src, an)
+    _stage(an, "NetPro bağlantıları", log, _analyze_netpro, src, d, an)
     _stage(an, "Versiyon tespiti", log, _versions, an)
 
     log("Kontroller...")
@@ -1347,7 +1357,7 @@ def _open_items(an: Analysis) -> None:
     nomap = [s.name for s in an.stations if s.project == "-"]
     if nomap:
         items.append("Projeye eşlenemeyen HW Config export'ları: " + ", ".join(nomap))
-    if not an.stations:
+    if not an.stations and not an.hw_tree:      # HW hiç okunamadıysa; hOmSave7 okunduysa madde yok
         items.append("HW Config export'u (.cfg) alınmalı: HW Config → Station → Export (F Configuration Pack kurulu PC'den)")
     if any(b.counts and not b.memo_available for b in an.block_folders):
         items.append("Bazı block klasörlerinde SUBBLK.DBT yok: instance sayıları eksik")

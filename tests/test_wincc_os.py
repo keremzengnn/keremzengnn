@@ -39,6 +39,15 @@ def test_export_sections_and_utf16():
     assert (c.kind, c.as_label, c.tags, c.struct_tags) == ("named", "AS12", 3, 1)
 
 
+def test_compare_os_ignores_at_files():
+    from pcs7_analyzer.parsers.wincc import compare_os
+    a = {"gracs/@servbuttons.pdl": (1, 1.0), "gracs/@x.pdl": (5, 2.0), "gracs/a.pdl": (1, 1.0)}
+    b = {"gracs/@x.pdl": (6, 1.0), "gracs/b.pdl": (1, 1.0), "gracs/a.pdl": (2, 3.0)}
+    r = compare_os(a, b)
+    assert r["only_a"] == [] and r["only_b"] == ["gracs/b.pdl"]
+    assert r["size_diff"] == ["gracs/a.pdl"] and r["newer_in_b"] == ["gracs/a.pdl"]
+
+
 def test_alarm_only_numeric_rows():
     data = _exp([("ALG_Alarm", ["Number", "Message tag", "Message class", "Message Type", "Message Group",
                                 "Source (ENU)", "Area (ENU)", "Event (ENU)"],
@@ -154,8 +163,9 @@ def test_hw_fw_columns(an):
 
 def test_prep_list_and_manual(an):
     p = "\n".join(prep_list(an))
-    for s in ("S7 F Systems", "V7.1 SP3 Upd4", "GSD", "FB245", "SFC visualization", "@PCS7TypicalsAPC"):
+    for s in ("S7 F Systems", "V7.1 SP3 Upd4", "GSD", "FB245", "SFC visualization"):
         assert s in p, s
+    assert "@PCS7TypicalsAPC" not in p and "custom typicals" not in p.lower()
     # demo'da OB_DIAG block'u yok: master data bulgusu doğrulanamaz -> ana listede değil, teyit listesinde
     from pcs7_analyzer.confirm import collect
     assert any("OB_DIAG" in i.action for i in collect(an))

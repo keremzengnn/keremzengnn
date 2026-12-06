@@ -86,7 +86,7 @@ Aynı isimli dosyalar (SUBBLK.DBF vb.) her block klasöründe tekrar eder: **her
 **Symbol table (.ASC)**: `126,` ile başlayan satırlar, isim ilk 24 karakter.
 
 **WinCC**: `.mcp` içinde WinCC build (`V07.03.20.04` = WinCC 7.3). `GraCS/*.pdl` içinde `@` ile başlamayanlar custom picture,
-`@PG_<Tip>_*.pdl` faceplate'ler, `@PCS7Typicals*.pdl` picture object template'leri, `ScriptLib/*.bmo` VBS modülleri,
+`@PG_<Tip>_*.pdl` faceplate'ler, `@PCS7Typicals*.pdl` picture object template'leri (**`@` ile başlayan hiçbir dosya custom / standart dışı sayılmaz**; custom typicals kategorisi ve `OS_CUSTOM_TYPICALS` check'i yok), `ScriptLib/*.bmo` VBS modülleri,
 `ScriptAct/*.bac` VBS global action'lar, `<bilgisayar adı>/PAS/*.pas` C action'lar (bilgisayar adı klasörü karşılaştırmada ihmal edilir).
 
 ## Yapılacak analizler (her biri raporda ayrı bölüm)
@@ -102,7 +102,7 @@ Aynı isimli dosyalar (SUBBLK.DBF vb.) her block klasöründe tekrar eder: **her
 6. **Block klasörü ↔ AS eşlemesi:** **Çözülmemiş problem.** (Şu an: proje adı + SYMLIST FB seti Jaccard ≥ %50, heuristic.) Şimdiye kadar symbol table'daki FB listesi ile
    block klasörünün FB setini karşılaştırarak elle eşledik. Proje dosyalarında (S7CONTAI.DBF, BSTCNTOF.DBF, HOBJECT1.DBF,
    S7RESOFF.DBF …) doğrudan eşlemeyi bul; bulamazsan FB seti benzerliğiyle eşle ve raporda "heuristic" diye işaretle.
-7. **OS yapısı:** server / standby / client / ES projeleri, custom picture sayısı, script'ler, custom typicals,
+7. **OS yapısı:** server / standby / client / ES projeleri, custom picture sayısı, script'ler,
    F faceplate'leri (`@PG_SWC_MOS*`, `@PCS7Typicals_S7F*`), OPC konfigürasyonu.
 8. **Tutarlılık (en önemli, önceki analizde gözden kaçtı):**
    - ES OS projesi ↔ OS server projesi: sadece birinde olanlar, boyut farkı olanlar, **hangisinin daha yeni olduğu** (mtime).
@@ -140,7 +140,7 @@ Müşteri backup'ı ve müşteriye özel beklenen değerler **repoya girmez (rep
 | Kural | Kaynak | Check |
 |---|---|---|
 | V7.1 SP4+ proje V10.0 SP2'ye update edilebilir; V9.1'den eski software doğrudan güncellenemez (PC sıfırdan kurulum) | [1] 4.3 | rapor: Proje migration notu |
-| V9.0 SP3+ proje AS library update'siz (AS STOP'suz) update edilebilir | [1] dokümantasyon tablosu | rapor: version_note |
+| V9.0 SP3+ proje AS library update'siz update edilebilir | [1] dokümantasyon tablosu | rapor: version_note |
 | V10.0 SP2 faceplate'leri sadece APL V9.0.x / V9.1.x ile mixed operation | [1] 9.10.4 | LIB_APL_V8 |
 | Logic Matrix: upgrade without new functionality desteklenmez | [1] 9.9.4 | LIB_LOGIC_MATRIX |
 | SFC system block'ları (FB245/246/300, FC240…250) elle kopyalanır, complete compile zorunlu | [1] 9.5 | LIB_SFC |
@@ -151,7 +151,7 @@ Müşteri backup'ı ve müşteriye özel beklenen değerler **repoya girmez (rep
 | CAS desteklenmiyor, arşivi PH'ye aktarılamaz, .PCK silinmeli | [1] 4.2, 9.8 | CAS_PH |
 | IM_DRV block'ları update öncesi system chart'tan taşınmalı | [1] 6.1 | IM_DRV |
 | PCS 7 BOX RTX update edilemez | [1] 4.1 | HW_BOX_RTX (blocking) |
-| Basis TCiR sadece CPU 410-5H >= V8.2; APL TCiR ≤V9.1 SP2 -> ≥V10 sadece 410-5H | Basis Readme 5.2, APL Readme 4.4 | AS_STOP_NO_TCIR |
+| Basis TCiR sadece CPU 410-5H >= V8.2; APL TCiR ≤V9.1 SP2 -> ≥V10 sadece 410-5H | Basis Readme 5.2, APL Readme 4.4 | HW_CPU410_FW_TCIR (roadmap: "Library update yöntemi (TCiR)") |
 | V10.0/SP1/SP2'de interface'i değişen block listesi | APL Readme 5.x, Basis Readme 6.x | LIB_INTERFACE (data/block_changes_V10.0SP2.csv) |
 | PCS 7 V8.1 = STEP 7 V5.5 SP4 + WinCC V7.3 | PCS 7 Readme V8.1 SP1, Bölüm 5 | versiyon tespiti (diğer eşlemeler confidence low) |
 
@@ -252,6 +252,7 @@ OS proje adıyla. Manuel girişler `--manual <json>` (şablon `data/manuel_giris
 Acik_Konular_Kaynak); Word'e Tablo 4 WinCC yapısı; HTML'e upgrade hazırlık listesi + manuel girişler.
 **Müşteriye özel regression değerleri** (tag/alarm sayıları, chart sayıları…) repoya girmez: `tests/regression/expected_local.json`.
 **Açık:** .mdf doğrudan okuma (şema bilinmiyor), compile OS wizard ayarlarının (area→OS) proje dosyasındaki yeri, PO tahmini.
+**PO kuralları:** AS RT PO birincil kaynak = MELDOM instance toplamı (driver FB'ler ve .s7l library hariç, projeler toplamı, `po_count.as_po_meldom`); TransferLog yalnız MELDOM yoksa (0 = çıkarılamadı, sayılmaz), fark kullanıcıya gösterilmez. OS PO = OS projesi başına `Info.LicCount`. Bir projede PCS 7 License Information ile teyit edildi (AS RT PO = OS PO = MELDOM toplamı; TransferLog 1 düşük kaldı), bir projede TransferLog ile birebir.
 
 ## Rapor kalitesi (PROMPT_EK_RAPOR_KALITESI)
 - IR = `report.build_document` doküman modeli; `report_ir.py` -> `report_ir.json` (schema_version, profile, input_hash

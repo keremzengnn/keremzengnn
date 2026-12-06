@@ -16,6 +16,7 @@ Sıkı tutulur: aynı bilgi iki sayfada detaylı tekrar edilmez (Ozet bulgu deta
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -25,13 +26,13 @@ from . import confirm
 from .model import Confidence, Severity
 from .mlfb_info import describe
 from .parsers.subblk import lang_name
-from .report import (GENERIC_OPEN_ITEMS, REFERENCES, _clean_status, _natkey, confirm_items, coverage_rows, decision,
+from .report import (REFERENCES, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows, decision,
                      manual_items, prep_list, quote_rows, tr_upper)
 from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
-SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "Custom_Blocklar", "Instance_Sayilari", "OS_WinCC",
-          "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular",
+SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "HW_Ozet", "Custom_Blocklar", "Instance_Sayilari", "OS_WinCC",
+          "Baglantilar", "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular",
           "Analiz_Edilemeyenler"]
 # DIAGNOSTICS arşivi varsa ayrıca "Diagnostics" sayfası eklenir.
 DIFF_CATEGORIES = ["Picture / script", "Connection", "Tag", "Tag adres", "Alarm", "Alarm metni", "Alarm class"]
@@ -99,6 +100,12 @@ def _hw_rows(an: Analysis) -> list[list]:
         rows.append([Cell(v, style) for v in (name, m.order, describe(m.order)[0], m.fw, n, _clean_status(m.status), m.fw_status,
                                               m.listed_fw, m.discontinued, m.kind, m.note)])
     return rows
+
+
+def _hw_summary_rows(an: Analysis) -> list[list]:
+    """Station başına Rack / PS / CPU / CP / IM / I/O / GSD özeti + 'V10.0 SP2' sütunu (hw_view)."""
+    from . import hw_view
+    return hw_view.analysis_rows(an)
 
 
 def _instance_rows(an: Analysis) -> list[list]:
@@ -245,10 +252,10 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     _no_data(rows, "backup'ta HW Config (.cfg / .s7h) bulunamadı veya modül okunamadı")
     wb.add_sheet("HW_Moduller", rows, header_rows={0}, filter_row=0, freeze=1,
                  widths=[10, 26, 30, 10, 6, 30, 24, 12, 12, 14, 50])
-    if an.hw_tree:           # HW export yokken hOmSave7'den: station | rack | slot | modül | MLFB | FW | DP/PN | not
-        from .hw_view import HW_TREE_HEADERS, hw_tree_rows
-        rows = [list(HW_TREE_HEADERS)] + hw_tree_rows(an.hw_tree)
-        wb.add_sheet("HW_Agaci", rows, header_rows={0}, filter_row=0, freeze=1, widths=[14, 6, 8, 28, 24, 10, 44, 10, 26])
+    from .hw_view import HW_HEADERS     # station başına özet (envanter Hardware sayfasıyla aynı sütunlar)
+    rows = [list(HW_HEADERS)] + _hw_summary_rows(an)
+    _no_data(rows, "backup'ta HW Config (.cfg / .s7h) bulunamadı veya modül okunamadı")
+    wb.add_sheet("HW_Ozet", rows, header_rows={0}, filter_row=0, freeze=1, widths=[14, 10, 24, 34, 10, 6, 44])
 
     # ---------------- 4 Custom_Blocklar ----------------
     # Çağıran FC/OB bilgisi (XUTILS çağrı ağacı) doğrulanmış değil: bu sayfada yok, 'Teyit_Edilecekler' sayfasında.
@@ -341,6 +348,12 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows.append(["Not", "", "@pg_@sfc_rts*.pdl ve @PG_LM_* faceplate'leri her OS'te standart gelir: kullanım göstergesi değildir."])
     wb.add_sheet("OS_WinCC", rows, header_rows=headers, freeze=0)
 
+    # ---------------- NetPro bağlantıları ----------------
+    from . import netpro_view
+    rows = [list(netpro_view.HEADERS)] + [list(r) for r in netpro_view.rows(getattr(an, "netpro", None))]
+    _no_data(rows, "backup'ta NetPro bağlantı tablosu okunamadı")
+    wb.add_sheet("Baglantilar", rows, header_rows={0}, filter_row=0, freeze=1, widths=[24, 32, 40, 12])
+
     # ---------------- 7 ENG_SRV1_Farklar ----------------
     rows = [["Kategori", "Karşılaştırma", "Öğe", "Durum", "Detay"]] + diff_rows
     _no_data(rows, "karşılaştırılacak OS projesi çifti / WinCC export yok veya fark bulunmadı")
@@ -351,7 +364,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     for k, v in manual_items(an):
         rows.append(["Müşteri sorusu" if k == "Müşteri sorusu" else "Manuel giriş",
                      v if k == "Müşteri sorusu" else k, "" if k == "Müşteri sorusu" else v])
-    rows += [["Açık konu", x, ""] for x in GENERIC_OPEN_ITEMS]      # analizden gelen açık konular: Teyit_Edilecekler
+    rows += [["Açık konu", x, ""] for x in generic_open_items(an)]    # analizden gelen açık konular: Teyit_Edilecekler
     rows += [["Uyarı", w, ""] for w in an.warnings if confirm.is_clean(w)]       # diğerleri Teyit_Edilecekler'de
     rows += [["Kaynak", f"{r[0]} {r[1]}", f"{r[2]} ({r[3]})"] for r in REFERENCES]
     # "Kontrol edilemedi" satırları Bulgular'da (VERİ YOK); aynı konu (ör. müşteri sorusu = açık konu) bir kez
@@ -389,9 +402,9 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows += [list(r) for r in lv.existing_rows]
     rows.append([])
     rows += [[n] for n in _lic.section_lines(lv)[2:]]
-    rows.append([f"Kaynak: {_lic.CATALOG_SOURCE}; fiyat yok; ASIA (SN) paketleri listelenmedi."])
+    rows.append(["Fiyat yok; ASIA (SN) paketleri listelenmedi."])
     wb.add_sheet("Lisans_Upgrade", rows, header_rows=hdr_rows, freeze=1,
-                 widths=[14, 62, 26, 7, 22, 22, 10, 18, 30])
+                 widths=[14, 62, 26, 7, 22, 22, 40, 18, 30])
     from .readiness import FINDINGS_COLUMNS
     keep = [i for i, c in enumerate(FINDINGS_COLUMNS) if c != "Güven"]       # güven etiketi kullanıcı sayfasında yok
     rows = [[FINDINGS_COLUMNS[i] for i in keep]]

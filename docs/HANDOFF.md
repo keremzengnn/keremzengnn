@@ -41,7 +41,11 @@ yazıyor; mesajları dağınık olabilir, niyeti çıkar, belirsizse **tek** net
 ## 3. Mevcut durum (devir anı)
 
 - Repo: `keremzengnn/keremzengnn` (**PUBLIC**). Branch: `claude/pcs7-parser-cli-setup-xc22u5` (PR açılmadı).
-- Son durum: tüm testler geçiyor (~444), Windows CI (`.github/workflows/windows.yml`) yeşil, CI `PCS7Analyzer.exe`
+- **Güncel durum (2026-12-06): önce `docs/ACIK_ISLER.md` (açık işler + karar notları) ve `docs/YOL_HARITASI_v1_1.md` oku.**
+  Son tur: HW ağacı (hOmSave7), PO (OS: Info.LicCount; AS RT PO: MELDOM driver hariç), lisans upgrade zinciri, NetPro S7
+  bağlantı listesi, envanter Hardware özeti + V10.0 SP2 sütunu, rapor temizliği. ~726 test. Ajan kuralı: dosyaları yalnız
+  Edit/Write ile yaz (kod tarama hook'u yalnız onları tarar; Bash/Python ile yazma ihlali iki kez görüldü).
+- Eski durum notu: tüm testler geçiyor (~444), Windows CI (`.github/workflows/windows.yml`) yeşil, CI `PCS7Analyzer.exe`
   artifact'ı üretiyor (Actions → son run → Artifacts → `PCS7Analyzer-windows`).
 - Python 3.11+, **sadece stdlib** (dbfread `_vendor/`). Dağıtım: exe (PyInstaller, CI) veya `Baslat.bat`.
 - Komutlar:

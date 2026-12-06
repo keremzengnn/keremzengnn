@@ -388,3 +388,105 @@ def write_hw_tree_project(proj: Path, *, station_name: str = "STATION_A", with_c
         (g / "S7hMetaData.umf").write_bytes(("\r\n".join(lines) + "\r\n").encode("latin1"))
     return {"station": station_name, "cpu_mlfb": "6ES7 410-5HX08-0AB0", "cpu_fw": "V8.3", "im_mlfb": "6ES7 153-2BA10-0XB0",
             "di_mlfb": "6ES7 321-1BL00-0AA0", "gsd": "ABC_0001.GSD", "gsd_module": "Module X"}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# NetPro bağlantı tabloları (parsers/netpro.py testleri): CONN/VERBTAB + CONN/CO_n/{HOMOVERB,HOMTABV4,HOMTABV5} +
+# hOmSave7 (station / rack / CPU nesneleri, RELID 52 = tablo sahibi). Alan adları gerçek şemadan; değerler uydurma.
+# ---------------------------------------------------------------------------------------------------------------
+NP_VERBTAB = [("ID", "N", 11), ("TYPE", "N", 11), ("VERSION", "N", 11), ("NAME", "C", 24), ("MAXVERB", "N", 11),
+              ("ANZVERB", "N", 11), ("ANZSTAT", "N", 11), ("LINKID", "N", 11)]
+NP_HOMOVERB = [("ID", "N", 11), ("TYPE", "N", 11), ("NAME", "C", 24), ("ART", "N", 3), ("AUFBAU", "N", 3), ("MELDUNG", "N", 3),
+               ("LFDNR", "N", 5), ("SDBNR", "N", 5), ("EINSEITIG", "N", 3), ("VISIBLE", "N", 3), ("COMMENT", "C", 254),
+               ("LOCALID", "N", 11), ("LINKID", "N", 11)]
+NP_HOMTABV4 = [("ID", "N", 11), ("TYPE", "N", 11), ("UN_MODNAME", "C", 25), ("UN_RACKNO", "N", 5), ("UN_SLOTNO", "N", 5),
+               ("UN_TNADR", "C", 32), ("PC_VNAME", "C", 32), ("PC_VFDNAME", "C", 32)]
+NP_HOMTABV5 = [("ID", "N", 11), ("TYPE", "N", 11), ("REMPRJNAME", "C", 25), ("REMSSNAME", "C", 11), ("REMSTATUTP", "N", 11),
+               ("REMSTATUID", "N", 11), ("PROJECTCOM", "N", 3)]
+NP_OBJ_CONN_TABLE = 1331969
+NP_OBJ_PCSTATION = 1315651
+NP_OBJ_H_STATION = 1315650
+
+
+def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str = "PROJ_A",
+                         anz_override: dict | None = None, skip_v5: bool = False, corrupt: tuple = ()) -> dict:
+    """
+    <proj>/<project_name>.s7p + <proj>/hOmSave7/{s7hstatx,s7hss30x,s7hk41ax,ccs7pcxx}/{HOBJECT1,HRELATI1}.DBF +
+    <proj>/CONN/VERBTAB.DBF + <proj>/CONN/CO_<n>/{HOMOVERB,HOMTABV4,HOMTABV5}.DBF.
+    stations: [{"name", "type" (station OBJTYP, ops. H = 1315650; PC station = 1315651), "tables": [[conn, ...], ...]}]
+      conn = {"name", "partner_project"(ops.), "partner_station"(ops.), "partner_module"(ops.), "type"(ops.), "art"(ops.)}
+      Her "tables" öğesi bir CO tablosudur (H station için iki CPU = iki tablo). Tablo no 1'den sıralı verilir.
+    anz_override: {tablo no: VERBTAB.ANZVERB} (tutarsızlık testi). skip_v5: HOMTABV5.DBF yazma. corrupt: ("homoverb", n) ->
+    o tablonun dosyasını bozuk yaz. Döner: {"tables": {n: station adı}, "total": kayıt sayısı, "project_name"}.
+    """
+    proj = Path(proj)
+    proj.mkdir(parents=True, exist_ok=True)
+    (proj / f"{project_name}.s7p").write_bytes(b"")
+    hs = proj / "hOmSave7"
+    objs: dict[str, list[dict]] = {}
+    rels: dict[str, list[dict]] = {}
+
+    def ho(d, i, typ, name, lvl, u=(99, 99999)):
+        objs.setdefault(d, []).append({"ID": i, "OBJTYP": typ, "UNITID": u[0], "UNITTYP": u[1], "NAME": name, "EXTOBJT": 0,
+                                       "CEXTTYPE": "", "DPSUBSN": 0, "SUBSTATN": 0, "MODULN": 0, "SUBMODN": 0,
+                                       "OBJLEVEL": lvl})
+
+    def rel(d, s, st, rid, t, tt):
+        rels.setdefault(d, []).append({"SOBJID": s, "SOBJTYP": st, "RELID": rid, "TOBJID": t, "TOBJTYP": tt,
+                                       "TUNITID": 0, "TUNITTYP": 0})
+
+    tables: dict[int, list] = {}
+    owners: dict[int, str] = {}
+    n = 0
+    for si, st in enumerate(stations, 1):
+        typ = st.get("type", NP_OBJ_H_STATION)
+        ho("s7hstatx", si, typ, st["name"], 5, u=(si, typ))
+        if typ == NP_OBJ_PCSTATION:
+            comp_dir, comp_typ = "ccs7pcxx", 17895435
+        else:
+            comp_dir, comp_typ = "s7hk41ax", 2366220
+            ho("s7hss30x", 100 + si, 1315656, "UR", 3)
+            rel("s7hss30x", 100 + si, 1315656, 1315819, si, typ)
+        for ti, conns in enumerate(st.get("tables", [])):
+            n += 1
+            cid = si * 10 + ti
+            ho(comp_dir, cid, comp_typ, f"COMP{cid}", 2, u=(si, typ) if typ == NP_OBJ_PCSTATION else (99, 99999))
+            if typ != NP_OBJ_PCSTATION:
+                rel(comp_dir, cid, comp_typ, 1315827, 100 + si, 1315656)    # modül -> rack -> station (UNITID geçersiz)
+            rel(comp_dir, cid, comp_typ, 52, n, NP_OBJ_CONN_TABLE)
+            tables[n] = conns
+            owners[n] = st["name"]
+    for d, rows in objs.items():
+        (hs / d).mkdir(parents=True, exist_ok=True)
+        write_dbf(hs / d / "HOBJECT1.DBF", HWT_HOBJECT, rows, memo=None)
+    for d, rows in rels.items():
+        write_dbf(hs / d / "HRELATI1.DBF", HW_HRELATI_FIELDS, rows, memo=None)
+    conn = proj / "CONN"
+    conn.mkdir(parents=True, exist_ok=True)
+    anz_override = anz_override or {}
+    vt = [{"ID": k, "TYPE": NP_OBJ_CONN_TABLE, "NAME": "Connections", "MAXVERB": 64,
+           "ANZVERB": anz_override.get(k, len(c)), "ANZSTAT": 0, "LINKID": 512 * k} for k, c in tables.items()]
+    write_dbf(conn / "VERBTAB.DBF", NP_VERBTAB, vt, memo=None)
+    total = 0
+    for k, conns in tables.items():
+        if not conns:
+            continue
+        d = conn / f"CO_{k}"
+        d.mkdir(parents=True, exist_ok=True)
+        if ("homoverb", k) in corrupt:
+            (d / "HOMOVERB.DBF").write_bytes(b"\x03garbage")
+        else:
+            write_dbf(d / "HOMOVERB.DBF", NP_HOMOVERB,
+                      [{"ID": i, "TYPE": c.get("type", 1332289), "NAME": c["name"], "ART": c.get("art", 0), "AUFBAU": 0,
+                        "MELDUNG": 0, "LFDNR": 16 + i, "SDBNR": 700 + i, "EINSEITIG": 0, "VISIBLE": 1, "COMMENT": "",
+                        "LOCALID": i, "LINKID": 512 * i} for i, c in enumerate(conns, 1)], memo=None)
+        write_dbf(d / "HOMTABV4.DBF", NP_HOMTABV4,
+                  [{"ID": i, "TYPE": 1332225, "UN_MODNAME": c.get("partner_module", ""), "UN_RACKNO": 0, "UN_SLOTNO": 3,
+                    "UN_TNADR": "", "PC_VNAME": "", "PC_VFDNAME": ""} for i, c in enumerate(conns, 1)], memo=None)
+        if not skip_v5:
+            write_dbf(d / "HOMTABV5.DBF", NP_HOMTABV5,
+                      [{"ID": i, "TYPE": 1332225, "REMPRJNAME": c.get("partner_project", ""),
+                        "REMSSNAME": c.get("partner_station", ""), "REMSTATUTP": 0, "REMSTATUID": 0,
+                        "PROJECTCOM": 1 if c.get("partner_project") else 0} for i, c in enumerate(conns, 1)], memo=None)
+        total += len(conns)
+    return {"tables": owners, "total": total, "project_name": project_name}

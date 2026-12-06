@@ -60,41 +60,39 @@ def test_unread_slave_stays_empty_and_confirm_item_follows(tmp_path):
     assert {n.address for n in nodes if n.slave == 2} == {""}
     assert {n.address for n in nodes if n.slave == 1} == {"7"}
     ts = hw_view.tree_stations(nodes)
-    assert hw_view.unread_dp_slaves(ts) == 1
-    assert any("DP adreslerini HW Config" in c for c in hw_view.confirm_lines(ts))
+    assert hw_view.unread_dp_slaves(ts) == 1                 # okuyucu kodda kalır
+    assert not any("DP adres" in c for c in hw_view.confirm_lines(ts))      # çıktıda DP adresi maddesi yok
     assert any(e.module == "netze" for e in unk.entries)
 
 
-def test_all_read_drops_confirm_item(tmp_path):
+def test_dp_address_confirm_removed_from_outputs(tmp_path):
     _project(tmp_path)
     nodes, _ = _tree(tmp_path)
     ts = hw_view.tree_stations(nodes)
     assert hw_view.unread_dp_slaves(ts) == 0
-    assert not any("DP adreslerini" in c for c in hw_view.confirm_lines(ts))
+    assert not any("DP adres" in c for c in hw_view.confirm_lines(ts))
 
 
 def test_no_netze_keeps_old_behaviour(tmp_path):
     write_hw_tree_project(tmp_path / "Proj")
     nodes, _ = _tree(tmp_path)
     assert all(n.address == "" and n.address_conf == "" for n in nodes)
-    assert any("DP adreslerini" in c for c in hw_view.confirm_lines(hw_view.tree_stations(nodes)))
+    assert not any("DP adres" in c for c in hw_view.confirm_lines(hw_view.tree_stations(nodes)))
 
 
-def test_rows_have_dp_address_column_only_when_high(tmp_path):
+def test_summary_rows_have_no_dp_address_column(tmp_path):
     _project(tmp_path, bad_gsd=True)
     nodes, _ = _tree(tmp_path)
-    rows = hw_view.hw_tree_rows(nodes)
-    col = hw_view.HW_TREE_HEADERS.index("DP adresi")
-    assert all(len(r) == len(hw_view.HW_TREE_HEADERS) for r in rows)
-    assert {r[col] for r in rows if "slave 1" in str(r[6])} == {"7"}
-    assert {r[col] for r in rows if "slave 2" in str(r[6])} == {"-"}
-    assert {r[col] for r in rows if r[6] == "Merkezi"} == {"-"}
+    rows = hw_view.hw_summary_rows(nodes)
+    assert "DP adresi" not in hw_view.HW_HEADERS and "Slot" not in hw_view.HW_HEADERS
+    assert all(len(r) == len(hw_view.HW_HEADERS) for r in rows)
+    assert all(r[1] not in ("submodule", "interface") for r in rows)
 
 
 def test_no_ip_and_no_forbidden_in_outputs(tmp_path):
     _project(tmp_path)
     nodes, unk = _tree(tmp_path)
-    text = json.dumps([asdict(n) for n in nodes], default=str) + json.dumps(hw_view.hw_tree_rows(nodes), default=str) \
+    text = json.dumps([asdict(n) for n in nodes], default=str) + json.dumps(hw_view.hw_summary_rows(nodes), default=str) \
         + "\n".join(hw_view.confirm_lines(hw_view.tree_stations(nodes))) + repr(unk.entries)
     assert IP not in text and "10.11.12.13" not in text
     assert not FORBIDDEN.search(text)

@@ -119,6 +119,32 @@ def test_po_estimate_zip_and_missing(tmp_path):
     assert e2.os_po is None and e2.as_po_exact is None and e2.as_po_upper is None and e2.source_notes
 
 
+def test_meldom_per_project_sum_excludes_library(tmp_path):
+    """AS RT PO = AS projelerinin MELDOM toplamı (en büyük değil); .s7l library projesi toplama girmez; TransferLog yoksa
+    as_po_exact boş kalır (MELDOM kesin sayılmaz), alternatif as_po_meldom 'meldom_driver_excluded' etiketiyle döner."""
+    root = tmp_path / "MP"
+    for name, k in (("AsA", 1), ("AsB", 2)):
+        write_meldom(root / name / "meldeom", records=[
+            {"OBJTYPE": INST, "OBJID": i, "PARTYPN": "FB10"} for i in range(1, k + 1)] + [
+            {"OBJTYPE": MSG, "OBJID": 100 + i, "PAROI": i} for i in range(1, k + 1)] + [
+            {"OBJTYPE": INST, "OBJID": 50, "PARTYPN": "FB20"}, {"OBJTYPE": MSG, "OBJID": 150, "PAROI": 50}])
+        (root / name / f"{name}.s7p").write_bytes(b"x")
+    write_meldom(root / "LibX" / "meldeom", records=[{"OBJTYPE": INST, "OBJID": 1, "PARTYPN": "FB10"},
+                                                    {"OBJTYPE": MSG, "OBJID": 101, "PAROI": 1}])
+    (root / "LibX" / "LibX.s7l").write_bytes(b"x")
+    est = pc.po_estimate(root, driver_fbs={20}, driver_types=set())
+    assert sorted(est.as_po_by_project.values()) == [1, 2]            # FB20 driver dışlandı, library yok
+    assert (est.as_po_meldom, est.as_po_upper) == (3, 3) and est.as_po_meldom_src == "meldom_driver_excluded"
+    assert len(est.as_po_library_projects) == 1 and est.as_po_exact is None and est.as_po_meldom_vs_exact is None
+
+
+def test_meldom_vs_transferlog_difference_reported(tmp_path):
+    root = _project(tmp_path)                       # MELDOM (driver hariç) = 1, TransferLog exact = 3
+    est = pc.po_estimate(root, driver_fbs={20}, driver_types={"DRV"})
+    assert est.as_po_meldom_vs_exact == (1, 3) and est.as_po_exact == 3
+    assert any("fark -2" in n for n in est.source_notes)
+
+
 def test_po_estimate_bad_zip(tmp_path):
     root = _project(tmp_path, with_logs=False)
     d = root / "protocols" / "OS_Compiling"

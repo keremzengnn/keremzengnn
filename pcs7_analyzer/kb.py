@@ -1651,6 +1651,11 @@ def search(db_path: Path, query: str, target_version: str | None = None, limit: 
         con.close()
 
 
+def ref_name(ref: KbRef) -> str:
+    """Kullanıcı çıktısı (Kaynak sütunu) için yalnız doküman adı: sayfa no, yol, kalite / sürüm eki yok."""
+    return Path(ref.doc_title or ref.file_name).name
+
+
 def ref_text(ref: KbRef) -> str:
     """'Software_Update.pdf (V10.0 SP2), s. 91 — 9.5.17 Compiling the CFC Charts' (+ farklı sürüm notu)."""
     s = ref.file_name

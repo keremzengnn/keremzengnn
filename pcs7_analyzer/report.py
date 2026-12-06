@@ -98,13 +98,19 @@ REFERENCES = [
 ]
 
 GENERIC_OPEN_ITEMS = [
-    "PC hardware ve lisans envanteri (ES / OS server / client / Web / PH)",
+    "Lisans envanteri (ES / OS server / client / Web / PH)",
     "AS bazında izin verilen duruş süreleri",
-    "NetPro bağlantıları ve PC station konfigürasyonları",
-    "Arşiv yapısı (PH / CAS / harici arşiv)",
     "OS PC'lerindeki 3rd party yazılımlar",
-    "SIMATIC Logon / domain yapısı",
 ]
+NETPRO_OPEN_ITEM = "NetPro bağlantıları ve PC station konfigürasyonları (backup'tan okunamadı)"
+
+
+def generic_open_items(an) -> list[str]:
+    """Genel açık konular; NetPro / PC station maddesi yalnız backup'tan okunamadıysa (an.netpro boş / yok)."""
+    items = list(GENERIC_OPEN_ITEMS)
+    if not getattr(an, "netpro", None):
+        items.insert(2, NETPRO_OPEN_ITEM)
+    return items
 
 FULL_LIST_MAX = 10    # çalışma raporu (HTML/MD): uzun listelerde gösterilen satır; kalanı Excel sayfasına işaret
 
@@ -122,16 +128,15 @@ GROUPS = {
     "LIB_APL_V8": ("Library update (APL)", 40),
     "BLK_CUSTOM": ("Custom block'lar", 50), "COMM_AS_AS": ("Custom block'lar", 50),
     "BLK_SYMBOL_MISMATCH": ("Custom block'lar", 50), "BLK_UNUSED": ("Custom block'lar", 50),
-    "OS_CUSTOM_TYPICALS": ("OS migration", 60), "OS_OPC": ("OS migration", 60), "OS_MIGRATION_VOLUME": ("OS migration", 60),
+    "OS_OPC": ("OS migration", 60), "OS_MIGRATION_VOLUME": ("OS migration", 60),
     "CONS_ES_SERVER": ("ENG / SRV / Client tutarlılığı", 70), "CONS_CLIENTS": ("ENG / SRV / Client tutarlılığı", 70),
-    "CONS_BACKUP_DATES": ("ENG / SRV / Client tutarlılığı", 70), "WINCC_DIFF": ("ENG / SRV / Client tutarlılığı", 70),
+    "WINCC_DIFF": ("ENG / SRV / Client tutarlılığı", 70),
     "OPC_3RD_PARTY": ("3rd party OPC", 72), "OS_CONN_REDUNDANCY": ("OS bağlantısı (redundans)", 74),
     "SFC_VISU": ("SFC görselleştirme", 76), "ARCHIVES": ("Arşivler", 86),
     "LICENSES": ("Lisanslar", 80),
     "CAS_PH": ("Arşiv (CAS / PH)", 85),
     "HW_GSD_3RD_PARTY": ("3rd party GSD", 90),
     "LIB_MASTERDATA_DELETE": ("Diğer notlar", 99), "OS_PO_INCREASE": ("Diğer notlar", 99),
-    "AS_STOP_NO_TCIR": ("Diğer notlar", 99),
     # Yeni donanım kontrolleri: "AS hardware" satırında toplanır
     "HW_CPU_PRE_0499": ("AS hardware", 10), "HW_CPU_EXT_DRIVER_FW": ("AS hardware", 10),
     "HW_CPU_INT_PN": ("AS hardware", 10), "HW_ET200SP_IM": ("AS hardware", 10),
@@ -143,7 +148,7 @@ GROUPS = {
     "LIB_APL_MULTI_AS": ("Library update (APL)", 40), "LIB_LEGACY_AUTHOR": ("Eski PCS 7 Standard Library", 35),
     "LIB_RESERVED_NUMBERS": ("Custom block'lar", 50), "BLK_PA_CPU_MANUAL": ("{as} opsiyonları", 30),
 }
-_CONS_PREFIX = {"CONS_ES_SERVER": "OS projeleri", "CONS_CLIENTS": "Client'lar", "CONS_BACKUP_DATES": "Backup'lar",
+_CONS_PREFIX = {"CONS_ES_SERVER": "OS projeleri", "CONS_CLIENTS": "Client'lar",
                 "WINCC_DIFF": "Tag / alarm"}
 
 SLAVE_FAMILY = [
@@ -250,6 +255,9 @@ def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
     from . import licenses
     for topic, action in licenses.build_view(an).confirm:
         out.append(ConfirmItem(topic, action))
+    from . import netpro_view
+    for topic, action, where in netpro_view.confirm_items(getattr(an, "netpro", None)):
+        out.append(ConfirmItem(topic, action, where))
     return out
 
 
@@ -424,7 +432,7 @@ def version_note(fam: str) -> str:
     elif (major, minor) == (9, 1):
         notes.append(SP_CHECK_ACTION)
     if (major, minor) >= (9, 0):
-        notes.append("Proje V9.0 SP3 ve üzeriyse AS library update'siz (AS STOP'suz) update mümkün [1].")
+        notes.append("Proje V9.0 SP3 ve üzeriyse AS library update'siz update mümkün [1].")
     return " ".join(notes)
 
 
@@ -561,9 +569,6 @@ def _version_bullets(an: Analysis) -> list[str]:
             f"{tr_upper(mp) if mp != '-' else '-'} ({st_by_mp.get(mp) or len(mps[mp])} AS)"
             for mp in sorted(set(mps) | set(st_by_mp))) or
                      "**Multiproject'ler:** " + _fmt_list([Path(m).stem for m in an.discovery.multiprojects]))
-    if an.backups:
-        items.append("**Farklı tarihli backup'lar:** " + "; ".join(
-            f"{b.name}: referans {b.newest_path}" for b in an.backups) + ".")
     pdm = [s.pdm_used for s in an.stations if s.pdm_used is not None]
     if pdm:
         items.append("**PDM:** " + ("kullanılmıyor (tüm HW export'larında PDM_PARAM 0)." if not any(pdm) else
@@ -576,16 +581,6 @@ def _version_bullets(an: Analysis) -> list[str]:
            f"archive tag {m.archive_tags}" if m.archive_tags else "archive tag: eksik"]
     items.append("**Lisans ihtiyacı (PCS 7 License Information, manuel / backup):** " + "; ".join(lic)
                  + ". V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut ALM key'leri ile karşılaştırılmalı.")
-    if an.stations:
-        h = [s for s in an.stations if any("-5H" in o.upper() or "5H" in n.upper() for o, _, n in s.cpus)]
-        n_cpu = sum(len(s.cpus) for s in an.stations)
-        if h and len(h) == len(an.stations):
-            kinds = {s.kind for s in an.stations}
-            src_txt = "HW Config export" if kinds == {"cfg"} else "backup içi .s7h" if kinds == {"s7h"} else \
-                "backup içi hOmSave7" if kinds == {"hwtree"} else "HW export + backup içi HW"
-            items.append(f"**Tüm AS'ler S7-400H** (redundant). Toplam {len(h)} H-system, {n_cpu} CPU ({src_txt}).")
-        else:
-            items.append(f"**AS:** {len(an.stations)} station ({len(h)} H-system), {n_cpu} CPU.")
     return items
 
 
@@ -597,6 +592,8 @@ def _slave_family(order: str, name: str) -> str:
 
 
 def _as_rows(an: Analysis) -> list[list[str]]:
+    from . import hw_view
+    summary = hw_view.station_summary(hw_view.analysis_rows(an))
     rows = []
     for s in sorted(an.stations, key=lambda s: _natkey(s.name)):
         cpu = Counter(f"{(n or o).strip()} {fw}".strip() for o, fw, n in s.cpus)
@@ -620,7 +617,8 @@ def _as_rows(an: Analysis) -> list[list[str]]:
         if b and "F-System" in b.features:
             lines.append("F-System")
         rows.append([s.name, tr_upper(an.mp_of(s.project)) if s.project != "-" else "-",
-                     ", ".join(comm) or "-", "\n".join(l for l in lines if l) or "-"])
+                     ", ".join(comm) or "-", "\n".join(l for l in lines if l) or "-",
+                     summary.get(s.name, "-")])
     return rows
 
 
@@ -698,8 +696,6 @@ def prep_list(an: Analysis) -> list[str]:
                      "klasörüne kopyalanmalı, complete compile [1, Bölüm 9.5].")
     if "LIB_MASTERDATA_DELETE" in ids:
         items.append("Master data library'den OB_DIAG, OR_M_16, OR_M_32 silinmeli [1, Bölüm 4.3].")
-    if any(o.custom_typicals for o in an.os_projects) or any(o.apc_typicals for o in an.os_projects):
-        items.append("Picture object update: custom typicals ve @PCS7TypicalsAPC.pdl ayrıca ele alınmalı [1, Bölüm 9.6.4].")
     if any(o.sfc.get("filled") for o in an.os_projects):
         items.append("OS compile'da 'SFC visualization' işaretlenmeli (SFC görselleştirme verisi var).")
     m = re.match(r"V(\d+)\.(\d+)", fam or "")
@@ -742,15 +738,14 @@ def license_section(an: Analysis, doc: list) -> None:
     doc.append(Heading(1, "Gerekli upgrade lisansları"))
     doc.append(Bullets(licenses.section_lines(v)))
     if v.rows:
-        cols = ["Paket", "İstasyon tipi", "Adet", "MLFB goods", "MLFB online", "Sayfa", "Mevcut lisans", "Gereken"]
+        cols = ["Paket", "İstasyon tipi", "Adet", "MLFB goods", "MLFB online", "Kaynak", "Mevcut lisans", "Gereken"]
         for step in dict.fromkeys(r[0] for r in v.rows):                      # kademe başına tablo (uzun liste bölünür)
             part = [[str(c) if c != "" else "-" for c in r[1:]] for r in v.rows if r[0] == step]
             doc.append(Para(f"**Kademe {step}**"))
-            doc.append(Table(cols, part[:LICENSE_ROWS_MAX], widths=[28, 12, 5, 13, 13, 5, 9, 15]))
+            doc.append(Table(cols, part[:LICENSE_ROWS_MAX], widths=[24, 11, 5, 12, 12, 14, 8, 14]))
             if len(part) > LICENSE_ROWS_MAX:
                 doc.append(Note(_more(len(part) - LICENSE_ROWS_MAX, "Lisans_Upgrade", "paket")))
-        doc.append(Note(f"Kaynak: {licenses.CATALOG_SOURCE}; fiyat yok. ASIA (SN) paketleri bölgesel ürün olduğu için listelenmedi. "
-                        "Excel: 'Lisans_Upgrade'."))
+        doc.append(Note("Fiyat yok. ASIA (SN) paketleri bölgesel ürün olduğu için listelenmedi. Excel: 'Lisans_Upgrade'."))
     if v.existing_rows:
         doc.append(Table(licenses.EXISTING_COLUMNS, [[str(c) if c != "" else "-" for c in r] for r in v.existing_rows],
                          widths=[24, 8, 10, 28, 30]))
@@ -889,16 +884,14 @@ def build_document(an: Analysis, full: bool = True) -> list:
         summ = [[a, b, _wcap(c)] for a, b, c in summ]
     doc.append(Table(["Konu", "Durum", "Not"], summ, cap("Genel değerlendirme"),
                      badge_cols=[1], widths=[26, 16, 58]))
-    doc.append(Note("Planlı duruş (AS STOP) ve PC / Windows yenilemesi her upgrade'de zaten kapsamdadır; "
-                    "zorluk olarak listelenmemiştir."))
 
     # ---------------- PROJE ENVANTERİ ----------------
     doc.append(Topline("PROJE ENVANTERİ"))
     doc.append(Heading(1, "Proje bilgileri"))
     doc.append(Bullets(_version_bullets(an)))
     if an.stations:
-        doc.append(Table(["AS", "MP", "CPU / haberleşme", "Saha I/O ve cihazlar"], _as_rows(an), cap("AS envanteri"),
-                         widths=[10, 16, 37, 37]))
+        doc.append(Table(["AS", "MP", "CPU / haberleşme", "Saha I/O ve cihazlar", "V10.0 SP2"], _as_rows(an), cap("AS envanteri"),
+                         widths=[9, 13, 28, 28, 22]))
     else:
         doc.append(Para("HW Config bulunamadı (.cfg export veya .s7h yok); AS envanteri çıkarılamadı."))
     if an.os_projects:
@@ -946,6 +939,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
     if full:
         doc.append(Heading(1, "Upgrade hazırlık listesi"))
         doc.append(Bullets(prep_list(an)))
+        _netpro_section(an, doc)
         license_section(an, doc)
         _open_section(an, doc)
         _readiness_section(an, doc)
@@ -959,6 +953,17 @@ def build_document(an: Analysis, full: bool = True) -> list:
         _appendix(an, doc)
     _confirm_section(an_all, doc)
     return doc
+
+
+def _netpro_section(an: Analysis, doc: list) -> None:
+    """HTML / MD (full): NetPro bağlantıları. Word'de yok (Tablo numaraları değişmez); tablo numarasız. Tamamı Excel 'Baglantilar'."""
+    from . import netpro_view
+    rows = netpro_view.rows(getattr(an, "netpro", None))
+    if not rows:
+        return
+    doc.append(Heading(1, "Bağlantılar"))
+    doc.append(Table(netpro_view.HEADERS, rows, widths=[22, 28, 38, 12]))       # eksiksiz liste (S7 connection'lar)
+    doc.append(Note(f"{len(rows)} bağlantı. Excel: 'Baglantilar'. {netpro_view.SOURCE_NOTE}"))
 
 
 def _open_section(an: Analysis, doc: list) -> None:
@@ -976,7 +981,7 @@ def _open_section(an: Analysis, doc: list) -> None:
     doc.append(Heading(1, "Teklif öncesi netleşmesi gerekenler"))
     asked = {q.lower() for q in questions}
     # Analizden gelen açık konular / kontrol edilemeyenler son bölümde ('Teyit edilecek noktalar'); burada sadece genel liste
-    items = [x for x in GENERIC_OPEN_ITEMS if x.lower() not in asked]
+    items = [x for x in generic_open_items(an) if x.lower() not in asked]
     if len(items) > FULL_LIST_MAX + 5:
         items = items[:FULL_LIST_MAX + 5] + [_more(len(items) - FULL_LIST_MAX - 5, "Acik_Konular_Kaynak", "madde")]
     doc.append(Bullets(items))
@@ -1124,10 +1129,10 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Bullets(extra + ["Tüm FB instance sayıları: Excel 'Instance_Sayilari'."]))
     if an.os_projects:
         doc.append(Heading(2, "OS projeleri"))
-        doc.append(Table(["OS projesi", "Rol", "Yer", "WinCC", "Custom picture", "Faceplate", "Script", "Custom typicals", "OPC", "Klasör"],
+        doc.append(Table(["OS projesi", "Rol", "Yer", "WinCC", "Custom picture", "Faceplate", "Script", "OPC", "Klasör"],
                          [[o.info.name, o.role, "ES" if o.in_es else "OS PC kopyası", o.info.wincc_build or "-",
                            str(o.pictures.get("custom", 0)), str(o.pictures.get("faceplate", 0) + o.pictures.get("f_faceplate", 0)),
-                           str(len(o.scripts)), _fmt_list(o.custom_typicals, 3), _fmt_list(o.opc, 3), o.info.path]
+                           str(len(o.scripts)), _fmt_list(o.opc, 3), o.info.path]
                           for o in an.os_projects]))
     for df in an.os_diffs:
         name = df.a.rsplit("/", 1)[-1]
@@ -1455,6 +1460,13 @@ _TREE_JSON_DROP = {"confirm", "confidence", "mlfb_src", "fw_src", "ct", "obj_id"
 
 def render_json(an: Analysis) -> str:
     d = _jsonable(an)
+    if isinstance(d, dict) and isinstance(d.get("netpro"), dict):   # ART / TYPE kodlarının anlamı belgelenmemiş: kullanıcı JSON'unda yok
+        np_ = d["netpro"]
+        for k in ("art_dist", "type_dist"):
+            np_.pop(k, None)
+        for c in np_.get("connections", []):
+            for k in ("art_code", "type_code", "station_type_code"):
+                c.pop(k, None)
     if isinstance(d, dict) and d.get("hw_tree"):      # dahili güven / katalog alanları kullanıcı JSON'unda yok
         d["hw_tree"] = [{k: v for k, v in n.items() if k not in _TREE_JSON_DROP} for n in d["hw_tree"]]
     return json.dumps(_clean_json(d), ensure_ascii=False, indent=2, default=str)

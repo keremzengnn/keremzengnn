@@ -18,7 +18,6 @@ _IM153 = re.compile(r"^6ES7 ?153-(\d)")
 _IM_OTHER = re.compile(r"^6ES7 ?(15[0-9])-(\d)")
 
 NOTE_VERIFY = "HW Config'te doğrula"
-DP_ADDRESS_CONFIRM = "DP adreslerini HW Config'ten doğrula: bazı slave'lerin DP adresi backup'taki S7Netze verisinden okunamadı."
 
 
 def _fw_text(fw: str) -> str:
@@ -149,42 +148,182 @@ def accepted(ts: TreeStation, min_ratio: float = 0.8) -> bool:
 
 # --- Tablo satırları ------------------------------------------------------------------------------------------------
 
-HW_TREE_HEADERS = ["Station", "Rack", "Slot", "Modül", "MLFB", "FW", "DP / PN", "DP adresi", "Not"]
+HW_HEADERS = ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"]
+KIND_ORDER = ("Rack", "PS", "CPU", "CP", "IM", "modül", "GSD", "Aksesuar", "diğer")
+
+_RACK = re.compile(r"^6ES7 ?(400|390)-")
+_PS = re.compile(r"^6ES7 ?(40[57]|307)-")
+_IM_KIND = re.compile(r"^6ES7 ?(15\d|46\d|36\d)-")
+_OTHER_KIND = re.compile(r"^6ES7 ?972-")
+
+ACCESSORY_STATUS = "Aksesuar, uyumluluk sorunu değildir"
+GSD_STATUS = "GSD cihazı, Released listesi kapsamı dışında"
+NOT_FOUND_STATUS = "Released listesinde yok, halef belirlenemedi"
 
 
-def _dev_group(n, labels: dict) -> str:
-    if n.subsys == "central":
-        return "Merkezi"
-    key = (n.station, n.subsys, n.dp_system, n.slave)
-    lab = labels.get(key, "")
-    pos = f"DP {n.dp_system if n.dp_system is not None else '-'} / slave {n.slave if n.slave is not None else '-'}" \
-        if n.subsys == "DP" else f"PN / aygıt {n.slave if n.slave is not None else '-'}"
-    return f"Dağıtık I/O: {lab} · {pos}" if lab else f"Dağıtık I/O: {pos}"
+def kind_of(mlfb: str, header: bool = False, gsd: bool = False) -> str:
+    """MLFB -> Hardware tablosu türü (Rack / PS / CPU / CP / IM / modül / GSD / Aksesuar / diğer)."""
+    m = (mlfb or "").strip()
+    if gsd:
+        return "GSD"
+    if _CPU.match(m):
+        return "CPU"
+    if m.startswith("6GK7"):
+        return "CP"
+    if _HSYNC.match(m) or re.match(r"^6ES7 ?960-1(AB|BB)", m):
+        return "Aksesuar"
+    if _RACK.match(m):
+        return "Rack"
+    if header or _IM_KIND.match(m):
+        return "IM"
+    if _PS.match(m):
+        return "PS"
+    if _OTHER_KIND.match(m):
+        return "diğer"
+    return "modül"
 
 
-def hw_tree_rows(nodes: list) -> list[list]:
-    """[station, rack, slot, modül, MLFB, FW, DP/PN, not] — station | rack | slot sırası; ET 200M head + altındaki modüller
-    aynı 'Dağıtık I/O' grubunda ardışık."""
-    labels: dict = {}
+def model_of(mlfb: str, fallback: str = "") -> str:
+    """Model: Released Modules açıklaması (kesin); yoksa HW Config adı."""
+    from .mlfb_info import SRC_FAMILY, describe
+    desc, dsrc = describe(mlfb)
+    return desc if desc and dsrc != SRC_FAMILY else fallback
+
+
+def load_released(target: str = "V10.0SP2"):
+    """Gömülü Released Modules listesi (yoksa None)."""
+    from .analyze import data_dirs
+    from .released_modules import ReleasedModules
+    for d in data_dirs():
+        if d.is_dir():
+            for p in sorted(d.glob(f"released_modules_{target}*.csv")):
+                try:
+                    return ReleasedModules.load(p)
+                except Exception:  # noqa: BLE001
+                    return None
+    return None
+
+
+def v10_status(kind: str, mlfb: str, fw: str, released) -> str:
+    """'V10.0 SP2' sütunu. Listede olmayan asla 'uyumlu' denmez."""
+    from .released_modules import MatchStatus
+    if kind == "GSD":
+        return GSD_STATUS
+    if kind == "Aksesuar":
+        return ACCESSORY_STATUS
+    if released is None:
+        return "Kontrol edilmedi (Released listesi yok)"
+    if not (mlfb or "").strip() or mlfb == "-":
+        return "-"
+    r = released.match(mlfb, fw or "")
+    if r.status is MatchStatus.NOT_FOUND:
+        return ACCESSORY_STATUS if r.note else NOT_FOUND_STATUS
+    if r.status is MatchStatus.LISTED_FW_DIFFERS:
+        return "FW güncellemesi gerekli (listede: " + ", ".join(sorted({e.fw for e in r.entries if e.fw})) + ")"
+    if not fw and all(e.fw for e in r.entries):
+        return "Released listesinde (FW okunamadı)"
+    return "Released listesinde"
+
+
+def tree_items(nodes: list) -> dict:
+    """HW ağacı düğümleri -> {station: Counter{(tür, mlfb, model, fw): adet}}. submodule / interface düğümleri yazılmaz."""
+    out: dict[str, Counter] = {}
+    seen_dev: set = set()
+    head_mlfb = {(n.station, n.subsys, n.dp_system, n.slave): n.mlfb for n in nodes
+                 if n.role == "head" and n.subsys in ("DP", "PN") and n.mlfb}
     for n in nodes:
+        if n.role == "submodule":
+            # sadece Aksesuar kalıbındaki (H-Sync vb.) submodule yazılır; interface satırları yazılmaz
+            if n.mlfb and kind_of(n.mlfb) == "Aksesuar":
+                out.setdefault(n.station, Counter())[("Aksesuar", n.mlfb, model_of(n.mlfb, n.family), _fw_text(n.fw))] += 1
+            continue
+        if (n.role != "head" and n.subsys in ("DP", "PN") and n.mlfb
+                and head_mlfb.get((n.station, n.subsys, n.dp_system, n.slave)) == n.mlfb):
+            continue                     # head'in arayüz kaydı (aynı MLFB): ayrı modül sayılmaz
+        c = out.setdefault(n.station, Counter())
         if n.role == "head" and n.subsys in ("DP", "PN"):
-            labels[(n.station, n.subsys, n.dp_system, n.slave)] = (
-                f"GSD {n.gsd}" if n.gsd else "PROFINET IO" if n.subsys == "PN" and not n.mlfb else _device_label(n))
+            key = (n.station, n.subsys, n.dp_system, n.slave, n.obj_id)
+            if key in seen_dev:
+                continue
+            seen_dev.add(key)
+        if n.gsd:
+            if n.role == "head":         # GSD cihazı bir kez; altındaki modül / arayüz kayıtları ayrı yazılmaz
+                c[("GSD", n.gsd, n.family or "", "")] += 1
+        elif n.role == "rack":
+            if n.mlfb or n.family:
+                c[("Rack", n.mlfb or "", model_of(n.mlfb, n.family), _fw_text(n.fw))] += 1
+        elif n.mlfb:
+            c[(kind_of(n.mlfb, header=n.role == "head"), n.mlfb, model_of(n.mlfb, n.family), _fw_text(n.fw))] += 1
+    return out
+
+
+def rows_from_items(by_station: dict, released=None) -> list[list]:
+    """{station: Counter{(tür, mlfb, model, fw): adet}} -> Hardware tablosu satırları (station başına tür sırası, tekrarsız)."""
+    order = {k: i for i, k in enumerate(KIND_ORDER)}
     rows = []
-    for n in nodes:
-        slot = "" if n.slot is None else str(n.slot) + (f".{n.subslot}" if n.subslot else "")
-        if n.slot is None and n.subslot:
-            slot = f".{n.subslot}"
-        mod = (n.family or n.gsd or n.mlfb or "-")
-        if n.role == "rack":
-            mod = n.family or "Rack"
-        note = {"rack": "rack", "head": "slave head", "submodule": "submodule"}.get(n.role, "")
-        if n.confidence != "high":
-            note = (note + "; " if note else "") + NOTE_VERIFY
-        rows.append([n.station, "-" if n.rack is None else n.rack, slot or "-", mod, n.mlfb or (n.gsd if n.gsd else "-"),
-                     n.fw or "-", _dev_group(n, labels),
-                     n.address if (n.address and n.address_conf == "high") else "-", note])
+    for st in sorted(by_station, key=lambda s: str(s).lower()):
+        for (kind, mlfb, model, fw), n in sorted(by_station[st].items(),
+                                                 key=lambda x: (order.get(x[0][0], 99), x[0][1], x[0][3])):
+            if not mlfb and kind != "Rack":
+                continue
+            if kind == "GSD":
+                model = "GSD cihazı" + (f" {model}" if model and model != mlfb else "")
+            rows.append([st, kind, mlfb or "-", model or "-", fw or "-", n, v10_status(kind, mlfb, fw, released)])
     return rows
+
+
+def hw_summary_rows(nodes: list, released=None) -> list[list]:
+    """HW ağacı -> station başına özet satırları (HW_HEADERS)."""
+    return rows_from_items(tree_items(nodes), released)
+
+
+def analysis_rows(an) -> list[list]:
+    """Analysis -> Hardware tablosu satırları (hOmSave7 station'ları düğümlerden, .cfg / .s7h station'ları envanterden)."""
+    released = load_released() if an.released_list else None
+    tree = tree_items(an.hw_tree) if an.hw_tree else {}
+    items: dict = {}
+    for st in an.stations:
+        if st.kind == "hwtree" and st.name in tree:
+            items[st.name] = tree[st.name]
+            continue
+        c = items.setdefault(st.name, Counter())
+        for (order, fw), n in st.inventory.items():
+            c[(kind_of(order), order, model_of(order), fw)] += n
+        for k, n in st.gsd.items():
+            m = re.match(r"(.*) \((.*)\)$", k)
+            c[("GSD", m.group(2) if m else k, m.group(1) if m else "", "")] += n
+    return rows_from_items(items, released)
+
+
+def station_summary(rows: list[list]) -> dict:
+    """Hardware satırları -> {station: 'Tümü Released listesinde' | 'N modül: FW güncellemesi gerekli' ...} (Word Tablo 2)."""
+    by: dict[str, dict] = {}
+    for r in rows:
+        s = r[6]
+        d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0})
+        n = r[5] if isinstance(r[5], int) else 1
+        if s.startswith("Kontrol edilmedi"):
+            d["nc"] += n
+        elif s.startswith("FW güncellemesi"):
+            d["fw"] += n
+        elif s == NOT_FOUND_STATUS:
+            d["yok"] += n
+        elif "FW okunamadı" in s:
+            d["oku"] += n
+        elif s.startswith("Released listesinde"):
+            d["ok"] += n
+    out = {}
+    for st, d in by.items():
+        parts = []
+        if d["fw"]:
+            parts.append(f"{d['fw']} modül: FW güncellemesi gerekli")
+        if d["yok"]:
+            parts.append(f"{d['yok']} modül: Released listesinde yok")
+        if d["oku"]:
+            parts.append(f"{d['oku']} modül: FW okunamadı")
+        out[st] = "; ".join(parts) or ("Kontrol edilmedi (Released listesi yok)" if d["nc"] and not d["ok"]
+                                       else "Tümü Released listesinde")
+    return out
 
 
 def station_line(ts: TreeStation) -> str:
@@ -198,10 +337,8 @@ def unread_dp_slaves(stations: list[TreeStation]) -> int:
 
 
 def confirm_lines(stations: list[TreeStation]) -> list[str]:
-    """Teyit edilecek noktalar: tek DP adresi maddesi + düşük güvenli düğümü olan station'lar (yasak kalıpsız)."""
+    """Teyit edilecek noktalar: düşük güvenli düğümü olan station'lar (yasak kalıpsız). DP adresi çıktıda yer almaz."""
     out = []
-    if unread_dp_slaves(stations):
-        out.append(DP_ADDRESS_CONFIRM)
     low = [(t.name, t.low_nodes) for t in stations if t.low_nodes]
     if low:
         out.append("HW ağacında doğrulanamayan düğümler (HW Config'ten MLFB / firmware kontrol et): "

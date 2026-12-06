@@ -78,9 +78,9 @@ def fw_matches(actual: str, listed: str) -> bool:
 
 # Released Modules listesinde yer almayan aksesuarlar (kontrol edilmeli ama "uyumsuz" değil)
 ACCESSORIES = {
-    "6ES7960-1AA": "H-Sync modülü (aksesuar): Released Modules listesinde yer almaz; CPU / H-System manual'ına bakılmalı",
-    "6ES7960-1AB": "H-Sync modülü (aksesuar): Released Modules listesinde yer almaz; CPU / H-System manual'ına bakılmalı",
-    "6ES7960-1BB": "Sync kablosu (aksesuar): Released Modules listesinde yer almaz",
+    "6ES7960-1AA": "H-Sync modülü 6ES7 960-1AA… bir aksesuardır; Released Modules listesinde ayrıca yer almaz, uyumluluk sorunu değildir.",
+    "6ES7960-1AB": "H-Sync modülü 6ES7 960-1AB… bir aksesuardır; Released Modules listesinde ayrıca yer almaz, uyumluluk sorunu değildir.",
+    "6ES7960-1BB": "Sync kablosu 6ES7 960-1BB… bir aksesuardır; Released Modules listesinde ayrıca yer almaz, uyumluluk sorunu değildir.",
 }
 
 

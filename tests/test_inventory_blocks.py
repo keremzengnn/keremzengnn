@@ -21,18 +21,18 @@ def inv(tmp_path_factory):
 
 
 def _special(inv, proj):
-    return {(r[3], r[4]): r for r in inv.sheet("Özel bloklar").rows if r[0] == proj}
+    return {(r[3], r[4]): r for r in inv.sheet("Özel blok detayı").rows if r[0] == proj}
 
 
-def test_only_two_block_sheets(inv):
-    assert [s.name for s in inv.sheets] == ["Block klasörleri", "Özel bloklar"]
+def test_only_block_sheets(inv):
+    assert [s.name for s in inv.sheets] == ["Block klasörleri", "Özel bloklar", "Özel blok detayı"]
     assert inv.blockmap_diag and inv.block_data
 
 
 def test_folders_compact(inv):
     sh = inv.sheet("Block klasörleri")
     assert sh.headers == ["Proje", "AS / S7 program", "Block sayısı", "Library'ler", "Dikkat edilecek block"]
-    assert "2 boş block klasörü listelenmedi" in sh.note
+    assert "boş block klasörü" not in sh.note                            # boş klasör notu yok
     assert "DEMO_MP/AS01/ombstx/offline/00000001" in sh.note             # Klasör sütunu yok: yollar notta
     assert not any("00000002" in str(r) for r in sh.rows)                # boş klasör satırı yok
     as01 = next(r for r in sh.rows if r[0] == "DEMO_MP/AS01")
@@ -66,8 +66,30 @@ def test_special_blocks_custom_and_comm(inv):
     assert s[("FB", 1700)][2] == "Logic Matrix"
 
 
+def test_special_summary_first(inv):
+    sm = inv.sheet("Özel bloklar")
+    assert sm.headers == ["Kategori", "Adet", "Block numaraları"]
+    cats = [r[0] for r in sm.rows]
+    order = I._cat_order()
+    assert cats == sorted(cats, key=lambda c: order.get(c, 99))          # _cat_order sırası
+    custom = next(r for r in sm.rows if r[0] == "Custom")
+    assert "FB1990" in custom[2] and custom[1] >= 2
+    det = inv.sheet("Özel blok detayı").rows
+    assert sum(1 for r in det if r[2] == "Custom") <= I.SPECIAL_DETAIL_LIMIT
+
+
+def test_summary_and_detail_limits():
+    cats = {"Custom": 40}
+    nums = {"Custom": [f"FB{i}" for i in range(40)]}
+    row = I._special_summary(__import__("collections").Counter(cats), nums)[0]
+    assert row[1] == 40 and row[2].endswith("+25") and "FB14" in row[2] and "FB15" not in row[2]
+    rows = [["P", "L", "Custom", "FB", i, "", "", "", ""] for i in range(40)]
+    det = I._special_detail_rows(rows)
+    assert len(det) == I.SPECIAL_DETAIL_LIMIT + 1 and det[-1][5] == "+15 block (özet sayfasında)"
+
+
 def test_standard_libraries_not_listed(inv):
-    rows = inv.sheet("Özel bloklar").rows
+    rows = inv.sheet("Özel blok detayı").rows
     authors = {r[6] for r in rows}
     assert not authors & {"AdvLib80", "AdvLib81", "AdvLib82", "DRIVER81", "ES_MAP"}     # ES_SFC = SFC kategorisi (WP1)
     s = _special(inv, "DEMO_MP/AS01")
@@ -76,7 +98,7 @@ def test_standard_libraries_not_listed(inv):
 
 
 def test_f_system_summarized(inv):
-    f = [r for r in inv.sheet("Özel bloklar").rows if r[0] == "AS02" and r[2] == "F-System"]
+    f = [r for r in inv.sheet("Özel blok detayı").rows if r[0] == "AS02" and r[2] == "F-System"]
     assert len(f) == 2                                                   # author başına tek satır
     hl = next(r for r in f if r[3] == "FB")
     assert hl[4] == "FB351, FB352, FB353" and hl[5] == "3 block (özet)" and hl[8] == 7
@@ -111,7 +133,8 @@ def test_special_category(name, author, protected, symbol, cat):
 
 
 def test_unknown_authors_one_line_in_note(inv):
-    unk = {r[6] for r in inv.sheet("Özel bloklar").rows if r[2] == "Tanınmayan author"}
+    unk = {r[6] for r in inv.sheet("Özel blok detayı").rows if r[2] == "Tanınmayan author"}
     items = [c for c in inv.confirm if c.topic == "Block author'ları"]
     assert unk and len(items) == 1 and all(a in items[0].action for a in unk)      # tek madde, notta yok
     assert "Tanınmayan author'lar" not in inv.sheet("Özel bloklar").note
+    assert "Tanınmayan author'lar" not in inv.sheet("Özel blok detayı").note

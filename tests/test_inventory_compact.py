@@ -34,11 +34,17 @@ def test_removed_sheets(inv_out):
 def test_hardware_single_table(inv_out):
     inv, _ = inv_out
     hw = inv.sheet("Hardware")
-    assert hw.headers == ["Station / Proje", "Tür", "MLFB", "Model / açıklama", "FW", "Adet"]
+    assert hw.headers == ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"]
     assert "AS01.cfg" in hw.note and "AS02.cfg" in hw.note        # Kaynak / Dosya sütunu yok: bilgi sheet notunda
     as01 = [r for r in hw.rows if r[0] == "AS01"]
-    assert as01[0][1] == "CPU"                                  # station içinde CPU önce
+    kinds = [r[1] for r in as01]
+    assert kinds == sorted(kinds, key=lambda k: ("Rack", "PS", "CPU", "CP", "IM", "modül", "GSD", "Aksesuar", "diğer").index(k))
+    assert any(r[1] == "CPU" for r in as01)
     assert any(r[1] == "GSD" and r[5] == 2 for r in as01)       # aynı GSD cihaz -> Adet
+    assert all(r[6] for r in hw.rows)                           # V10.0 SP2 sütunu dolu
+    h_sync = [r for r in hw.rows if r[1] == "Aksesuar"]
+    assert all(r[6] == "Aksesuar, uyumluluk sorunu değildir" for r in h_sync)
+    assert not any(r[6] == "Released listesinde" and r[2].startswith("6ES7 960-1AA") for r in hw.rows)
     assert not any("çıkarım" in str(r[3]) for r in hw.rows)     # MLFB ailesinden türetilen açıklama yok
 
 

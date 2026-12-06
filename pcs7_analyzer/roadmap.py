@@ -176,7 +176,6 @@ def _phase0(an) -> list:
             title = cid
         steps.append(Step("", f"Kontrol edilemedi: {title}", f"{why}. Eksik veri sağlanınca analiz tekrarlanmalı.",
                           checks=[cid], owner=OWNER_CUSTOMER, sources=[cid], confidence=KANIT, generic=True))
-    steps.append(_from_checks(an, "Referans backup kararı", ["CONS_BACKUP_DATES"]))
     steps.append(_from_checks(an, "F-I/O için HW Config export'u", ["HW_F_EXPORT_MISSING"]))
     steps.append(_from_checks(an, "F program şifresi ve safety acceptance planı", ["LIB_F_SYSTEM"],
                               detail="F program şifresi müşteriden alınmalı (Update Block Types / compile sorar); "
@@ -256,20 +255,13 @@ def _phase2(an) -> list:
     v = _ver(fam)
     path = staged_path_from(fam)
     steps = [_from_checks(an, "Proje minimum versiyonu (V7.1 SP4)", ["PROJ_MIN_VERSION"])]
-    apc = [f for f in _findings(an, "OS_CUSTOM_TYPICALS") if "@PCS7TypicalsAPC" in f.detail]
     for i, ver in enumerate(path, 1):
-        st = _generic(f"Migration adımı {i}/{len(path)}: {ver}",
-                      f"ES'e {ver} software kurulumu; multiproject {ver}'de açılır ve migrate edilir; adım sonunda "
-                      "multiproject archive alınır.", sources=[INTERNAL])
-        if ver.startswith("V8.2") and apc:
-            st.detail += " Bu adımda @PCS7TypicalsAPC.pdl silinir (iç prosedür)."
-            st.why = [f.fid for f in apc]
-            st.checks = ["OS_CUSTOM_TYPICALS"]
-            st.sources = _uniq(st.sources + _refs(["OS_CUSTOM_TYPICALS"]))
-        steps.append(st)
+        steps.append(_generic(f"Migration adımı {i}/{len(path)}: {ver}",
+                              f"ES'e {ver} software kurulumu; multiproject {ver}'de açılır ve migrate edilir; adım sonunda "
+                              "multiproject archive alınır.", sources=[INTERNAL]))
     if v is not None and v >= (9, 0):
         steps.append(_generic("AS library update'siz geçiş seçeneği",
-                              "Proje V9.0 SP3 ve üzeriyse AS library update'siz (AS STOP'suz) update mümkün; SP seviyesi "
+                              "Proje V9.0 SP3 ve üzeriyse AS library update'siz update mümkün; SP seviyesi "
                               "kontrol edilmeli.", sources=[f"{SW_UPDATE} (dokümantasyon tablosu)"]))
     steps.append(_from_checks(an, "OS projeleri: CCMigrator süresi", ["OS_MIGRATION_VOLUME"]))
     return steps
@@ -289,19 +281,16 @@ def _tcir_step(an) -> Step | None:
                 else:
                     parts.append(f"{label} → FW >= V8.2 değil veya okunamadı: TCiR için FW kontrol edilmeli")
             else:
-                parts.append(f"{label} → AS STOP")
+                parts.append(f"{label} → TCiR yok (CPU 410-5H değil)")
             scope.append(s.name)
     if not parts:
         return None
-    fs = _findings(an, "AS_STOP_NO_TCIR")
-    return Step("", "Library update yöntemi: TCiR / AS STOP (CPU bazında)",
+    return Step("", "Library update yöntemi (TCiR, CPU bazında)",
                 "Basis Library update TCiR ile sadece CPU 410-5H (FW >= V8.2); APL ≤V9.1 SP2 → ≥V10.0 geçişinde TCiR "
                 "sadece 410-5H'de. " + "; ".join(parts) + ".",
-                why=[f.fid for f in fs if f.fid], checks=["AS_STOP_NO_TCIR"] if fs else [],
-                owner=_join_owner([OWNER_SIEMENS, action_for("AS_STOP_NO_TCIR")[1]]),
-                scope=sorted(set(scope)), sources=_uniq((["AS_STOP_NO_TCIR"] if fs else [])
-                                                        + [f"{BASIS_README}, 5.2", "APL Readme V10.0 SP2, 4.4"]),
-                confidence=KANIT)
+                owner=OWNER_SIEMENS,
+                scope=sorted(set(scope)), sources=[f"{BASIS_README}, 5.2", "APL Readme V10.0 SP2, 4.4"],
+                confidence=KANIT, generic=True)
 
 
 def _apl_procedure_step(an) -> Step | None:
@@ -311,8 +300,8 @@ def _apl_procedure_step(an) -> Step | None:
         return None
     return Step("", "APL / Basis V10.0 update prosedürü",
                 "V9.1 SP2 >= Update 4 (Basis: V9.1.2.4) -> V10.0: Close Textual Interconnections = Yes, AS complete compilation "
-                "+ complete download, OS complete compilation; AS STOP gerekir (410-5H + TCiR + yeterli instance memory hariç). "
-                "V10.x ara adımlarda (SP1, SP1 Upd1, SP2): changes compile/download, AS STOP yok, OS complete compilation; "
+                "+ complete download, OS complete compilation. "
+                "V10.x ara adımlarda (SP1, SP1 Upd1, SP2): changes compile/download, OS complete compilation; "
                 "Basis ara adımlarında 'generate module drivers' ile complete compile. Mevcut sürüm kontrol edilmeli.",
                 owner=OWNER_SIEMENS, sources=["APL Readme V10.0 SP2, 5.1.3 / 5.2.3 / 5.3.2 / 5.4.3",
                                               "Basis Library Readme V10.0 SP2, 6.1.3 / 6.2.3"],
@@ -356,7 +345,6 @@ def _phase4(an) -> list:
                               "update için @TemplateAPLVer10.PDL / @PCS7TypicalsAPLVer10.PDL + TemplateControl.cfg.",
                               sources=[f"{SW_UPDATE}, 9.6.1"]))
     steps += [
-        _from_checks(an, "Custom typicals (picture object template)", ["OS_CUSTOM_TYPICALS"]),
         _from_checks(an, "OPC / 3rd party OPC server", ["OPC_3RD_PARTY", "OS_OPC"]),
         _from_checks(an, "OS bağlantısı: named connection", ["OS_CONN_REDUNDANCY"]),
         _from_checks(an, "SFC visualization", ["SFC_VISU"]),
@@ -370,7 +358,7 @@ def _phase5(an) -> list:
     steps = []
     if an.as_folders:
         steps.append(_generic("AS: complete compile + download",
-                              "Update Block Types sonrası complete compile + complete download (AS STOP; CPU 410-5H'de "
+                              "Update Block Types sonrası complete compile + complete download (CPU 410-5H'de "
                               "TCiR). Download'da CPU local data yeterliliği kontrol edilmeli.",
                               sources=[INTERNAL], why_an=an, check_ids=["LIB_INTERFACE", "LIB_SFC", "BLK_FC_SIZE"]))
     steps.append(_from_checks(an, "Custom block fonksiyon testleri", ["BLK_CUSTOM"],

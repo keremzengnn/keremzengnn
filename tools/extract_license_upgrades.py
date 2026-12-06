@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-SOURCE = "Siemens ST PCS 7 (2024) Bolum 16 Update/upgrade packages"
+SOURCE = "Katalog ST PCS 7 (2024), Update/upgrade packages"
 MLFB_RE = re.compile(r"\b(6ES7\d{3}-\d[A-Z0-9]{2}\d{2}-\d[A-Z]{2}\d)\b")
 SECTIONS = [
     (re.compile(r"^Upgrades from SIMATIC PCS 7 V9\.x to V10\.0\s*$"), ("V9.x", "V10.0")),

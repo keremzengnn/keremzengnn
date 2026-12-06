@@ -75,7 +75,7 @@ def write_inventory_summary(inv, out_dir: Path) -> Path | None:
         d = getattr(inv, "discovery", None)
         rows = []
         try:
-            rows = [list(map(str, r[:4])) for r in inv.sheet("Mevcut durum").rows]
+            rows = [list(map(str, r[:3])) for r in inv.sheet("Mevcut durum").rows]
         except (StopIteration, AttributeError):
             pass
         fa = getattr(inv, "folder_as", {}) or {}

@@ -159,8 +159,41 @@ def test_excel_sheet_present(an, tmp_path):
     # paylaşılan string tablosu varsa hücre metni orada
     with zipfile.ZipFile(p) as z:
         blob = s + (z.read("xl/sharedStrings.xml").decode("utf-8") if "xl/sharedStrings.xml" in z.namelist() else "")
-    for needle in ("MLFB (goods)", "MLFB (online)", "Katalog sayfası", "Mevcut lisans", "Gereken", "V8.x"):
+    for needle in ("MLFB (goods)", "MLFB (online)", "Kaynak", "Katalog ST PCS 7 (2024), Update/upgrade packages",
+                   "Mevcut lisans", "Gereken", "V8.x"):
         assert needle in blob
+    assert "Katalog sayfası" not in blob and "Bölüm 16" not in blob and "Bolum 16" not in blob
+
+
+def test_unused_packages_not_listed_and_lm_viewer_only_when_used(an):
+    v = licenses.build_view(_with(an, "V8.1"))
+    types = {r[2] for r in v.rows}
+    assert "Logic Matrix Viewer" not in types               # demo: LM kurulu ama kullanılmıyor
+    assert not types & {"BATCH Server", "Route Control", "Web Server", "Maintenance Station", "OS Single Station"}
+    assert all(r[6] == licenses.CATALOG_SOURCE for r in v.rows)
+    assert "Sayfa" not in licenses.COLUMNS and "Kaynak" in licenses.COLUMNS
+    a = _with(an, "V8.1")
+    a.lm_status = {"AS01": {"status": "kullanılıyor (instance)", "blocks": 1, "instances": 2, "wincc": 1}}
+    lm = [r for r in licenses.build_view(a).rows if r[2] == "Logic Matrix Viewer"]
+    assert lm and all(r[8] == "adet bilinmiyor (manuel giriş)" for r in lm)
+
+
+def test_os_po_per_project_not_largest(an):
+    from types import SimpleNamespace as NS
+    a = _with(an, "V9.1")
+    ops = [o for o in a.os_projects if o.info.path][:2]
+    assert len(ops) == 2
+    a.po = NS(os_po=1060, os_po_date=1.7e9, os_po_by_project={
+        ops[0].info.path + "/Info.LicCount": (749, 1.7e9), ops[1].info.path + "/Info.LicCount": (1060, 1.7e9),
+        "bilinmeyen/dizin/OS9/Info.LicCount": (0, 1.7e9)},
+        as_po_exact=None, as_po_upper=None)
+    bk = licenses.po_from_backup(a)["os_po"]
+    assert bk["qty"] == 749 + 1060 and bk["values"] == [749, 1060]       # toplam ayrı; 0 değerli kopya yazılmaz
+    assert f"{ops[0].info.name}: 749" in bk["text"] and f"{ops[1].info.name}: 1060" in bk["text"]
+    assert "backup'taki son OS compile'a göre" in bk["text"] and "toplam 1809" in bk["text"]
+    v = licenses.build_view(a)
+    assert any("OS PO (OS projesi başına)" in x for x in licenses.section_lines(v))
+    assert any(t == "OS PO" and "License Information" in act for t, act in v.confirm)
 
 
 def test_full_report_has_license_section_word_does_not(an):

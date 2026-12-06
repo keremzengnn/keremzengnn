@@ -20,8 +20,9 @@ def test_sheets(inv_out):
     inv, _ = inv_out
     names = [s.name for s in inv.sheets]
     assert names[:2] == ["Mevcut durum", "Hardware"] and names[-1] == "Teyit edilecekler"
-    for n in ("Projeler", "Block klasörleri", "Özel bloklar", "OS projeleri"):
+    for n in ("Projeler", "Block klasörleri", "Özel bloklar", "Özel blok detayı", "OS projeleri"):
         assert n in names
+    assert names.index("Özel bloklar") + 1 == names.index("Özel blok detayı")   # özet önce, detay altında
     for gone in ("Bloklar", "Instance sayıları", "Library özeti", "DB family", "S7 program ↔ AS"):
         assert gone not in names
 
@@ -43,9 +44,43 @@ def test_current_state(inv_out):
     assert any(k[0] == "Not" and "ESKI_BACKUP" in v for k, v in rows.items())
 
 
+def test_current_state_has_no_source_column(inv_out):
+    inv, _ = inv_out
+    sh = inv.sheet("Mevcut durum")
+    assert sh.headers == ["Bölüm", "Konu", "Değer"]
+    assert all(len(r) == 3 for r in sh.rows)
+
+
+def test_unchanged_sheets_headers(inv_out):
+    """A5: OS projeleri / Projeler / Uyarılar / Teyit edilecek noktalar başlıkları ve satır yapısı değişmez."""
+    inv, _ = inv_out
+    assert inv.sheet("OS projeleri").headers == ["OS", "Rol", "Yer", "Multiproject", "WinCC build", "Custom picture",
+                                                  "Son değişiklik"]
+    assert inv.sheet("Projeler").headers[:1] == ["Tür"]
+    assert inv.sheet("Teyit edilecekler").headers == ["Konu", "Yapılacak", "Nerede"]
+    if inv.has("Uyarılar"):
+        assert inv.sheet("Uyarılar").headers == ["Uyarı"]
+        assert all(len(r) == 1 for r in inv.sheet("Uyarılar").rows)
+
+
+def test_diagnostics_field_type_and_length(tmp_path):
+    import struct
+    from pcs7_analyzer.inventory import diagnostics
+    from pcs7_analyzer.source import open_source
+    d = tmp_path / "p"
+    d.mkdir()
+    def fld(name, typ, ln):
+        return name.encode().ljust(11, b"\0") + bytes([typ]) + b"\0" * 4 + struct.pack("<H", ln) + b"\0" * 14
+    hdr = bytes([3, 24, 1, 1]) + struct.pack("<I", 0) + struct.pack("<HH", 32 + 64 + 1, 10) + b"\0" * 20
+    (d / "T.DBF").write_bytes(hdr + fld("LONG", ord("C"), 300) + fld("ODD", 0x01, 5) + b"\x0d" + b"\0" * 300)
+    with open_source(d) as src:
+        txt = diagnostics(src)
+    assert "LONG:C300" in txt and "ODD:?5" in txt
+
+
 def test_blocks_and_instances(inv_out):
     inv, _ = inv_out
-    rows = [r for r in inv.sheet("Özel bloklar").rows if r[0] == "DEMO_MP/AS01"]
+    rows = [r for r in inv.sheet("Özel blok detayı").rows if r[0] == "DEMO_MP/AS01"]
     b = {r[4]: r for r in rows}
     assert 1827 not in b                                  # APL (Intlk16) tek tek listelenmez
     assert b[1990][5] == "SINAMICS_G120" and b[1990][2] == "Custom" and b[1990][8] == 1

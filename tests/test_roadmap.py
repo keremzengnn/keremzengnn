@@ -57,13 +57,15 @@ def test_staged_path_steps(an, phases):
     p2 = next(p for p in phases if p.id == "P2")
     mig = [s for s in p2.steps if s.title.startswith("Migration adımı")]
     assert [s.title.rsplit(": ", 1)[1] for s in mig] == path == ["V8.2.4", "V9.1", "V10.0 SP2"]
-    assert "@PCS7TypicalsAPC.pdl" in mig[0].detail      # demo: OS_SRV1'de APC typicals
+    assert "@PCS7TypicalsAPC" not in mig[0].detail      # '@' dosyaları bulgu / adım üretmez
     assert " → ".join(path) in _step(phases, "P1", "Kademeli yol").title
 
 
 def test_project_specific_steps(an, phases):
     tcir = _step(phases, "P3", "TCiR")
-    assert tcir.scope == ["AS01", "AS02"] and "AS STOP" in tcir.detail
+    assert tcir.scope == ["AS01", "AS02"] and "AS STOP" not in tcir.detail and "AS STOP" not in tcir.title
+    assert tcir.title == "Library update yöntemi (TCiR, CPU bazında)"
+    assert not any("Custom typicals" in s.title for p in phases for s in p.steps)
     assert _step(phases, "P3", "SFC system").scope == ["AS01"]
     f = _step(phases, "P3", "F-System")
     assert f.scope == ["AS02"]

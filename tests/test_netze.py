@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from _netze_fixture import write_netze
-from pcs7_analyzer.parsers.netze import hw_addresses, read_netze
+from pcs7_analyzer.parsers.netze import hw_addresses, probe_lines, read_netze, read_structure
 from pcs7_analyzer.source import FolderSource
 from pcs7_analyzer.unknown import UnknownRecorder
 
@@ -104,6 +104,48 @@ def test_missing_s7netze_and_broken_files(tmp_path):
     assert _read(tmp_path) == []                                   # başlık eşleşmez / sayfa yok
     (d / "S7NONFGX.tab").write_bytes(b"")
     assert _read(tmp_path) == []
+
+
+def _structure(root: Path, unk=None):
+    with FolderSource(root) as src:
+        return read_structure(src, "Proj", unk)
+
+
+def test_structure_subnets_nodes_and_stations(tmp_path):
+    st1, st2 = (1122305, 7, 0, 0, 11, 0), (1122305, 8, 0, 0, 11, 0)
+    write_netze(
+        tmp_path / "Proj",
+        [{"kind": "DP", "id": 10, "ref": 2, "ts": 2}, {"kind": "DP", "id": 11, "ref": 4, "ts": 11},
+         {"kind": "ETH", "id": 20, "ref": 6, "ip": "0A0B0C0D"}, {"kind": "ETH", "id": 21, "ref": 8},
+         {"kind": "ETH", "id": 22, "ref": 10}],
+        {2: [(0, 0, 1331458, 500, 9, 0), st1], 4: [(0, 0, 1331458, 500, 9, 0), st1],
+         6: [(0, 0, 1331459, 600, 9, 0), st1], 8: [(0, 0, 1331459, 600, 9, 0), st2], 10: [st2]},
+        subnets=[{"kind": "PB", "id": 500}, {"kind": "ETH", "id": 600}, {"kind": 9, "id": 700}])
+    s = _structure(tmp_path)
+    by = {x.subnet_id: x for x in s.subnets}
+    assert (by[500].kind, by[500].type_name, by[500].node_count) == ("PB", "PROFIBUS", 2)
+    assert (by[600].kind, by[600].type_name, by[600].node_count) == ("ETH", "Industrial Ethernet", 2)
+    assert by[700].kind == "OTHER" and by[700].raw_type == 0x145109 and by[700].type_name == "kod %d" % 0x145109
+    assert by[700].node_count == 0 and s.counts() == {"PB": 1, "ETH": 1, "OTHER": 1}
+    assert s.unconnected_eth == 1
+    assert s.station_interfaces[(1122305, 7)] == {"ETH": 1, "DP": 2}
+    assert s.station_interfaces[(1122305, 8)] == {"ETH": 2, "DP": 0}
+    assert sorted(n.ts_adr for n in s.subnet_nodes(500)) == [2, 11]
+    assert "500" in by[500].source
+
+
+def test_structure_probe_lines_masked(tmp_path):
+    write_netze(tmp_path / "Proj", [{"kind": "ETH", "id": 20, "ref": 2, "ip": "0A0B0C0D"}],
+                {2: [(0, 0, 1331459, 600, 9, 0)]}, subnets=[{"kind": "ETH", "id": 600}, {"kind": 9, "id": 700}])
+    text = "\n".join(probe_lines(_structure(tmp_path)))
+    assert "0A0B0C0D" not in text and "Industrial" not in text
+    assert "ham-kod 1331465" in text and "çözülemeyen" in text
+
+
+def test_structure_missing_files_empty(tmp_path):
+    (tmp_path / "Proj").mkdir()
+    s = _structure(tmp_path)
+    assert s.subnets == [] and s.nodes == [] and s.counts() == {}
 
 
 def test_ethernet_ip_kept_in_memory_only(tmp_path):

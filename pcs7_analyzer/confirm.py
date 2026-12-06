@@ -21,7 +21,8 @@ SHEET_INVENTORY = "Teyit edilecekler"    # envanter.xlsx sayfası
 
 FORBIDDEN = re.compile(
     r"çıkarım|\baday\b|teyit edilmeli|teyit edilecek(?! noktalar)|heuristic|ham tarama|tahmini|"
-    r"\(çıkarım\)|güven\s*:\s*(low|düşük)|\w\?(?=[\s,;)]|$)",
+    r"\(çıkarım\)|güven\s*:\s*(low|düşük)|\w\?(?=[\s,;)]|$)|"
+    r"AS STOP|\bs\. ?\d+\b|\[metin kalitesi düşük\]|\[farklı sürüm\]",
     re.IGNORECASE,
 )
 
@@ -94,20 +95,11 @@ def _situation_items(an) -> list[ConfirmItem]:
         out.append(ConfirmItem("Block klasörü ↔ AS eşlemesi",
                                f"Block klasörlerinin AS'e ait olduğunu HW Config / NetPro'dan doğrula: {', '.join(weak[:8])}"
                                + (f" (+{len(weak) - 8})." if len(weak) > 8 else "."), "ombstx"))
-    if an.unmatched_os_copies:
-        names = sorted(an.unmatched_os_copies)
-        out.append(ConfirmItem("OS projeleri",
-                               "OS PC kopyalarının hangi ES OS projesine karşılık geldiğini müşteriden teyit et "
-                               f"(ES↔OS karşılaştırması yapılmadı): {', '.join(names[:5])}"
-                               + (f" (+{len(names) - 5})." if len(names) > 5 else "."), "wincproj"))
     noted = sorted({f"{o.info.name} ({o.role_note})" for o in an.os_projects if o.role_note})
     if noted:
         out.append(ConfirmItem("OS rolleri", f"Şu OS projelerinin rolünü müşteriden teyit et: {'; '.join(noted[:6])}.", "wincproj"))
     elif any(o.role != "library" for o in an.os_projects):
         out.append(ConfirmItem("OS rolleri", "OS projelerinin rollerini (server / standby / client / ES) müşteriden teyit et.", "wincproj"))
-    if an.stations and not an.discovery.cfg_exports:
-        out.append(ConfirmItem("HW Config", "HW Config export'unu (.cfg) iste: rack/slot, adres, F-capable ve F-I/O bilgisi export'ta görünür; "
-                               "F-I/O için export S7 F Configuration Pack kurulu PC'den alınmalı.", "hOmSave7"))
     return out
 
 

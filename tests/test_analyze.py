@@ -1,5 +1,6 @@
 """Uçtan uca: sahte demo backup'ı (klasör ve zip) üzerinde analiz + rapor."""
 import json
+import re
 
 import pytest
 
@@ -35,7 +36,7 @@ def test_versions(an):
 def test_stale_backup_excluded(an):
     assert an.stale_dirs == ["ESKI_BACKUP/DEMO_MP/AS01"]
     assert not any(b.info.path.startswith("ESKI_BACKUP") for b in an.block_folders)
-    assert "CONS_BACKUP_DATES" in _ids(an)
+    assert "CONS_BACKUP_DATES" not in _ids(an)           # farklı tarihli backup bulgusu hiçbir çıktıda yok
 
 
 def test_stations_and_hsync_not_found(an):
@@ -76,7 +77,8 @@ def test_os_consistency(an):
     (d,) = [x for x in an.os_diffs if x.kind == "copy"]
     assert d.b_label == "PC_KOPYALARI/SRV1"
     assert "GraCS/Tank_2.pdl" in d.newer_b
-    assert {"GraCS/Tank_New.pdl", "GraCS/@ServerButtons.pdl", "ScriptAct/Global_new.bac"} <= set(d.only_b)
+    assert {"GraCS/Tank_New.pdl", "ScriptAct/Global_new.bac"} <= set(d.only_b)
+    assert not any("@" in f for f in d.only_a + d.only_b + d.newer_a + d.newer_b)
     assert "GraCS/Tank_3.pdl" in d.newer_a
     assert not any("pas" in x.lower() for x in d.only_a + d.only_b)   # PC adı klasörü normalize
     f = next(x for x in an.findings if x.check_id == "CONS_ES_SERVER" and "OS PC kopyası" in x.detail)
@@ -85,38 +87,43 @@ def test_os_consistency(an):
 
 
 def test_client_groups(an):
-    assert len(an.client_groups) == 3            # OSC01+OSC02 (ref), OSC03, OS1000
+    assert len(an.client_groups) == 2            # OSC01+OSC02+OSC03 (ref; '@' dosyası farkı sayılmaz), OS1000
     ref = next(g for g in an.client_groups if g.is_reference)
-    assert sorted(m.rsplit("/", 1)[-1] for m in ref.members) == ["OSC01", "OSC02"]
-    osc03 = next(g for g in an.client_groups if g.members[0].endswith("OSC03"))
-    assert osc03.only_in_group == ["GraCS/@PG_APL_Message_AOTC.pdl"]
+    assert sorted(m.rsplit("/", 1)[-1] for m in ref.members) == ["OSC01", "OSC02", "OSC03"]
+    assert not any("@" in f for g in an.client_groups for f in g.only_in_group + g.missing_in_group)
 
 
 def test_os_details(an):
     srv = next(o for o in an.os_projects if o.info.name == "OS_SRV1" and o.in_es)
     assert srv.role == "server"
-    assert srv.custom_typicals == ["@PCS7TypicalsDemoAPL.pdl"]
+    assert not hasattr(srv, "custom_typicals")           # '@' ile başlayan hiçbir dosya custom değil
+    assert srv.pictures.get("typicals", 0) >= 1 and "custom_typicals" not in srv.pictures
     assert srv.f_faceplates == ["@PG_SWC_MOS1.pdl"]
     assert srv.opc == ["opc/dataaccess"]
 
 
 def test_expected_checks(an):
     assert {"LIB_APL_V8", "LIB_LOGIC_MATRIX", "LIB_SFC", "LIB_PCS7_V71", "LIB_F_SYSTEM", "BLK_CUSTOM",
-            "BLK_SYMBOL_MISMATCH", "COMM_AS_AS", "OS_CUSTOM_TYPICALS", "OS_OPC", "HW_GSD_3RD_PARTY",
+            "BLK_SYMBOL_MISMATCH", "COMM_AS_AS", "OS_OPC", "HW_GSD_3RD_PARTY",
             "CONS_CLIENTS"} <= _ids(an)
+    assert not {"OS_CUSTOM_TYPICALS", "AS_STOP_NO_TCIR"} & _ids(an)
+    assert not any("PCS7TypicalsDemoAPL" in f.detail or "iç prosedürde" in f.detail for f in an.findings)
     assert not an.not_checked
 
 
 def test_report_structure(an):
     md = render_markdown(an)
     order = ["**ÖZET**", "## Sonuç: Proje upgrade edilebilir, zorluklar var", "Tablo 1: Genel değerlendirme",
-             "Planlı duruş", "**PROJE ENVANTERİ**", "## Proje bilgileri", "Tablo 2: AS envanteri", "Tablo 3: OS yapısı",
+             "**PROJE ENVANTERİ**", "## Proje bilgileri", "Tablo 2: AS envanteri", "Tablo 3: OS yapısı",
              "Tablo 4: WinCC yapısı", "Tablo 5: Yazılım içeriği", "**RİSKLER**", "## Zorluklar",
              "Tablo 6: Zorluklar ve etkileri", "## Upgrade hazırlık listesi", "## Manuel girişler",
              "## Teklif öncesi netleşmesi gerekenler", "## Referans dokümanlar"]
     pos = [md.index(h) for h in order]
     assert pos == sorted(pos)
     assert "Upgrade yaklaşımı" not in md
+    assert "AS STOP" not in md and "Planlı duruş" not in md and "Duruş zaten" not in md
+    assert "Farklı tarihli backup'lar:" not in md and "Aynı projenin farklı tarihli" not in md
+    assert not re.search(r"@\w+\.pdl[^\n]*(custom|standart dışı)", md, re.I)
     assert "| AS02 F-System | Yüksek |" in md
     assert "| AS01 opsiyonları | Düşük–Orta |" in md       # Logic Matrix kurulu ama kullanılmıyor -> Düşük
     assert "| AS02 F-System | Aksiyon gerekli |" in md

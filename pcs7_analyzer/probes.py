@@ -42,6 +42,87 @@ def wincc_probe(src) -> list[str]:
         return [f"- wincc_probe: okunamadı ({type(ex).__name__})"]
 
 
+_CONN_MARKERS = ("MCPTCONNECTION", "MCPTCHANNELUNIT", "CONNECTIONNAME", "CHANNELUNITNAME", "SIMATIC S7 Protocol Suite",
+                 "Named Connections", "Industrial Ethernet", "TCP/IP", "OPC", "Internal Tag")
+
+
+def wincc_conn_probe(src, max_mdf: int = 128 * 1024 * 1024) -> list[str]:
+    """WinCC Tag Management bağlantıları prob'u: .mdf dosyalarında tablo/kanal adı işaretçileri (UTF-16LE) ve
+    bağlantı benzeri satır (14 sütun, 2 nvarchar) biçim kodları. Ad / adres yazılmaz; sadece sayı ve ham sabit alan baytları."""
+    try:
+        return _wincc_conn_probe(src, max_mdf)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- wincc_conn_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _mdf_rows(d: bytes):
+    """SQL Server MDF veri sayfalarından (tip 1) satırlar: (sayfa, sütun_sayısı, sabit_bayt, [değişken sütun baytları])."""
+    import struct
+    for pg in range(len(d) // 8192):
+        b = d[pg * 8192:(pg + 1) * 8192]
+        if b[1] != 1:
+            continue
+        n = struct.unpack_from("<H", b, 22)[0]
+        for s in range(min(n, 4000)):
+            try:
+                off = struct.unpack_from("<H", b, 8190 - 2 * s)[0]
+                if off < 96 or off > 8000:
+                    continue
+                fe = struct.unpack_from("<H", b, off + 2)[0]
+                nc = struct.unpack_from("<H", b, off + fe)[0]
+                nb = (nc + 7) // 8
+                vc = struct.unpack_from("<H", b, off + fe + 2 + nb)[0]
+                if vc > 8 or nc > 60 or fe < 4:
+                    continue
+                offs = struct.unpack_from("<%dH" % vc, b, off + fe + 4 + nb)
+                prev = off + fe + 4 + nb + 2 * vc
+                vals = []
+                for o in offs:
+                    e = off + (o & 0x7FFF)
+                    if e < prev or e > 8192:
+                        vals = None
+                        break
+                    vals.append(b[prev:e])
+                    prev = e
+                if vals is None:
+                    continue
+                yield pg, nc, bytes(b[off + 4:off + fe]), vals
+            except Exception:  # noqa: BLE001
+                continue
+
+
+def _wincc_conn_probe(src, max_mdf: int) -> list[str]:
+    entries = [e for e in src.entries if e.name.lower().endswith((".mdf", ".ldf", ".mcp"))
+               and "wincproj" in e.rel.lower()]
+    lines = [f"- wincproj altında .mdf/.ldf/.mcp: {len(entries)}"]
+    for e in entries:
+        low = e.name.lower()
+        if not low.endswith(".mdf"):
+            lines.append(f"  - {_mask(e.rel)} ({e.size} bayt)")
+            continue
+        if e.size > max_mdf:
+            lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): çok büyük, taranmadı")
+            continue
+        d = src.read_bytes(e.rel)
+        marks = ", ".join(f"{m}={d.count(m.encode('utf-16-le'))}" for m in _CONN_MARKERS)
+        lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): {marks}")
+        kinds: Counter = Counter()
+        for _pg, nc, fx, vals in _mdf_rows(d):
+            if nc != 14 or len(vals) != 2:
+                continue
+            try:
+                a, b = (v.decode("utf-16-le") for v in vals)
+            except UnicodeDecodeError:
+                continue
+            if not (a.isprintable() and b.isprintable() and a):
+                continue
+            cat = "ad=ikinci" if a == b else ("IP," if b.startswith("IP,") else "diğer")
+            kinds[(cat, "S7$" if a.startswith("S7$") else "-", fx[:12].hex(" "))] += 1
+        for (cat, pre, fx), n in kinds.most_common(12):
+            lines.append(f"    - 14 sütun/2 nvarchar satır x{n}: ikinci sütun={cat}, ön ek={pre}, sabit bayt={fx}")
+    return lines
+
+
 def _probe(src) -> list[str]:
     entries = list(src.entries)
     lines = [f"- Dosya sayısı: {len(entries)}"]
@@ -153,11 +234,79 @@ def _memo_sig(v):
 
 
 def hw_probe(src) -> list[str]:
-    """hOmSave7 DBF yapısı prob'u -> madde satırları. Kendi hatasını yakalar."""
+    """hOmSave7 DBF yapısı prob'u -> madde satırları. Kendi hatasını yakalar. NetPro (CONN) prob'u sona eklenir."""
     try:
-        return _hw_probe(src)
+        out = _hw_probe(src)
     except Exception as ex:  # noqa: BLE001
-        return [f"- hw_probe: okunamadı ({type(ex).__name__})"]
+        out = [f"- hw_probe: okunamadı ({type(ex).__name__})"]
+    return out + ["", "## NetPro bağlantıları (CONN)"] + netpro_probe(src)
+
+
+def netpro_probe(src) -> list[str]:
+    """CONN/VERBTAB + CO_n/{HOMOVERB,HOMTABV4,HOMTABV5} prob'u: sadece KOD dağılımı ve sayı; ad / yorum / adres yazılmaz."""
+    try:
+        return _netpro_probe(src)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- netpro_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _netpro_probe(src) -> list[str]:
+    from .parsers import netpro as npm
+    from .parsers.hwtree import LVL_STATION
+    entries = list(src.entries)
+    n_vt = sum(1 for e in entries if npm._VT.match(e.rel.lower()))
+    co_files: Counter = Counter()
+    for e in entries:
+        m = npm._CO.match(e.rel.lower())
+        if m:
+            co_files[m.group(3).upper() + ".DBF"] += 1
+    if not n_vt and not co_files:
+        return ["- CONN klasörü / VERBTAB.DBF / HOMOVERB.DBF yok"]
+    out = [f"- VERBTAB.DBF: {n_vt}; CO_n dosyaları: " + _hist(co_files),
+           "- Not: ART / TYPE / REMVWEGTYP kodlarının anlamı belgelenmemiş; yalnız dağılım. Ad, yorum, adres yazılmaz."]
+    from .unknown import UnknownRecorder
+    unk = UnknownRecorder()
+    n = npm.read_netpro(src, unk)
+    own_types = Counter(c.station_type_code for c in n.connections)
+    out.append(f"- Okunan bağlantı: {len(n.connections)}; station'a bağlanan tablo: {len(n.per_station_counts)} station "
+               f"('-' = sahip çözülemedi: {'evet' if '-' in n.per_station_counts else 'hayır'}); PC station (hOmSave7 OBJLEVEL {LVL_STATION}): "
+               f"{len(n.pc_stations)} (bağlantı tablosu olan {sum(1 for p in n.pc_stations if p.n_connection_tables)})")
+    out.append("- Station OBJTYP (bağlantı başına): " + _hist(own_types))
+    out.append("- HOMOVERB.ART: " + _hist(Counter(n.art_dist)) + "; HOMOVERB.TYPE: " + _hist(Counter(n.type_dist)))
+    out.append(f"- VERBTAB.ANZVERB ↔ HOMOVERB kayıt sayısı: {'hepsi tutuyor' if n.consistent else 'TUTMAYAN tablo var'}; "
+               f"tutmayan: {sum(1 for u in unk.entries if 'ANZVERB' in u.reason)}; "
+               f"unknown kaydı: {len(unk.entries)}")
+    same = Counter({True: 0, False: 0, None: 0})
+    same.update(c.local_project_same for c in n.connections)
+    out.append(f"- Aynı proje / farklı proje / belirsiz: {same[True]} / {same[False]} / {same[None]}; partner station adı dolu: "
+               f"{_pct(sum(1 for c in n.connections if c.partner_station), len(n.connections))}; partner modül (UN_MODNAME) dolu: "
+               f"{_pct(sum(1 for c in n.connections if c.partner_module), len(n.connections))}")
+    # ham kod alanları (HOMOVERB / V4 / V5)
+    raw: dict[str, Counter] = {}
+    for e in entries:
+        m = npm._CO.match(e.rel.lower())
+        if not m:
+            continue
+        kind = m.group(3)
+        fields = {"homoverb": ("AUFBAU", "MELDUNG", "OBKTYP", "UNSPEZ", "EINSEITIG", "VISIBLE"),
+                  "homtabv4": ("VWEGINIT", "LOCVWEGTYP", "REMVWEGTYP", "PCPGVERB", "SDBGEN"),
+                  "homtabv5": ("PROJECTCOM", "REMSTATTYP", "REMMODTYPE", "REMCONNTYP", "OPCCONNENA")}[kind]
+        try:
+            rows = npm._rows(src, e.rel, None) or []
+        except Exception:  # noqa: BLE001
+            continue
+        for r in rows:
+            for f in fields:
+                if f in r:
+                    raw.setdefault(f"{kind.upper()}.{f}", Counter())[_int(r.get(f))] += 1
+            if kind == "homtabv4":
+                raw.setdefault("HOMTABV4.PC_VNAME dolu", Counter())[bool(npm._s(r.get("PC_VNAME")))] += 1
+                raw.setdefault("HOMTABV4.UN_SLOTNO", Counter())[_int(r.get("UN_SLOTNO"))] += 1
+            if kind == "homtabv5":
+                raw.setdefault("HOMTABV5.REMPRJGUID dolu", Counter())[bool(npm._s(r.get("REMPRJGUID")))] += 1
+    for k in sorted(raw):
+        out.append(f"- {k}: " + _hist(raw[k], 12))
+    return out
 
 
 def _hw_dirs(entries) -> tuple[dict, Counter]:

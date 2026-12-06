@@ -326,7 +326,9 @@ def _plain(raw: str, name: str) -> str:
 
 # confirm.FORBIDDEN tek tanım; kullanıcı çıktısında ek olarak 'kanıt' etiketi de yasak
 # (findings.json / yapi_tanisi / blockmap_tanisi / unknown.log / log.txt taranmaz: dahili).
-_EXTRA_FORBIDDEN = re.compile(r"kanıt", re.IGNORECASE)
+_REMOVED_ITEMS = (r"Aynı projenin farklı tarihli backup|PC hardware|SIMATIC Logon|Arşiv yapısı|OS PC'den alınmış|"
+                  r"CFC / SFC chart verisi|DIAGNOSTICS \(SQL ERRORLOG")      # kullanıcı kararıyla çıkarılan yeterlilik / açık konu maddeleri
+_EXTRA_FORBIDDEN = re.compile(r"kanıt|" + _REMOVED_ITEMS, re.IGNORECASE)
 _JSON_FORBIDDEN = re.compile(r"teyit edilmeli", re.IGNORECASE)     # rapor.json: ham durum eki
 
 
@@ -369,9 +371,35 @@ def qa_forbidden_words(q):
             yield from scan(name, _plain(raw, name))
 
 
+_SOURCE_BAD = re.compile(r"[A-Za-z]:[\\/]|\\\\|AppData|_MEI\d*|(?<![\w])s\. ?\d+\b", re.IGNORECASE)
+
+
+def qa_source_paths(q):
+    """Kaynak sütununda mutlak yol (C:\\, AppData, _MEI) ve sayfa no ('s. 38') yok: yalnız dosya / doküman adı."""
+    for f in q.findings or []:
+        if not isinstance(f, dict):
+            continue
+        for s in f.get("sources", []) or []:
+            m = _SOURCE_BAD.search(str(s))
+            if m:
+                yield Issue(HATA, "SOURCE_PATH", f"Kaynak'ta mutlak yol / sayfa no '{m.group()}': {str(s)[:80]}",
+                            f"findings.json {f.get('fid') or f.get('check_id', '')}")
+    for name, book in [("rapor.xlsx", q.xlsx or {}), *[(n, b) for n, b in q.xlsx_other.items()]]:
+        for sheet, rows in book.items():
+            if not rows:
+                continue
+            cols = [i for i, h in enumerate(rows[0]) if str(h).strip() == "Kaynak"]
+            for r in rows[1:]:
+                for i in cols:
+                    m = _SOURCE_BAD.search(str(r[i])) if i < len(r) else None
+                    if m and sheet in ("Bulgular", "Lisans_Upgrade", "Teklif_Girdileri", "Backup_Yeterlilik"):
+                        yield Issue(HATA, "SOURCE_PATH", f"Kaynak sütununda mutlak yol / sayfa no '{m.group()}': {str(r[i])[:80]}",
+                                    f"{name}/{sheet}")
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
-             qa_forbidden_words,
+             qa_forbidden_words, qa_source_paths,
              qa_empty_sections, qa_omitted_blocker, qa_mask, qa_cell_words, qa_table_layout, qa_repeats]
 
 

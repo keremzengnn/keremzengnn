@@ -173,6 +173,15 @@ PICS = ["Tank_1.pdl", "Tank_2.pdl", "Tank_3.pdl", "Overview.pdl", "@PG_MotL.pdl"
         "@PG_SWC_MOS1.pdl", "@PCS7TypicalsDemoAPL.pdl", "@Template.pdl"]
 
 
+def _netpro(root: Path, base: str) -> None:
+    """NetPro bağlantı tabloları (CONN + hOmSave7): AS02 station'ından iki bağlantı (sentetik)."""
+    from ._dbfwriter import write_netpro_project
+    write_netpro_project(root / base / "NETPRO", [
+        {"name": "AS02", "tables": [[{"name": "AS02_AS01", "partner_station": "AS01", "partner_project": ""},
+                                     {"name": "AS02_PARTNER", "partner_station": "AS_FAR", "partner_project": "PARTNER_PRJ"}]]}],
+        project_name="NETPRO")
+
+
 def _os_project(root: Path, rel: str, name: str, mtime: float, pics=PICS, extra: dict | None = None) -> None:
     _file(root, f"{rel}/{name}.mcp", b"\x00WinCC\x00V07.03.20.04\x00", mtime)
     _file(root, f"{rel}/{name}.MDF", b"db", mtime)
@@ -258,6 +267,7 @@ def build_demo_project(root: Path) -> Path:
     _file(bk, f"{base}/DEMO_MP.s7f", b"s7f")
     _as01(bk, base, T0)
     _as02(bk, base)
+    _netpro(bk, base)
     _file(bk, f"{base}/OS/OS.s7p", b"s7p")
     es = f"{base}/OS/wincproj/OS_SRV1"
     _os_project(bk, es, "OS_SRV1", T0, extra={

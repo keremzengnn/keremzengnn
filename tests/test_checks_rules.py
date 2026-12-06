@@ -133,9 +133,9 @@ def test_extra_coverage_rows_and_roadmap_p0(tmp_path):
     from pcs7_analyzer.roadmap import build_roadmap
     an = analyze(build_demo_project(tmp_path))
     cov = {r[0]: r for r in backup_coverage(an)}
-    keys = [k for k in cov if k.startswith(("F-System parametreleri", "Process Historian", "PC station envanteri", "ES yazılım",
-                                            "Time synchronization", "Archive SQL", "Lifebeat", "ES compile"))]
-    assert len(keys) == 8 and all(cov[k][1] in ("VERİ YOK", "Kısmen") for k in keys)
+    keys = [k for k in cov if k.startswith(("F-System parametreleri", "Process Historian", "ES yazılım",
+                                            "Time synchronization", "Lifebeat", "ES compile"))]
+    assert len(keys) == 6 and not any(k.startswith(("PC station envanteri", "Archive SQL")) for k in cov) and all(cov[k][1] in ("VERİ YOK", "Kısmen") for k in keys)
     p0 = next(p for p in build_roadmap(an) if p.id == "P0")
     titles = " ".join(s.title for s in p0.steps)
     assert "Process Historian" in titles and "F-System parametreleri" in titles

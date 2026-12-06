@@ -322,7 +322,7 @@ def discover_source(src: Source) -> DiscoveryResult:
         names[p.rsplit("/", 1)[-1].lower()].append(p)
     for n, paths in names.items():
         if len(paths) > 1:
-            res.warnings.append(f"Aynı proje dosyası birden fazla yerde ({n}): {', '.join(paths)} -> farklı tarihli backup kopyaları")
+            res.warnings.append(f"Aynı proje dosyası birden fazla yerde ({n}): {', '.join(paths)}")
     expanded = set(getattr(src, "expanded", []))
     if expanded:
         res.warnings.append(f"İç içe arşivler açılıp tarandı: {', '.join(sorted(expanded))}")

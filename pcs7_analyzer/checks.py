@@ -42,9 +42,20 @@ class Check:
         return self.func is not None
 
 
+_ABS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/(?:home|tmp|var|usr|Users)/)")
+
+
+def _src_name(s) -> str:
+    """Kaynak sütununda mutlak yol (kullanıcı adı / exe temp klasörü) yazılmaz: yalnız dosya adı. Backup-içi göreli yol aynen."""
+    s = str(s)
+    if _ABS_PATH.match(s):
+        return re.split(r"[\\/]", s.rstrip("\\/"))[-1]
+    return s
+
+
 def _f(c: "Check", detail: str, sources=(), confidence=Confidence.HIGH, severity=None, scope="",
        blocking=False, confirm="") -> Finding:
-    srcs = list(sources) + ([c.manual_ref] if c.manual_ref != "-" else [])
+    srcs = [_src_name(s) for s in sources if s] + ([c.manual_ref] if c.manual_ref != "-" else [])
     return Finding(c.id, c.topic, severity or c.severity, detail, srcs, confidence, scope, blocking,
                    confirm_action=confirm)
 
@@ -80,12 +91,8 @@ def hw_released(c, an):
             [an.released_list], blocking=True))
     bad = [m for m in an.hw_matches if m not in blocked and m.kind == "modül"
            and ("bulunamadı" in m.status or "FW" in m.status)]
-    acc = [m for m in bad if "aksesuar" in m.note]
-    bad = [m for m in bad if m not in acc]
-    if acc:
-        out.append(_f(c, "Aksesuar(lar) Released Modules listesinde yer almaz: " + _short(
-            f"{m.order} ×{m.count} ({m.note.split(':')[0]}; {', '.join(m.stations)})" for m in acc),
-            [an.released_list], severity=L))
+    # Aksesuar (ör. H-Sync) bulgu değildir; Hardware tablosundaki V10.0 SP2 sütununda gösterilir.
+    bad = [m for m in bad if "aksesuar" not in m.note.lower()]
     if bad:
         def _st(s):    # kullanıcı çıktısında belirsizlik eki yok ('bulunamadı, teyit edilmeli' -> 'bulunamadı')
             return re.sub(r",?\s*teyit (edilmeli|gerekli)", "", str(s)).strip()
@@ -126,16 +133,6 @@ def hw_gsd(c, an):
             out.append(_f(c, f"{s.name}: " + _short(f"{k} ×{n}" for k, n in s.gsd.items())
                           + ". GSD dosyaları V10 ES'e yeniden yüklenmeli.", [s.source], scope=s.name))
     return out
-
-
-def as_stop(c, an):
-    cpus = {o for s in an.stations for o, _, _ in s.cpus}
-    non410 = sorted(o for o in cpus if not re.match(r"6ES7 ?410-", o))
-    if not non410:
-        return []
-    return [_f(c, "Basis Library update TCiR ile sadece CPU 410-5H (FW >= V8.2) ile yapılabilir; APL'de de ≤V9.1 SP2 -> ≥V10.0 "
-                  "geçişinde TCiR sadece 410-5H'de var. Bu CPU'larda library update AS STOP gerektirir: "
-                  + ", ".join(non410) + ". (Duruş zaten kapsamda.)", [BASIS_README + ", 5.2", "APL Readme V10.0 SP2, 4.4"])]
 
 
 # ---------------------------------------------------------------------------
@@ -470,7 +467,7 @@ def lib_interface(c, an):
             if h:
                 parts.append(f"{lib}: {len(h)} tip (" + _short([f'{n} ×{i}' if i else n for _, n, i, _ in h], 8) + ")")
         out.append(_f(c, f"{b.as_label}: V10.0'da interface'i değişen block tipleri kullanılıyor — " + "; ".join(parts)
-                         + ". Update Block Types sonrası complete compile + complete download (AS STOP; CPU 410-5H'de TCiR). "
+                         + ". Update Block Types sonrası complete compile + complete download (CPU 410-5H'de TCiR). "
                            "V8.x'ten gelen projede ara versiyonların değişiklikleri de eklenir.",
                       [b.info.dbf, "APL Readme V10.0 SP2, 5.1.3", "Basis Library Readme V10.0 SP2, 6.1.3"], scope=b.as_label))
     return out
@@ -536,18 +533,6 @@ def cas_ph(c, an):
 # ---------------------------------------------------------------------------
 # OS
 # ---------------------------------------------------------------------------
-
-def os_typicals(c, an):
-    t = sorted({(x, o.info.name) for o in an.os_projects for x in o.custom_typicals})
-    apc = sorted({o.info.name for o in an.os_projects if o.pictures and o.apc_typicals})
-    out = []
-    if t:
-        out.append(_f(c, "Standart dışı picture object template'leri: " + _short(f"{x} ({n})" for x, n in t) +
-                      " -> picture object update'te ayrıca ele alınmalı."))
-    if apc:
-        out.append(_f(c, f"@PCS7TypicalsAPC.pdl var ({_short(apc)}): iç prosedürde V8.2.1 adımında silinir.", severity=L))
-    return out
-
 
 def os_opc(c, an):
     hits = [f"{o.info.name}: {', '.join(o.opc)}" for o in an.os_projects if o.opc]
@@ -739,14 +724,6 @@ def cons_clients(c, an):
                )]
 
 
-def cons_backups(c, an):
-    out = []
-    for b in an.backups:
-        out.append(_f(c, f"{b.name}: {len(b.paths)} kopya ({', '.join(f'{p} [{t}]' for p, t in zip(b.paths, b.newest))}). "
-                         f"Dosya tarihine göre en güncel: {b.newest_path}", b.paths))
-    return out
-
-
 # ---------------------------------------------------------------------------
 # Kural önerilerinden eklenen kontroller (A/B/C birleşimi). Güven: kaynak V10.0 SP2 doküman ise KANIT,
 # V8.1/V9.1 dönemi doküman veya eşleme/yorum içeriyorsa ÇIKARIM (Confidence.LOW).
@@ -885,8 +862,8 @@ def hw_cpu410_fw_tcir(c, an):
                 bad.append(f"{s.name}: {order} {fw}")
     out = []
     if bad:
-        out.append(_f(c, "CPU 410-5H FW < V8.2: Basis Library TCiR ile güncellenemez, AS STOP gerekir: " + _short(bad)
-                         + ". FW >= V8.2'ye yükseltme veya AS STOP penceresi.", [BASIS_README + ", 5.2"], scope=bad[0].split(":")[0]))
+        out.append(_f(c, "CPU 410-5H FW < V8.2: Basis Library TCiR ile güncellenemez: " + _short(bad)
+                         + ". FW >= V8.2'ye yükseltilmeli.", [BASIS_README + ", 5.2"], scope=bad[0].split(":")[0]))
     if unk:
         out.append(_f(c, "CPU 410-5H FW okunamadı: " + _short(unk), [], Confidence.LOW,
                       confirm=f"CPU 410-5H FW'sini ({_short(unk, 3)}) HW Config'ten oku; TCiR için FW >= V8.2 olmalı."))
@@ -1042,7 +1019,6 @@ CHECKS: list[Check] = [
           f"{APL_README}, 6", hw_ff_ab7000),
     Check("HW_DISCONTINUED", "Discontinued modüller", "Released Modules'ta discontinuation tarihi olan modüller", L,
           f"{RELEASED}, Appendix A.1", hw_discontinued),
-    Check("AS_STOP_NO_TCIR", "AS STOP", "Basis Library update TCiR ile yapılamıyor (410-5H değil)", L, BASIS_README, as_stop),
     # --- Block / library ---
     Check("LIB_APL_V8", "APL library update", "APL V8.x block'ları: library update zorunlu", H, f"{SW_UPDATE}, 9.10.4", lib_apl_v8),
     Check("LIB_APL_MULTI_AS", "APL (OS çok AS)", "OS birden fazla AS'ye atanmışsa her AS APL >= V9.0.x olmalı", H,
@@ -1081,7 +1057,6 @@ CHECKS: list[Check] = [
           comm_std),
     Check("COMM_AS_AS", "AS-AS haberleşme", "AS-AS / multiproject'ler arası haberleşme", M, "-", comm_as_as),
     # --- OS ---
-    Check("OS_CUSTOM_TYPICALS", "Custom typicals", "Custom picture object template'leri", M, f"{SW_UPDATE}, 9.6.4", os_typicals),
     Check("OS_OPC", "OPC", "OPC konfigürasyonu / harici OPC client", M, "-", os_opc),
     Check("OS_PO_INCREASE", "PO lisansı", "Update sonrası OS RT PO sayısı artabilir", L, f"{SW_UPDATE}, 4.3", os_po),
     Check("OS_MIGRATION_VOLUME", "OS migration", "OS migration hacmi", L, f"{SW_UPDATE}, 9.2.2", os_volume),
@@ -1096,7 +1071,6 @@ CHECKS: list[Check] = [
     Check("SFC_VISU", "SFC görselleştirme", "SfcRtBase/ChartLst: SFC görselleştirme kullanımı", L, "-", sfc_visu),
     Check("ARCHIVES", "Arşivler", "Arşiv segmentleri ve SQL log boyutu", L, "-", archives),
     Check("CONS_CLIENTS", "Client tutarlılığı", "Client'lar arası içerik farkları", M, "-", cons_clients),
-    Check("CONS_BACKUP_DATES", "Farklı tarihli backup'lar", "Aynı projenin farklı tarihli kopyaları", M, "-", cons_backups),
 ]
 
 
@@ -1135,8 +1109,6 @@ ACTIONS: dict[str, tuple[str, str]] = {
                     "modda kullanılabilir); gerekiyorsa değişim planla.", "Siemens"),
     "HW_F_EXPORT_MISSING": ("HW Config export'unu S7 F Configuration Pack kurulu PC'den al, F-I/O listesini doğrula.", "Siemens + Müşteri"),
     "HW_GSD_3RD_PARTY": ("GSD dosyalarını projeden V10 ES'e kur; üreticiden V10 uyumunu teyit et.", "Siemens"),
-    "AS_STOP_NO_TCIR": ("Library update için AS STOP penceresini müşteriyle planla; 410-5H dışında delta yeteneği korunacaksa eski "
-                        "APL block'larında kalma seçeneğini (V10 yeni özellikleri olmadan) müşteriyle değerlendir.", "Müşteri"),
     "LIB_APL_V8": ("Dry-run'da APL update + Update Block Types + entire program compile yap.", "Siemens"),
     "LIB_MIXED_VERSIONS": ("Library update'te tüm block'ları tek versiyona getir (bir station'a tek PCS 7 versiyonunun block'ları "
                            "yüklenebilir); farklı versiyonlu tipleri listele, uyumu Compatibility Tool ile doğrula.", "Siemens"),
@@ -1158,7 +1130,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "HW_ET200SP_IM": ("IM155-6 PN HF FW >= V3.1 olduğunu teyit et veya modülü uygun IM'e taşı.", "Siemens"),
     "HW_UNSUPPORTED_CP": ("PC station CP'lerini Released Modules'a karşı kontrol et; listede yoksa onaylı CP ile değiştir.", "Siemens + Müşteri"),
     "HW_DIAG_REPEATER": ("6ES7 972-0AB00-0XA0'ı AB01 ile değiştirmeyi planla.", "Siemens + Müşteri"),
-    "HW_CPU410_FW_TCIR": ("CPU FW'sini >= V8.2'ye yükselt veya library update için AS STOP planla.", "Siemens"),
+    "HW_CPU410_FW_TCIR": ("CPU FW'sini >= V8.2'ye yükselt.", "Siemens"),
     "HW_CPU_RT_SFC78": ("CPU FW'sini güncelle veya CPU_RT load display beklentisini düzelt.", "Siemens"),
     "HW_APL_S7400_ONLY": ("S7-400 dışı CPU'daki APL / Basis kullanımını teyit et.", "Siemens"),
     "HW_FF_AB7000": ("AB7000 arkasındaki FF cihazlar için alternatif entegrasyon planla.", "Siemens"),
@@ -1180,8 +1152,6 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "BLK_KNOW_HOW": ("Korumalı block'ların şifresini veya üreticinin V10 sürümünü müşteriden iste.", "Müşteri"),
     "COMM_STD": ("Bağlantı parametrelerini (ID, R_ID, IP, port) ve NetPro'yu kontrol et; karşı tarafı teyit et.", "Siemens + Müşteri"),
     "COMM_AS_AS": ("Karşı taraf AS / sistemleri ve haberleşme şeklini müşteriyle teyit et.", "Müşteri"),
-    "OS_CUSTOM_TYPICALS": ("Custom typicals'ı picture object update öncesi ayrı ele al; block icon migration aracı "
-                           "(@PCS7_Block_Icon_Migration.pdl) indexed property, iç interconnection ve script'leri migrate etmez, elle düzelt.", "Siemens"),
     "OS_OPC": ("Harici OPC client'ları ve bağlantı ayarlarını müşteriden al.", "Müşteri"),
     "OS_PO_INCREASE": ("Mevcut OS RT PO kullanımını ve lisansını teyit et.", "Müşteri"),
     "OS_MIGRATION_VOLUME": ("CCMigrator süresini iş planına ayrı kalem olarak koy.", "Siemens"),
@@ -1192,7 +1162,6 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "SFC_VISU": ("OS compile'da SFC visualization işaretle; lisansı teyit et.", "Siemens"),
     "ARCHIVES": ("Arşivin taşınıp taşınmayacağını müşteriyle kararlaştır.", "Müşteri"),
     "CONS_CLIENTS": ("Farklı client gruplarının amacını müşteriyle teyit et.", "Müşteri"),
-    "CONS_BACKUP_DATES": ("Referans alınacak backup'ı müşteriyle kararlaştır.", "Müşteri"),
 }
 
 
