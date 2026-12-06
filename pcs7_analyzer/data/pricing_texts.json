@@ -1,0 +1,50 @@
+{
+  "_aciklama": "Fiyatlama taslağı metin şablonları (pricing.py). 'when' = koşul anahtarı (pricing._facts); 'always' her zaman. {musteri} = müşteri adı ya da 'Müşteri'; {mevcut} = 'PCS 7 V8.1' gibi tespit edilen sürüm. Saat / fiyat yok.",
+  "activities": [
+    {"id": "pc_kurulum", "type": "Engineering", "when": "always",
+     "desc": "PC güncelleme / kurulum, upgrade", "basis": ["os", "as"]},
+    {"id": "proje_upgrade", "type": "Engineering", "when": "always",
+     "desc": "PCS 7 projesi upgrade (ofis çalışması)", "basis": ["as", "os", "custom"]},
+    {"id": "blok_degisim", "type": "Engineering", "when": "block_change",
+     "desc": "Block değişimi (APL) ve double check", "basis": ["klasor", "custom"]},
+    {"id": "opc_konfig", "type": "Engineering", "when": "has_opc",
+     "desc": "OPC konfigürasyon", "basis": ["os"]},
+    {"id": "sinyal_testi", "type": "Commissioning", "when": "block_change",
+     "desc": "Sinyal testi (block değişimi sonrası)", "basis": ["klasor"]},
+    {"id": "devreye_alma", "type": "Commissioning", "when": "always",
+     "desc": "Upgrade devreye alma", "basis": ["as", "os"]},
+    {"id": "yolculuk", "type": "Travel", "when": "always",
+     "desc": "Yolculuk", "basis": []}
+  ],
+  "technical": {
+    "siemens": [
+      {"when": "always", "text": "Siemens, listedeki cihaz ve lisansları tedarik edecektir."},
+      {"when": "always", "text": "Ekipman ve lisans seçimi mevcut backup'a göre yapılmıştır; liste dışında ürün teklif kapsamında değildir."},
+      {"when": "always", "text": "Mevcut {mevcut} projesi PCS 7 V10.0 SP2'ye yükseltilecektir."},
+      {"when": "always", "text": "Yenilenen PC'lerde yalnızca lisanslı Windows ve PCS 7 yazılımları kurulacaktır."},
+      {"when": "always", "text": "Lisanslar iş bitiminde {musteri} sorumlusuna teslim edilecektir."},
+      {"when": "always", "text": "Devreye alma, sipariş onayından sonra 1 yıl içinde yapılacaktır."},
+      {"when": "has_old_std_lib", "text": "Eski Channel driver ve standart library block'ları APL karşılıklarıyla değiştirilecek; değişim sonrası kritik sinyaller test edilecektir."},
+      {"when": "apl_update", "text": "APL block'ları V10.0 SP2 ile uyumlu library sürümüne güncellenecek (library update); değişim sonrası kritik sinyaller test edilecektir."},
+      {"when": "has_opc", "text": "OPC lisansı tek istasyon için seçilmiştir."},
+      {"when": "has_f", "text": "F-System: safety imzası (signature) değişecektir."}
+    ],
+    "customer": [
+      {"when": "always", "text": "PC altyapısı (UPS, klavye, monitör vb.) {musteri} tarafından sağlanacaktır."},
+      {"when": "always", "text": "PC montajı {musteri} tarafından yapılacaktır."},
+      {"when": "always", "text": "Test giderleri {musteri} tarafından karşılanacaktır."},
+      {"when": "always", "text": "Mevcut yazılım hataları ve safety eksiklikleri {musteri} sorumluluğundadır."},
+      {"when": "always", "text": "Üretim kayıpları {musteri} sorumluluğundadır."},
+      {"when": "has_f", "text": "Safety sertifikasının yenilenmesi {musteri} sorumluluğundadır."},
+      {"when": "has_upgrade_pkgs", "text": "Upgrade paketleri için lisans seri numaraları sipariş öncesi {musteri} tarafından paylaşılmalıdır."}
+    ],
+    "out_of_scope": [
+      {"when": "always", "text": "Office vb. yardımcı yazılımların kurulumu."},
+      {"when": "always", "text": "Yeni network ve kablolama."},
+      {"when": "always", "text": "Yeni 3rd party haberleşme eklenmesi."},
+      {"when": "always", "text": "Mevcut yazılım hatalarının ve safety eksikliklerinin giderilmesi."},
+      {"when": "always", "text": "Saha kablolama ve montaj işleri."},
+      {"when": "always", "text": "Test giderleri."}
+    ]
+  }
+}

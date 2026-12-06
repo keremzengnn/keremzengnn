@@ -14,9 +14,10 @@ import sys
 from pathlib import Path
 
 KEYS = ("author", "department", "template", "released", "out_root", "target", "kb_db", "last_source_dir",
-        "customer")
+        "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_saat")
+DICT_KEYS = ("fiyatlama_saat",)          # değeri nesne olan ayarlar ({aktivite_id: {"sabit": x, "AS_basina": y, ...}})
 TEAM_FILE = "pcs7_analyzer_ayarlar.json"
-_PATH_KEYS = ("template", "released", "out_root", "kb_db")
+_PATH_KEYS = ("template", "released", "out_root", "kb_db", "fiyatlama_sablon")
 
 
 def settings_path() -> Path:
@@ -43,7 +44,9 @@ def team_file() -> Path | None:
 def _read(p: Path) -> dict:
     try:
         d = json.loads(p.read_text(encoding="utf-8-sig"))
-        return {k: v for k, v in d.items() if k in KEYS and isinstance(v, str)} if isinstance(d, dict) else {}
+        if not isinstance(d, dict):
+            return {}
+        return {k: v for k, v in d.items() if k in KEYS and isinstance(v, dict if k in DICT_KEYS else str)}
     except (OSError, ValueError):
         return {}
 
@@ -76,7 +79,8 @@ def save(values: dict) -> None:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         cur = load_user()
-        cur.update({k: str(v) for k, v in values.items() if k in KEYS and v is not None})
+        cur.update({k: (v if k in DICT_KEYS and isinstance(v, dict) else str(v))
+                    for k, v in values.items() if k in KEYS and v is not None})
         p.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError:
         pass
