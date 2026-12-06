@@ -58,15 +58,19 @@ def test_non_redundant_server_counts_one():
     assert inp.counts["os_server"] == 1
 
 
-def test_ph_is_v8_to_v91_gap_row_has_no_invented_mlfb(an):
-    assert not licenses.packages_for(licenses.Step("V8.x", "V9.1"), "PH / IS")     # katalog verisinde yok
+def test_ph_is_v8_to_v91_uses_lower_catalog_package(an):
+    assert not licenses.packages_for(licenses.Step("V8.x", "V9.1"), "PH / IS")     # tam kademe katalogda yok
     man = ManualInputs(existing_licenses={"ph_is": {"qty": 1, "version": "V8.1"}})
     v = licenses.build_view(dataclasses.replace(an, pcs7_family="V8.1", manual=man))
-    gap = [r for r in v.rows if r[2] == "PH / IS" and r[0] == "V8.x → V9.1"]
-    assert len(gap) == 1
-    assert gap[0][4] == licenses.NO_MLFB and gap[0][5] == licenses.NO_MLFB and gap[0][6] == "kaynak gerekli"
-    assert any(r[2] == "PH / IS" and r[0] == "V9.x → V10.0" and r[4] for r in v.rows)   # V10 kademesinde gerçek MLFB var
-    assert "PH / IS upgrade paketi" in dict(v.confirm)
+    step = [r for r in v.rows if r[2] == "PH / IS" and r[0] == "V8.x → V9.1"]
+    assert step and all("V8.x to V9.0" in r[1] for r in step)                       # V8.x -> V9.0 paketi
+    assert any(r[4] == "6ES7652-7AX58-2YE0" for r in step)
+    assert any(r[2] == "PH / IS" and r[0] == "V9.x → V10.0" and r[4] for r in v.rows)
+    assert "PH / IS upgrade paketi" not in dict(v.confirm)                          # boşluk teyidi kalktı
+
+
+def test_step_without_any_lower_package_yields_no_row():
+    assert not [r for r in licenses._step_rows(licenses.Step("V7.x", "V8.2")) if r.station_type == "PH / IS"]
 
 
 def test_ph_is_gap_row_absent_without_ph_is(an):

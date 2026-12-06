@@ -127,6 +127,25 @@ def packages_for(step: Step, station_type: str | None = None) -> list[Row]:
     return out
 
 
+def _vkey(v: str) -> tuple[int, int]:
+    m = re.match(r"\s*V(\d+)\.(\d+|x)", v or "")
+    return (int(m.group(1)), int(m.group(2)) if m.group(2).isdigit() else 0) if m else (0, 0)
+
+
+def _step_rows(step: Step) -> list[Row]:
+    """Kademe için katalog satırları. Bir istasyon tipinde tam kademe paketi yoksa (ör. PH / IS V8.x -> V9.1), aynı from_version'dan
+    daha düşük bir to_version'a giden en yüksek katalog paketi kullanılır (V8.x -> V9.0; sonraki V9.x -> V10.0 paketi V9.0'ı kapsar).
+    Hiçbiri yoksa o istasyon tipi için satır çıkmaz (adet / paket 'belirlenmedi'); MLFB uydurulmaz."""
+    rows = packages_for(step)
+    have = {r.station_type for r in rows}
+    lower = [r for r in _rows() if _from_match(step.from_v, r.from_version) and _vkey(r.to_version) < _vkey(step.to_v)
+             and r.station_type not in have]
+    best: dict[str, tuple[int, int]] = {}
+    for r in lower:
+        best[r.station_type] = max(best.get(r.station_type, (0, 0)), _vkey(r.to_version))
+    return rows + [r for r in lower if _vkey(r.to_version) == best[r.station_type]]
+
+
 def _count_key(row: Row) -> str:
     if row.station_type == "PH / IS" and row.package.startswith("SIMATIC PCS 7 IS "):
         return "is_only"
@@ -140,7 +159,7 @@ def quote_lines(chain: list[Step], counts: dict[str, int | None] | None = None) 
     out: list[QuoteLine] = []
     for step in chain:
         by_pkg: dict[str, QuoteLine] = {}
-        for r in packages_for(step):
+        for r in _step_rows(step):
             if "ASIA" in r.package:
                 continue
             ql = by_pkg.get(r.package)
@@ -423,9 +442,6 @@ def po_text(an, key: str) -> str:
     b = po_from_backup(an).get(key)
     return b["text"] if b else "veri yok, manuel giriş"
 NO_EXISTING = "Mevcut lisans girilmedi"
-NO_MLFB = "MLFB listede yok"
-PH_IS_GAP_PACKAGE = "PH / IS upgrade paketi {f} → {t} (katalog verisinde yok)"
-PH_IS_GAP_SOURCE = "kaynak gerekli"
 
 
 @dataclass
@@ -460,7 +476,6 @@ def build_view(an) -> LicenseView:
     rows: list[list] = []
     used: set[str] = set()
     unknown_qty: list[str] = []
-    gap_steps: list[str] = []
     lm_used = any(a == "Logic Matrix" and b.startswith("var") for a, b, _ in inp.flags)
     # Projede bulunan istasyon tipleri adet bilinmese de listelenir (adet: "belirlenmedi"; tahmin yok).
     always = {"es"} | ({"os_server", "os_client"} if inp.os_present else set()) | ({"os_single"} if "single" in inp.roles else set())
@@ -484,20 +499,6 @@ def build_view(an) -> LicenseView:
         rows.append([f"{ql.step.from_v} → {ql.step.to_v}", ql.package, ql.station_type,
                      ql.qty if ql.qty is not None else "", ql.mlfbs.get("goods", ""), ql.mlfbs.get("online", ""),
                      ql.step.source, e.text if e is not None else "girilmedi", need])
-    # Katalog CSV'sinde PH / IS paketi olmayan kademe (V8.x -> V9.1): MLFB uydurulmaz, "MLFB listede yok" satırı.
-    ph_e = ex.get("ph_is")
-    if (ph_e is None or ph_e.qty != 0) and (ph_e is not None or qty.get("ph_is")):
-        for step in chain:
-            if packages_for(step, "PH / IS"):
-                continue
-            n = ph_e.qty if ph_e is not None and ph_e.qty is not None else qty.get("ph_is")
-            rows.append([f"{step.from_v} → {step.to_v}", PH_IS_GAP_PACKAGE.format(f=step.from_v, t=step.to_v), "PH / IS",
-                         n if n is not None else "", NO_MLFB, NO_MLFB, PH_IS_GAP_SOURCE,
-                         ph_e.text if ph_e is not None else "girilmedi",
-                         f"{n} (mevcut lisans kadar)" if n is not None else "belirlenmedi"])
-            if n is None:
-                unknown_qty.append("PH / IS")
-            gap_steps.append(f"{step.from_v} → {step.to_v}")
     erows = []
     pkg_keys ={_key_for(r.package, r.station_type) for r in _rows()}
     for key, e in ex.items():
@@ -531,10 +532,6 @@ def build_view(an) -> LicenseView:
     if unknown_qty:
         conf.append(("Lisans adetleri", ", ".join(dict.fromkeys(unknown_qty)) + ": adet belirlenmedi; "
                      "müşteriden alınmalı veya manuel girişe eklenmeli."))
-    if gap_steps:
-        conf.append(("PH / IS upgrade paketi", f"PH / IS {', '.join(gap_steps)}: katalog verisinde (data/license_upgrades_V10.0.csv) "
-                     "bu kademe için paket / MLFB satırı yok, MLFB listede yok; kaynak gerekli (güncel Katalog ST PCS 7 veya "
-                     "Siemens ile teyit)."))
     asp = bk.get("as_rt_po") or {}
     as_proj = " · ".join(f"{p}: {n}" for p, n in asp.get("per_project", ())) if len(asp.get("per_project", ())) > 1 else ""
     return LicenseView(fam or "", chain, note, rows, erows, bool(ex), inp, conf, clean_source((bk.get("os_po") or {}).get("text", "")),
