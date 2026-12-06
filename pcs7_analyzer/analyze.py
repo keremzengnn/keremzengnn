@@ -556,10 +556,12 @@ def _stations_from_tree(src: Source, an: Analysis, project_dirs: list[str], tree
         return
     used: list = []
     stations = hw_view.tree_stations(nodes)
+    rejected: set[str] = set()
     for ts in stations:
         if not hw_view.accepted(ts):
             an.unknown.add("hwtree", ts.project or "-", "donanım ağacı yetersiz doğrulandı: .s7h taramasına düşüldü",
                            "confidence", f"{ts.ratio:.2f}")
+            rejected.add(ts.project)
             continue
         base = f"{ts.project}/" if ts.project else ""
         st = Station(name=ts.name, source=f"{base}hOmSave7/s7hstatx/HOBJECT1.DBF", project=ts.project, kind="hwtree",
@@ -579,6 +581,8 @@ def _stations_from_tree(src: Source, an: Analysis, project_dirs: list[str], tree
         tree_projects.add(ts.project)
         log(f"HW (hOmSave7 ağacı): {st.name}")
     an.hw_tree += used
+    # Reddedilen station'ı olan projede eşlenemeyen .s7h atlanmaz (o station'ın tek kaynağı olabilir)
+    tree_projects -= rejected
     lines = hw_view.confirm_lines([t for t in stations if hw_view.accepted(t)])
     an.open_items += lines
 
@@ -1131,7 +1135,7 @@ def _analyze_software(src: Source, d: DiscoveryResult, an: Analysis) -> None:
     keys = None
     for rel in d.alm_key_files:
         try:
-            one = alm_keys.parse(src.read_bytes(rel), rel)
+            one = alm_keys.parse(src.read_bytes(rel), rel.rsplit("/", 1)[-1])   # çıktıda yalnız dosya adı
         except Exception as e:  # noqa: BLE001
             _unk(an, "alm_keys", rel, f"okunamadı ({type(e).__name__}: {e})")
             continue
@@ -1141,7 +1145,7 @@ def _analyze_software(src: Source, d: DiscoveryResult, an: Analysis) -> None:
             keys.extend(one)
             keys.unknown = sorted(set(keys.unknown) | set(one.unknown))
             keys.warnings += one.warnings
-            keys.source_file += ", " + rel
+            keys.source_file += ", " + one.source_file
     if keys is not None:
         an.alm_licenses = keys
         an.warnings += keys.warnings
