@@ -757,9 +757,7 @@ def prep_list(an: Analysis) -> list[str]:
     ids = {f.check_id for f in verified_view(an).findings}
     feats = {x for b in an.block_folders for x in b.features}
     items = []
-    fam = an.pcs7_family
-    items.append(f"İç prosedür yolu: {fam or '-'} → {' → '.join(staged_path_from(fam))} "
-                 "(manual V7.1 SP4+ → V10.0 SP2 doğrudan geçişe izin veriyor [1, Bölüm 4.3]).")
+    fam = an.pcs7_family          # kademeli yol ÖZET'te ve Excel 'Ozet'te (burada tekrar edilmez)
     if "F-System" in feats:
         items.append("S7 F Systems + F Configuration Pack (F-block'lar var): hedef versiyonla uyumlu sürüm Compatibility Tool'dan "
                      "kontrol edilmeli; HW export F Configuration Pack kurulu PC'den alınmalı.")
@@ -785,8 +783,8 @@ def prep_list(an: Analysis) -> list[str]:
         items.append(f"PC'ler: {DIRECT_UPDATE_RULE} Bu durumda temiz kurulum. {_os_txt}")
     elif (int(m.group(1)), int(m.group(2))) == (9, 1):
         items.append(f"PC'ler: {SP_CHECK_ACTION} {_os_txt}")
-    items.append("License key'ler update öncesi yedeklenmeli; upgrade paketleri 'Lisans' bölümündeki kademelerle "
-                 "[1, Bölüm 4.3]. Software update konfigürasyon değişikliğinden önce tamamlanmalı.")
+    items.append("License key'ler update öncesi yedeklenmeli [1, Bölüm 4.3]. Software update konfigürasyon "
+                 "değişikliğinden önce tamamlanmalı.")
     if an.os_projects:
         items.append("OS design 'WinCC 3D' olmalı (diğer design'lar PCS 7'de onaylı değil) [1, Bölüm 9.6.1]; picture object "
                      "update için @TemplateAPLVer10.PDL / @PCS7TypicalsAPLVer10.PDL + TemplateControl.cfg.")
@@ -810,13 +808,32 @@ def _existing_summary(an: Analysis) -> str:
 LICENSE_ROWS_MAX = 15       # kademe başına tablo satırı (kalanı Excel 'Lisans_Upgrade')
 
 
-def license_section(an: Analysis, doc: list) -> None:
-    """HTML / MD (full): 'Gerekli upgrade lisansları' — kaynak sürüm → V10.0 SP2 kademe zinciri, paketler (fiyatsız)."""
+def license_section(an: Analysis, doc: list, an_all: Analysis | None = None) -> None:
+    """HTML / MD (full): 'Gerekli upgrade lisansları' — teklif ürün listesiyle aynı satırlar (offer.rules, fiyatsız).
+    Teklif girdisi alınamazsa kademe görünümü (kaynak sürüm → V10.0 SP2 kademe zinciri, paketler)."""
     from . import licenses
     v = licenses.build_view(an)
+    offer = offer_rows(an_all or an)
     doc.append(Heading(1, "Gerekli upgrade lisansları"))
-    doc.append(Bullets(licenses.section_lines(v)))
-    if v.rows:
+    lines = licenses.section_lines(v)
+    if offer is not None:
+        # adetler ürün tablosunda, opsiyonlar 'Kullanılan opsiyon / add-on' tablosunda, BATCH / RC / PH müşteri sorularında
+        lines = [x for x in lines if not x.startswith(("**Adetler:**", "**Opsiyon durumu:**"))]
+    doc.append(Bullets(lines))
+    if offer is not None:
+        rows, ids = offer
+        if rows:
+            for grp in dict.fromkeys(r[0] for r in rows):                   # Item Group başına tablo (uzun liste bölünür)
+                part = [(r, i) for r, i in zip(rows, ids) if r[0] == grp]
+                doc.append(Table(OFFER_HEADERS, [r for r, _ in part[:LICENSE_ROWS_MAX]], widths=[22, 20, 6, 52],
+                                 row_ids=[i for _, i in part[:LICENSE_ROWS_MAX]]))
+                if len(part) > LICENSE_ROWS_MAX:
+                    doc.append(Note(_more(len(part) - LICENSE_ROWS_MAX, "Lisans_Upgrade", "kalem")))
+            doc.append(Note("Teklif taslağının ürün listesiyle aynı satırlar. Kademe detayı (goods / online MLFB, mevcut "
+                            "lisans): Excel 'Lisans_Upgrade'."))
+        else:
+            doc.append(Para("Teklif ürün listesinde kalem yok."))
+    elif v.rows:
         cols = ["Paket", "İstasyon tipi", "Adet", "MLFB goods", "MLFB online", "Kaynak", "Mevcut lisans", "Gereken"]
         for step in dict.fromkeys(r[0] for r in v.rows):                      # kademe başına tablo (uzun liste bölünür)
             part = [[str(c) if c != "" else "-" for c in r[1:]] for r in v.rows if r[0] == step]
@@ -948,17 +965,10 @@ def architecture_items(an: Analysis) -> list[str]:
         n = sum(1 for b in an.as_folders if b.counts)
         if n:
             items.append(f"**AS:** {n} dolu block klasörü (HW Config okunamadı, H / H olmayan ayrımı yok).")
-    es_any = any(o.in_es for o in an.os_projects)
-    ops = [o for o in an.os_projects if o.in_es or not es_any]
-    if ops:
-        cnt = Counter(o.role for o in ops)
-        srv, stb = cnt.get("server", 0), cnt.get("standby", 0)
-        if srv or stb:
-            items.append(f"**OS server:** {srv + stb}" + (f" (redundant: {stb} standby)" if stb else "") + ".")
-        if cnt.get("client", 0):
-            items.append(f"**OS client:** {cnt['client']}.")
-        if cnt.get("es", 0) or es_any:
-            items.append(f"**ES:** {max(cnt.get('es', 0), 1)}.")
+    from .readiness import analysis_station_counts, station_counts_text
+    st_txt = station_counts_text(analysis_station_counts(an)) if an.os_projects else ""
+    if st_txt:
+        items.append(f"**İstasyonlar:** {st_txt}.")             # envanter 'Mevcut durum' ile aynı satır
     from . import netpro_view
     subnets = sum(len(getattr(s, "subnets", []) or []) for _, s in netpro_view._structures(getattr(an, "net_structure", None)))
     if subnets:
@@ -966,8 +976,7 @@ def architecture_items(an: Analysis) -> list[str]:
     rs = getattr(an, "required_setups", None) or []
     named = [r for r in rs if r.setup_id != "unknown_author"]
     if named:
-        items.append(f"**Setup / add-on:** {len(named)} gerekli (kurulu eşleşen: "
-                     f"{sum(1 for r in named if r.installed.startswith('Evet'))}); liste aşağıda.")
+        items.append(f"**Opsiyon / add-on:** {len(named)} kullanılıyor; liste aşağıda.")
     return items[:ARCH_MAX]
 
 
@@ -983,13 +992,87 @@ def project_line(an: Analysis) -> str:
     return f"**Proje:** {pc.label} ({'; '.join(pc.reasons)})."
 
 
-SETUP_HEADERS = ["Setup / add-on", "Neden", "Kurulu mu"]
+OPTIONS_HEADING = "Kullanılan opsiyon / add-on"
+SETUP_HEADERS = ["Ürün", "Mevcut sürüm", "Gerekli kalem", "Adet"]
+OFFER_HEADERS = ["Item Group", "MLFB", "Adet", "Ürün"]
+# required_setups id -> teklif kalemi açıklamasında aranan anahtar (offer.rules items[].desc); block library adı -> sürüm
+_SETUP_OFFER_KEYS = {"industry": ("industry library",), "logic_matrix": ("logic matrix",), "f_systems": ("f systems",),
+                     "sfc": ("sfc visualization",), "pdm": ("pdm",), "opc": ("openpcs",), "safety_matrix": ("safety matrix",)}
+_SETUP_LIB = {"apl": "APL", "basis": "Basis Library", "industry": "PCS 7 Industry Library", "logic_matrix": "Logic Matrix",
+              "f_systems": "S7 F Systems Failsafe Blocks"}
+_OFFER_CACHE: dict = {}
+
+
+def offer_inputs(an: Analysis):
+    """Teklif girdileri (offer.rules.build_offer_inputs; teklif taslağı ile aynı ayar ve kalemler). Tek kaynak: rapor ve
+    Excel lisans / opsiyon tabloları buradan beslenir. Import / çalışma hatasında None (eski lisans görünümü, çökme yok)."""
+    key = (id(an), id(getattr(an, "manual", None)), getattr(an, "pcs7_family", None), len(getattr(an, "findings", None) or []))
+    hit = _OFFER_CACHE.get("v")
+    if hit is not None and hit[0] == key and hit[1] is an:
+        return hit[2]
+    try:
+        from . import settings
+        from .offer.rules import build_offer_inputs
+        oi = build_offer_inputs(an, settings.load(), None)
+        list(oi.items)
+    except Exception as e:  # noqa: BLE001 - teklif paketi hatası raporu engellemez
+        oi = None
+        unk = getattr(an, "unknown", None)
+        if unk is not None:
+            unk.add("offer", "-", f"teklif girdileri alınamadı, lisans bölümü kademe görünümünde ({type(e).__name__}: {e})")
+    _OFFER_CACHE["v"] = (key, an, oi)
+    return oi
+
+
+def offer_rows(an: Analysis) -> tuple[list[list[str]], list[list[str]]] | None:
+    """Teklif ürün listesi satırları [Item Group, MLFB, Adet, Ürün] + satır Finding ID'leri; teklif girdisi yoksa None."""
+    oi = offer_inputs(an)
+    if oi is None:
+        return None
+    rows, ids, hw = [], [], []
+    for p in oi.items:
+        if p.kind == "HW değişimi" and not p.mlfb:          # halefsiz modüller tek satır: liste 'Hardware uyumluluk'ta
+            hw.append(p)
+            continue
+        rows.append([p.item_group or "-", p.mlfb or "-", str(p.qty) if p.qty is not None else "-", p.desc])
+        ids.append(list(p.finding_ids))
+    if hw:
+        qty = "-" if any(p.qty is None for p in hw) else str(sum(p.qty for p in hw))
+        rows.append([hw[0].item_group or "-", "-", qty, f"{len(hw)} modül tipi için halef belirlenemedi (liste: Hardware "
+                                                        "uyumluluk, Excel 'HW_Moduller')"])
+        ids.append(sorted({f for p in hw for f in p.finding_ids}))
+    return rows, ids
+
+
+def _setup_version(an: Analysis, r) -> str:
+    """Mevcut sürüm: block klasörlerindeki author sürümleri (V..); yoksa Installed Software'deki kurulu sürüm."""
+    lib = _SETUP_LIB.get(r.setup_id)
+    vs = sorted({author_version(a) or a for b in an.as_folders if b.counts for a in b.libraries.get(lib, {})} if lib else set())
+    vs = sorted((v for v in vs if re.match(r"V\d", v)), key=lambda v: [int(x) for x in re.findall(r"\d+", v)])
+    if vs:
+        return "/".join(vs)
+    m = re.match(r"Evet\s*\((.+)\)", r.installed or "")
+    return m.group(1) if m else "-"
 
 
 def required_setup_rows(an: Analysis, full: bool = True) -> list[list[str]]:
-    rows = [[r.name, r.reason, r.installed] for r in getattr(an, "required_setups", None) or []]
-    if not full:
-        rows = [[a, _wcap(b, 18), c] for a, b, c in rows]
+    """'Kullanılan opsiyon / add-on': [Ürün, Mevcut sürüm, Gerekli kalem, Adet] (required_setups + teklif kalemleri)."""
+    oi = offer_inputs(an)
+    items = list(oi.items) if oi is not None else []
+    other = " ".join(str(x[2]) for x in getattr(oi, "other_costs", []) or []).lower() if oi is not None else ""
+    rows = []
+    for r in getattr(an, "required_setups", None) or []:
+        keys = _SETUP_OFFER_KEYS.get(r.setup_id, ())
+        hit = [p for p in items if keys and not (p.item_group or "").startswith("Lisans upgrade")      # istasyon paketleri değil
+               and any(k in (p.desc or "").lower() for k in keys)]
+        if hit:
+            need = "; ".join(f"{p.desc} ({p.mlfb})" if p.mlfb else p.desc for p in hit)
+            qty = "-" if any(p.qty is None for p in hit) else str(sum(p.qty for p in hit))
+        elif r.setup_id == "modbus" and "modbus" in other:
+            need, qty = "Diğer Maliyetler: lisans gereksinimi", "-"
+        else:
+            need, qty = ("teklifte ayrı kalem yok" if oi is not None and r.setup_id != "unknown_author" else "-"), "-"
+        rows.append([r.name, _setup_version(an, r), need if full else _wcap(need, 14), qty])
     return rows
 
 
@@ -1056,10 +1139,10 @@ def build_document(an: Analysis, full: bool = True) -> list:
     sw = _software_rows(an, full)
     if sw:
         doc.append(Table(["AS", "Library / opsiyon", "Custom block'lar"], sw, cap("Yazılım içeriği"), widths=[10, 45, 45]))
-    srows = required_setup_rows(an, full)
+    srows = required_setup_rows(an_all, full)                                # teklif kalemleri tüm bulgularla (teklifle aynı)
     if srows:
-        doc.append(Heading(1, "Gerekli setup ve add-on'lar"))
-        doc.append(Table(SETUP_HEADERS, srows, widths=[30, 52, 18]))        # numarasız (Tablo 1-6 numaralandırması bozulmasın)
+        doc.append(Heading(1, OPTIONS_HEADING))
+        doc.append(Table(SETUP_HEADERS, srows, widths=[30, 16, 42, 12]))    # numarasız (Tablo 1-6 numaralandırması bozulmasın)
 
     # ---------------- RİSKLER ----------------
     doc.append(Topline("RİSKLER"))
@@ -1094,7 +1177,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
         doc.append(Bullets(prep_list(an)))
         _netpro_section(an, doc)
         _wincc_conn_section(an, doc)
-        license_section(an, doc)
+        license_section(an, doc, an_all)
         _open_section(an, doc)
         _readiness_section(an, doc)
         if an.diag is not None:

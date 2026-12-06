@@ -26,8 +26,9 @@ from . import confirm
 from .model import Confidence, Severity
 from .mlfb_info import describe
 from .parsers.subblk import lang_name
-from .report import (REFERENCES, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows, decision,
-                     manual_items, prep_list, quote_rows, tr_upper, unique_stations, _mlfb_text, os_role_note)
+from .report import (REFERENCES, SETUP_HEADERS, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows,
+                     decision, manual_items, offer_inputs, prep_list, quote_rows, required_setup_rows, tr_upper,
+                     unique_stations, _mlfb_text, os_role_note)
 from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
@@ -288,11 +289,12 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                  widths=[10, 28, 12, 10, 8, 9, 80, 22])
 
     # ---------------- 5b Setup_Addon ----------------
-    rows = [["Setup / add-on", "Neden", "Kurulu mu", "Kaynak", "Tür"]]
-    for r in an.required_setups:
-        rows.append([r.name, r.reason, r.installed, r.source, "Tanınmayan add-on" if r.setup_id == "unknown_author" else "Gerekli"])
-    _no_data(rows, "block / HW / OS izinden gerekli setup veya add-on tespit edilmedi")
-    wb.add_sheet("Setup_Addon", rows, header_rows={0}, filter_row=0, freeze=1, widths=[34, 70, 30, 50, 18])
+    # rapor 'Kullanılan opsiyon / add-on' tablosuyla aynı ilk 4 sütun (required_setup_rows) + detay
+    rows = [list(SETUP_HEADERS) + ["Neden", "Kurulu mu", "Kaynak", "Tür"]]
+    for r, base in zip(an.required_setups, required_setup_rows(an)):
+        rows.append(base + [r.reason, r.installed, r.source, "Tanınmayan add-on" if r.setup_id == "unknown_author" else "Kullanılan"])
+    _no_data(rows, "block / HW / OS izinden kullanılan opsiyon veya add-on tespit edilmedi")
+    wb.add_sheet("Setup_Addon", rows, header_rows={0}, filter_row=0, freeze=1, widths=[34, 14, 50, 7, 60, 24, 50, 18])
 
     # ---------------- 6 OS_WinCC ----------------
     rows = [[Cell("A) OS projeleri", "section")], ["MP", "OS projesi", "Rol", "Rol notu", "Yer", "Client grubu", "Dosya", "Custom picture",
@@ -408,8 +410,19 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     # Lisans_Upgrade: kademe zinciri x paket (fiyatsız), mevcut lisans girildiyse karşılığı + gereken
     from . import licenses as _lic
     lv = _lic.build_view(an)
-    rows = [list(_lic.COLUMNS)]
-    hdr_rows = {0}
+    rows, hdr_rows = [], set()
+    oi = offer_inputs(an)
+    if oi is not None:            # teklif ürün listesiyle aynı satırlar (tek kaynak: offer.rules); kademe tablosu detay
+        rows.append([Cell("Teklif ürün listesi (teklif taslağı ile aynı satırlar)", "bold")])
+        hdr_rows.add(len(rows))
+        rows.append(["Item Group", "Ürün", "MLFB", "Adet", "Finding ID"])
+        rows += [[p.item_group, p.desc, p.mlfb, p.qty if p.qty is not None else "", ", ".join(p.finding_ids)] for p in oi.items]
+        if not oi.items:
+            rows.append([Cell("Veri yok: teklif ürün listesinde kalem yok", "gray")])
+        rows.append([])
+        rows.append([Cell("Kademe detayı", "bold")])
+    hdr_rows.add(len(rows))
+    rows.append(list(_lic.COLUMNS))
     rows += [[Cell(c) if c != "" else "" for c in r] for r in lv.rows]
     if not lv.rows:
         rows.append([Cell(f"Veri yok: {lv.family or 'sürüm bilinmiyor'}: {lv.note or 'upgrade paketi yok'}", "gray")])
@@ -424,7 +437,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows.append([])
     rows += [[n] for n in _lic.section_lines(lv)[2:]]
     wb.add_sheet("Lisans_Upgrade", rows, header_rows=hdr_rows, freeze=1,
-                 widths=[14, 62, 26, 7, 22, 22, 40, 18, 30])
+                 widths=[24, 62, 26, 7, 22, 22, 40, 18, 30])
     from .readiness import FINDINGS_COLUMNS
     keep = [i for i, c in enumerate(FINDINGS_COLUMNS) if c != "Güven"]       # güven etiketi kullanıcı sayfasında yok
     rows = [[FINDINGS_COLUMNS[i] for i in keep]]

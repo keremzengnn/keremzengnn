@@ -34,6 +34,48 @@ def unverified_findings(an) -> list:
     return [f for f in an.findings if not f.verified]
 
 
+STATION_KEYS = (("es", "ES"), ("server", "Server"), ("standby", "Standby"), ("single", "Single"), ("client", "Client"),
+                ("h_os_pc", "H-AS'e bağlı OS PC"))
+
+
+def station_counts_text(c: dict) -> str:
+    """Tek satır istasyon sayıları ('ES 1 · Server 2 (redundant) · Standby 1 · Client 5 · H-AS'e bağlı OS PC 3');
+    sıfır / bilinmeyen kalem yazılmaz. Rapor (Mevcut mimari) ve envanter (Mevcut durum) aynı biçimi kullanır."""
+    parts = []
+    for k, label in STATION_KEYS:
+        n = c.get(k) or 0
+        if n:
+            parts.append(f"{label} {n}" + (" (redundant)" if k == "server" and c.get("standby") else ""))
+    return " · ".join(parts)
+
+
+def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = False) -> dict:
+    """Rol sayılarından istasyon sayıları. 'server (arşiv var)' = server; OS projeleri ES (.s7p) içindeyse ES en az 1;
+    H-AS'e bağlı OS PC = H-system varsa server + standby + single (teklif kuralıyla aynı)."""
+    r = Counter()
+    for role, n in dict(roles).items():
+        r["server" if str(role).startswith("server") else str(role)] += n
+    out = {k: r.get(k, 0) for k, _ in STATION_KEYS if k != "h_os_pc"}
+    if es_present:
+        out["es"] = max(out["es"], 1)
+    out["h_os_pc"] = (out["server"] + out["standby"] + out["single"]) if h_system else 0
+    return out
+
+
+def analysis_station_counts(an) -> dict:
+    """Analysis -> station_counts (ES içindeki OS projeleri; sadece-OS girdide hepsi; library / referans hariç)."""
+    es_any = any(o.in_es for o in an.os_projects)
+    roles = Counter(o.role for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference"))
+    h = any(getattr(s, "h_sync", 0) or any(is_h_cpu(o, n) for o, _, n in s.cpus) for s in an.stations)
+    return station_counts(roles, h, es_any)
+
+
+def is_h_cpu(mlfb: str, name: str = "") -> bool:
+    """H CPU: MLFB / adda '-<rakam>H' (410-5H, 414-4H, 417-4H). Teklif kuralıyla aynı kalıp."""
+    import re
+    return any(re.search(r"-\dH", (x or "").replace(" ", "").upper()) for x in (mlfb, name))
+
+
 def _ex(items, n=2) -> str:
     items = list(items)
     if not items:

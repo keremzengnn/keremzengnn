@@ -64,6 +64,10 @@ def test_current_state_compact(inv_out):
     assert sum(1 for r in rows if r[0] == "Yazılım") == 2
     assert [r[1] for r in rows if r[0] == "Hardware"] == ["AS01", "AS02"]      # station başına tek satır
     assert all(r[0] != "OS" or r[1] for r in rows)
+    st = [r[2] for r in rows if r[1] == "İstasyon sayıları"]                   # rapor 'Mevcut mimari' ile aynı biçim
+    assert len(st) == 1 and st[0].startswith("ES 1 · ") and " 0" not in st[0]
+    opt = [r[2] for r in rows if r[1] == "Kullanılan opsiyon / add-on"]
+    assert len(opt) == 1 and "Advanced Process Library (APL)" in opt[0] and "analiz raporu" in opt[0]
 
 
 def test_hardware_without_export_has_no_scan_rows_but_confirm_item(tmp_path):

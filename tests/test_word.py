@@ -96,8 +96,8 @@ def test_body_structure(docx):
     pos = [d.index(x) for x in order]
     assert pos == sorted(pos)
     assert "Teklif öncesi" not in d and "Ek A" not in d and "hazırlık listesi" not in d   # Word = müşteri raporu
-    assert d.count("<w:tbl>") == 8            # + numarasız 'Gerekli setup ve add-on'lar' tablosu
-    assert "Mevcut mimari" in d and "Gerekli setup ve add-on" in d
+    assert d.count("<w:tbl>") == 8            # + numarasız 'Kullanılan opsiyon / add-on' tablosu
+    assert "Mevcut mimari" in d and "Kullanılan opsiyon / add-on" in d
     assert 'w:val="Topline"' in d and 'w:val="berschrift1"' in d and 'w:val="TableHead"' in d
 
 

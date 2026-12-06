@@ -1143,6 +1143,18 @@ def _installed_rows(inv: Inventory, rows: list[list]) -> None:
                         + ": kurulu STEP 7 / CFC / SFC / WinCC / PCS 7 sürümü ve mevcut lisanslar müşteriden istenmeli", "Mevcut durum")
 
 
+def _station_counts_line(inv: Inventory, stale: set) -> str:
+    """'ES 1 · Server 2 (redundant) · Standby 1 · Client 5 · H-AS'e bağlı OS PC 3' (analiz raporu 'Mevcut mimari' ile aynı
+    biçim: readiness.station_counts_text). ES içindeki OS projeleri (yoksa hepsi); rolü belirlenemeyen sayılmaz."""
+    from .readiness import is_h_cpu, station_counts, station_counts_text
+    rows = [(o, role, yer) for o, role, yer in inv.os_rows if o.project not in stale and role not in ("", "library", "reference")]
+    es_any = any(yer == "ES" for _o, _r, yer in rows)
+    roles = Counter(role for _o, role, yer in rows if yer == "ES" or not es_any)
+    h = any(k[0] == "CPU" and is_h_cpu(k[1], k[2]) for st in inv.hw_stations for k in st["items"]) or any(
+        t.h_sync or any(is_h_cpu(o, n) for o, _fw, n in t.cpus) for t in inv.hw_tree_stations if t.project not in stale)
+    return station_counts_text(station_counts(roles, h, es_any)) if roles or es_any else ""
+
+
 def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     """Tek bakışta mevcut durum (≤ ~30 satır): genel, yazılım, library, hardware (station başına 1 satır), OS, not."""
     from .analyze import STEP7_TO_PCS7, WINCC_TO_PCS7, author_version
@@ -1163,6 +1175,9 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                  f"{len(d.block_folders)} block klasörü ({n_empty} boş), {len(d.os_projects)} OS projesi, "
                  + (f"{len(d.cfg_exports)} HW Config export" if d.cfg_exports or not inv.hw_tree_stations
                     else f"HW backup'tan okundu ({len(inv.hw_tree_stations)} station)")])
+    st_txt = _station_counts_line(inv, stale)
+    if st_txt:
+        rows.append(["Genel", "İstasyon sayıları", st_txt])
 
     # 1) Yazılım: PCS 7 / STEP 7 / WinCC — her biri tek satır
     s7: dict = defaultdict(list)
@@ -1239,15 +1254,16 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         rows.append(["Library", "Custom FB", f"{nc} FB integratör author'lu ({per(custom['custom']) or '-'}); "
                      + (f"{nu} FB tanınmayan author'lu ({per(custom['unknown'])}); " if nu else "") + f"{nh} FB "
                      f"header'sız ({per(custom['headerless']) or '-'}) -> 'Özel bloklar'"])
-    # Gerekli setup / add-on: tek satır (library author'larından; data/required_setups.json, analiz raporundaki 'Setup_Addon' ile aynı eşleme)
+    # Kullanılan opsiyon / add-on: tek satır (library author'larından; data/required_setups.json, analiz raporuyla aynı eşleme)
     from .analyze import _load_required_setups
     lib_names = {lib for info, bf in inv.block_data if info.project not in stale for lib in library_summary(bf)}
     feature_lib = {"Modbus TCP / Siemens add-on": "Siemens add-on (ör. Modbus TCP)", "F-System": "S7 F Systems Failsafe Blocks",
                    "SFC": "SFC system"}
-    need = [r["name"] for r in _load_required_setups()
+    need = [r["name"] for r in _load_required_setups()          # sürümler yukarıdaki Library satırlarında (tekrar yok)
             if (r.get("library") or feature_lib.get(r.get("feature", ""))) in lib_names]
-    if need:
-        rows.append(["Library", "Gerekli setup / add-on", f"{len(need)}: {', '.join(need)} -> analiz raporu 'Setup_Addon'"])
+    if need:   # analiz raporu 'Kullanılan opsiyon / add-on' ile aynı ürün adları (gerekli kalem / adet orada)
+        rows.append(["Library", "Kullanılan opsiyon / add-on", f"{len(need)}: {', '.join(need)} -> gerekli kalem ve adet: "
+                     "analiz raporu 'Kullanılan opsiyon / add-on'"])
     special = getattr(inv, "special_blocks", None) or []
     if special:
         cats = Counter(str(r[2]) if len(r) > 2 else "-" for r in special)
