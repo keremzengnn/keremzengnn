@@ -79,8 +79,13 @@ def write_inventory_summary(inv, out_dir: Path) -> Path | None:
         except (StopIteration, AttributeError):
             pass
         fa = getattr(inv, "folder_as", {}) or {}
-        quality = {"hw_sure": 0, "hw_total": 0, "folders_sure": sum(1 for v in fa.values() if "ÇIKARIM" not in str(v)),
-                   "folders_total": len(fa), "confirm": len(getattr(inv, "confirm", []) or []),
+        # analizle aynı tanım: yalnız block sayısı (counts) dolu klasörler; boş klasörler paydadan hariç
+        paths = [getattr(i, "path", None) for i, bf in (getattr(inv, "block_data", []) or []) if getattr(bf, "counts", None)]
+        if not paths and not getattr(inv, "block_data", None):
+            paths = list(fa)
+        quality = {"hw_sure": 0, "hw_total": 0,
+                   "folders_sure": sum(1 for p in paths if p in fa and "ÇIKARIM" not in str(fa[p])),
+                   "folders_total": len(paths), "confirm": len(getattr(inv, "confirm", []) or []),
                    "warnings": len(getattr(inv, "warnings", []) or [])}
         data = {"source": str(getattr(inv, "source", "")), "created": str(getattr(inv, "created", "")),
                 "quality": quality,

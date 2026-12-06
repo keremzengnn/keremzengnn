@@ -912,9 +912,9 @@ def _readiness_section(an: Analysis, doc: list) -> None:
     ok = [r[0] for r in cov if r not in gaps]
     doc.append(Heading(1, "Backup içeriği ve yeterlilik", fold=True))
     doc.append(Para(f"**Var ({len(ok)}/{len(cov)}):** {', '.join(ok) or '-'}. Eksik / kısmi olanlar ve analize etkisi "
-                    "aşağıda; kanıtlarla tam liste Excel 'Backup_Yeterlilik'."))
+                    "aşağıda; ayrıntılı liste Excel 'Backup_Yeterlilik'."))
     if gaps:
-        doc.append(Table(["Kontrol", "Durum", "Kanıt", "Analize etkisi"], gaps, "Backup yeterliliği",
+        doc.append(Table(["Kontrol", "Durum", "Kaynak", "Analize etkisi"], gaps, "Backup yeterliliği",
                          badge_cols=[1], widths=[24, 10, 30, 36]))
     doc.append(Heading(1, "Teklif için girdiler", fold=True))
     doc.append(Para("Sayılar backup'tan; süre / fiyat üretilmez. 'VERİ YOK' satırları müşteriden istenmeli."))
@@ -1364,5 +1364,15 @@ def _jsonable(o):
     return o
 
 
+def _clean_json(o):
+    """Kullanıcıya görünen JSON: HW eşleşme durumundaki 'teyit edilmeli' eki atılır (dahili model değişmez)."""
+    if isinstance(o, dict):
+        return {k: (_clean_status(v) if k == "status" and isinstance(v, str) and "teyit" in v else _clean_json(v))
+                for k, v in o.items()}
+    if isinstance(o, list):
+        return [_clean_json(v) for v in o]
+    return o
+
+
 def render_json(an: Analysis) -> str:
-    return json.dumps(_jsonable(an), ensure_ascii=False, indent=2, default=str)
+    return json.dumps(_clean_json(_jsonable(an)), ensure_ascii=False, indent=2, default=str)

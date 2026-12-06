@@ -50,8 +50,8 @@ def test_folders_compact(inv):
     as02 = next(r for r in sh.rows if r[0] == "AS02")
     assert "F-System 4" in as02[4]
     assert "Custom 0 · şifreli-Siemens dışı 0 · tanınmayan author 0" in as02[4]     # risk kategorileri hep görünür
-    # demo'da çapraz kontrol (KANIT) yok: eşleme ana sayfada değil, teyit listesinde
-    assert as02[1] == "-" and "DEMO_MP/AS02/ombstx/offline/0000000A" not in inv.folder_as
+    # AS02: çapraz kontrol (HW export station adı / symbol table) geçti -> doğrulanmış (analizle aynı mantık)
+    assert as02[1].startswith("AS02 (S7 program AS02_Prog") and "DEMO_MP/AS02/ombstx/offline/0000000A" in inv.folder_as
     assert any(c.topic == "Block klasörü ↔ AS" for c in inv.confirm)
 
 

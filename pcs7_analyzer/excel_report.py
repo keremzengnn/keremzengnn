@@ -322,7 +322,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows.append([])
     rows.append([Cell("D) SFC / Logic Matrix", "section")])
     headers.add(len(rows))
-    rows.append(["Konu", "Kapsam", "Durum / kanıt"])
+    rows.append(["Konu", "Kapsam", "Durum / kaynak"])
     for o in an.os_projects:
         s = o.sfc or {}
         if s.get("present") and o.in_es:
@@ -334,7 +334,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     for asl, st in an.lm_status.items():
         rows.append(["Logic Matrix", asl, f"{st['status']} (LM block tipi {st['blocks']}, instance {st['instances']}, "
                                           f"WinCC LM referansı {st['wincc']})"])
-    rows.append(["Not", "", "@pg_@sfc_rts*.pdl ve @PG_LM_* faceplate'leri her OS'te standart gelir: kullanım kanıtı değildir."])
+    rows.append(["Not", "", "@pg_@sfc_rts*.pdl ve @PG_LM_* faceplate'leri her OS'te standart gelir: kullanım göstergesi değildir."])
     wb.add_sheet("OS_WinCC", rows, header_rows=headers, freeze=0)
 
     # ---------------- 7 ENG_SRV1_Farklar ----------------
@@ -359,7 +359,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     # ---------------- 9-11 Readiness ----------------
     from .readiness import findings_rows
     sty = {"Var": "green", "Kısmen": "yellow", "Yok": "yellow", "VERİ YOK": "red"}
-    rows = [["Kontrol", "Durum", "Kanıt", "Analize etkisi"]]
+    rows = [["Kontrol", "Durum", "Kaynak", "Analize etkisi"]]
     rows += [[Cell(r[0]), Cell(r[1], sty.get(r[1], "")), Cell(r[2]), Cell(r[3])] for r in coverage_rows(an)[0]]
     _no_data(rows, "backup kapsamı değerlendirilemedi")
     wb.add_sheet("Backup_Yeterlilik", rows, header_rows={0}, freeze=1, widths=[40, 12, 50, 80])

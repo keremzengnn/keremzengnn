@@ -187,6 +187,7 @@ class BlockFolderResult:
     code_len: dict = field(default_factory=dict)         # {"FC18": 51234, …} derlenmiş kod boyutu (MC5LEN, byte)
     memo_available: bool = False
     fb_numbers: list[int] = field(default_factory=list)
+    block_keys: list = field(default_factory=list)          # [(tip, no)] tüm block'lar (symbol çapraz kontrolü)
     fb_instances: dict = field(default_factory=dict)       # {fb_nr: instance sayısı}
     block_names: list[str] = field(default_factory=list)   # header'daki FB/FC isimleri
     fb_by_name: dict = field(default_factory=dict)          # {isim: FB no}
@@ -572,6 +573,7 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
     bf = parse_subblk(src.materialize(info.dbf), progress=prog)
     res.counts = bf.counts
     res.fb_numbers = sorted(b.number for b in bf.blocks if b.kind == "FB")
+    res.block_keys = sorted({(b.kind, b.number) for b in bf.blocks})
     res.block_names = sorted({b.name for b in bf.blocks if b.name})
     res.fb_by_name = {b.name: b.number for b in bf.blocks if b.kind == "FB" and b.name}
     res.fb_library = {b.number: (b.name, b.library, b.author) for b in bf.blocks if b.kind == "FB"}
@@ -659,12 +661,15 @@ def _map_block_folders(an: Analysis, symtabs: list[tuple[str, dict]]) -> None:
         fbs = set(bfr.fb_numbers)
         link = bm.for_folder(bfr.info.path) if bm else None
         best, score, direct = None, 0.0, False
+        check_note = ""
+        folder_keys = set(getattr(bfr, "block_keys", ()) or ()) or {("FB", n) for n in fbs}
         if link and link.symbol_table:
             hit = next(((rel, syms) for rel, syms in symtabs if rel == link.symbol_table), None)
             if hit:
-                sfb = {n for (t, n) in hit[1] if t == "FB"}
                 best, direct = hit, True
-                score = len(fbs & sfb) / len(fbs | sfb) if (fbs or sfb) else 1.0
+                from .blockmap import symbol_cross_check
+                sc, check_note = symbol_cross_check(link, folder_keys, set(hit[1]), st_names)
+                score = sc if sc is not None else 0.0
         if not direct:
             for rel, syms in symtabs:
                 sfb = {n for (t, n) in syms if t == "FB"}
@@ -674,8 +679,9 @@ def _map_block_folders(an: Analysis, symtabs: list[tuple[str, dict]]) -> None:
                 if j > score:
                     best, score = (rel, syms), j
         if link and link.station_id is not None:
-            from .blockmap import cross_check
-            cross_check(type(bm)(links=[link]), st_names, {link.symbol_table: score} if direct else None)
+            if not direct:
+                from .blockmap import cross_check
+                cross_check(type(bm)(links=[link]), st_names, None)
             bfr.as_label = link.label
             bfr.mapping = (f"ID zinciri: S7 program '{link.program_name}' → CPU '{link.cpu_name}' → station "
                            f"'{link.station_name}'")
@@ -683,7 +689,7 @@ def _map_block_folders(an: Analysis, symtabs: list[tuple[str, dict]]) -> None:
         if best and (direct or score >= 0.5):
             rel, syms = best
             used.add(rel)
-            bfr.symbol_source = (f"{rel} (ID zinciri YLNKLIST; FB seti uyumu {score:.0%})" if direct
+            bfr.symbol_source = (f"{rel} (ID zinciri YLNKLIST; {check_note})" if direct
                                  else f"{rel} (FB seti uyumu {score:.0%})")
             sfb = {n: nm for (t, n), nm in syms.items() if t == "FB"}
             bfr.symbol_only = [f"FB{n} {sfb[n]}" for n in sorted(set(sfb) - fbs)]

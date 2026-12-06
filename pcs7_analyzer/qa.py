@@ -21,7 +21,7 @@ EXCEL_ERRORS = ("#REF!", "#NAME?", "#DIV/0!", "#VALUE!", "#N/A", "#NUM!", "#NULL
 SECRET_PATTERNS = [(re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "IP adresi"),
                    (re.compile(r"(?i)\b(password|passwd|şifre|parola)\s*[:=]\s*\S+"), "şifre")]
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-EXTRA_TEXTS = ("rapor.html", "index.html", "yol_haritasi.html", "yol_haritasi.md", "envanter.html")
+EXTRA_TEXTS = ("rapor.json", "rapor.html", "index.html", "yol_haritasi.html", "yol_haritasi.md", "envanter.html")
 FORBIDDEN_MAX_PER_SOURCE = 8      # bir çıktıdan en fazla bu kadar yasak kalıp satırı raporlanır (kalanı özet)
 
 
@@ -324,13 +324,20 @@ def _plain(raw: str, name: str) -> str:
     return "\n".join(out)
 
 
+# confirm.FORBIDDEN tek tanım; kullanıcı çıktısında ek olarak 'kanıt' etiketi de yasak
+# (findings.json / yapi_tanisi / blockmap_tanisi / unknown.log / log.txt taranmaz: dahili).
+_EXTRA_FORBIDDEN = re.compile(r"kanıt", re.IGNORECASE)
+_JSON_FORBIDDEN = re.compile(r"teyit edilmeli", re.IGNORECASE)     # rapor.json: ham durum eki
+
+
 def qa_forbidden_words(q):
     """Kullanıcı çıktılarında belirsizlik dili yok (confirm.FORBIDDEN); 'Teyit edilecek noktalar' bölümü / sayfası hariç."""
     from .confirm import FORBIDDEN, HEADING, SHEET_ANALYSIS, SHEET_INVENTORY
+    FORBIDDEN_ALL = re.compile(FORBIDDEN.pattern + "|" + _EXTRA_FORBIDDEN.pattern, FORBIDDEN.flags)
 
-    def scan(where: str, text: str):
+    def scan(where: str, text: str, pat=None):
         n = 0
-        for m in FORBIDDEN.finditer(text):
+        for m in (pat or FORBIDDEN_ALL).finditer(text):
             n += 1
             if n <= FORBIDDEN_MAX_PER_SOURCE:
                 s = text[max(0, m.start() - 30):m.end() + 30].replace("\n", " ")
@@ -356,7 +363,10 @@ def qa_forbidden_words(q):
     for name, book in q.xlsx_other.items():
         yield from scan_xlsx(name, book)
     for name, raw in q.texts.items():
-        yield from scan(name, _plain(raw, name))
+        if name == "rapor.json":
+            yield from scan(name, raw, _JSON_FORBIDDEN)
+        else:
+            yield from scan(name, _plain(raw, name))
 
 
 QA_CHECKS = [qa_unreadable,

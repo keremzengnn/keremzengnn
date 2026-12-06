@@ -293,3 +293,17 @@ def test_qa_subcommand_exit_code(demo_out, tmp_path):
     assert main(["qa", str(demo_out)]) == 0
     (tmp_path / "rapor.md").write_text("TODO\n", encoding="utf-8")
     assert main(["qa", str(tmp_path)]) == 1
+
+
+def test_forbidden_kanit_and_json(tmp_path):
+    (tmp_path / "rapor.md").write_text("Durum / kanıt sütunu.\n", encoding="utf-8")
+    (tmp_path / "rapor.json").write_text('{"status": "bulunamadı, teyit edilmeli"}', encoding="utf-8")
+    (tmp_path / "findings.json").write_text('[{"guven": "ÇIKARIM", "status": "x", "kanıt": 1}]', encoding="utf-8")
+    c = checks(tmp_path)
+    where = {i.where for i in c["FORBIDDEN_WORDS"]}
+    assert {"rapor.md", "rapor.json"} <= where and "findings.json" not in where
+
+
+def test_render_json_clean_status():
+    from pcs7_analyzer.report import _clean_json
+    assert _clean_json({"a": [{"status": "bulunamadı, teyit edilmeli"}]}) == {"a": [{"status": "bulunamadı"}]}

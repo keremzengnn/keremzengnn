@@ -105,3 +105,14 @@ def test_three_digit_author_not_shown_as_version():
     unv = set()
     assert _author_ver("AdvLb100", unv) == "AdvLb100" and unv == {"AdvLb100"}
     assert _author_ver("AdvLib91", unv) == "V9.1" and unv == {"AdvLb100"}
+
+
+def test_inventory_verified_folders_match_analysis(tmp_path):
+    """Envanterin doğrulanmış klasör sayısı = analizin KANIT sayısı (aynı çapraz kontrol mantığı)."""
+    from pcs7_analyzer.analyze import analyze
+    proj = build_demo_project(tmp_path / "d")
+    inv = build_inventory(proj)
+    an = analyze(proj)
+    kanit = sum(1 for b in an.block_folders if b.counts and b.mapping_confidence == "high")
+    verified = sum(1 for i, bf in inv.block_data if bf.counts and i.path in inv.folder_as)
+    assert verified == kanit

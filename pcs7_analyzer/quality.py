@@ -16,17 +16,34 @@ def compute(an) -> dict:
         n_confirm = len(collect(an))
     except Exception:  # noqa: BLE001 - kalite özeti raporu durdurmaz
         n_confirm = 0
+    filled = [b for b in folders if is_filled(b)]
+    ob_only = [b for b in filled if is_ob_only(b)]
+    counted = [b for b in filled if not is_ob_only(b)]
     return {"hw_sure": sum(1 for s in stations if s.kind == "cfg"), "hw_total": len(stations),
-            "folders_sure": sum(1 for b in folders if b.mapping_confidence == Confidence.HIGH.value),
-            "folders_total": len(folders), "confirm": n_confirm,
+            "folders_sure": sum(1 for b in counted if b.mapping_confidence == Confidence.HIGH.value),
+            "folders_total": len(counted), "folders_empty": len(folders) - len(filled),
+            "folders_ob_only": len(ob_only), "confirm": n_confirm,
             "warnings": len(getattr(an, "warnings", []) or [])}
+
+
+def is_filled(b) -> bool:
+    """Boş olmayan block klasörü (counts dolu). Boş klasör normaldir, kaliteye sayılmaz."""
+    return any((v or 0) > 0 for v in (getattr(b, "counts", None) or {}).values())
+
+
+def is_ob_only(b) -> bool:
+    """Yalnız OB içeren klasör (FB / FC / DB yok)."""
+    c = getattr(b, "counts", None) or {}
+    return is_filled(b) and all((v or 0) == 0 for k, v in c.items() if k != "OB")
 
 
 def line(q: dict) -> str:
     parts = []
     if q.get("hw_total"):
         parts.append(f"HW kesin {q['hw_sure']}/{q['hw_total']}")
-    if q.get("folders_total"):
-        parts.append(f"Block klasörü eşleşmesi {q['folders_sure']}/{q['folders_total']}")
+    if q.get("folders_total") or q.get("folders_ob_only") or q.get("folders_empty"):
+        extra = [f"{label} {q[k]}" for k, label in (("folders_ob_only", "yalnız OB"), ("folders_empty", "boş")) if q.get(k)]
+        txt = f"Block klasörü eşleşmesi {q.get('folders_sure', 0)}/{q.get('folders_total', 0)}"
+        parts.append(txt + (f" ({', '.join(extra)}{' hariç' if extra else ''})" if extra else ""))
     parts.append(f"Teyit edilecek noktalar {q.get('confirm', 0)}")
     return "Veri kalitesi: " + " · ".join(parts)

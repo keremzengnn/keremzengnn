@@ -175,6 +175,14 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
                                   f"{fid:08X} backup'ta yok")
                 continue
             p.block_folder = hit.rsplit("/", 1)[0]
+            sub = index.get(f"{p.block_folder}/SUBBLK.DBF".lower())
+            if sub:
+                try:
+                    with open(src.materialize(sub), "rb") as fh:
+                        head = fh.read(8)
+                    p._records = struct.unpack_from("<I", head, 4)[0] if len(head) >= 8 else None  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001 - tanı alanı, zinciri bozmaz
+                    p._records = None  # type: ignore[attr-defined]
             p.evidence.append(f"{files['hrs/linkhrs.lnk']} @0x{off:X}: block klasörü {fid:08X}")
     else:
         bm.unknown.append(f"blockmap | {pd or '.'}/hrs/linkhrs.lnk | yok: program ↔ block klasörü bağı kurulamadı")
@@ -198,13 +206,8 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
         rels = _rows(src, rel_f)
         st[f"{d}: HRELATI1 satır"] = len(rels)
         st[f"{d}: RELID=16 satır"] = sum(1 for r in rels if _int(r.get("RELID")) == REL_PROGRAM)
-        hist: dict = {}
-        for r in rels:
-            for col in ("TOBJID", "SOBJID"):
-                if _int(r.get(col)) in progs:
-                    k = f"{col}=program, RELID {_int(r.get('RELID'))}, TOBJTYP {_int(r.get('TOBJTYP'))}"
-                    hist[k] = hist.get(k, 0) + 1
-        st[f"{d}: program ID geçen ilişkiler"] = hist or "yok"
+        prog_cpu_ids = {_int(r.get("SOBJID")) for r in rels
+                        if _int(r.get("RELID")) == REL_PROGRAM and _int(r.get("TOBJID")) in progs} - {None}
         st[f"{d}: CPU-station ilişkisi (TOBJTYP 1314972/1315656)"] = sum(
             1 for r in rels if _int(r.get("TOBJTYP")) in REL_CPU_IN_STATION)
         cpus = {}
@@ -226,6 +229,7 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
             p = progs.get(pid)
             if p is None:
                 continue
+            p._cpu_id = cid  # type: ignore[attr-defined]
             if cid in cpus:
                 p.cpu_name, p.rack, p.slot = cpus[cid]
             p.evidence.append(f"{rel_f}: RELID 16 CPU {cid} -> program {pid}")
@@ -240,11 +244,30 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
                     p.evidence.append(f"{files['hOmSave7/s7hstatx/HOBJECT1.DBF']}: station {sid}")
                 s7h = index.get(f"{pd}/hOmSave7/s7hstatx/{sid:x}.s7h".lower() if pd else f"homsave7/s7hstatx/{sid:x}.s7h")
                 p.s7h = s7h
+        # station'sız CPU tanısı (yalnız sayısal ID / rack / slot; ad yok), histogram CPU ID'sine göre
+        orphans = []
+        for cid in sorted(prog_cpu_ids):
+            if cpu_station.get(cid) is not None or cpu_unit.get(cid) in stations:
+                continue
+            name_rack_slot = cpus.get(cid, (None, None, None))
+            hist: dict = {}
+            for r in rels:
+                if cid in (_int(r.get("SOBJID")), _int(r.get("TOBJID"))):
+                    k = f"RELID {_int(r.get('RELID'))}/TOBJTYP {_int(r.get('TOBJTYP'))}"
+                    hist[k] = hist.get(k, 0) + 1
+            orphans.append(f"CPU ID {cid}: rack {name_rack_slot[1]}, slot {name_rack_slot[2]}, UNITID {cpu_unit.get(cid)}, "
+                           f"UNITID station listesinde: {'evet' if cpu_unit.get(cid) in stations else 'hayır'}, "
+                           f"ilişkiler {hist or 'yok'}")
+        if orphans:
+            st[f"{d}: station'a bağlanamayan CPU"] = orphans
     is_library = any(k.endswith(".s7l") and k.rsplit("/", 1)[0] == (pd.lower() if pd else "") for k in index)
     for p in progs.values():
         if p.block_folder and p.station_id is None and not is_library:
-            bm.unknown.append(f"blockmap | {pd or '.'} | program {p.program_id}: CPU / station bağı "
-                              "bulunamadı (HRELATI1 RELID 16 yok; CPU'suz program olabilir)")
+            if getattr(p, "_cpu_id", None) is not None:
+                why = "CPU bulundu, station bağı yok (CPU-station ilişkisi / UNITID eşleşmedi)"
+            else:
+                why = "CPU bulunamadı (HRELATI1 RELID 16 yok; CPU'suz program olabilir)"
+            bm.unknown.append(f"blockmap | {pd or '.'} | program {p.program_id}: {why}")
 
     # 6) symbol table (hata olursa program/CPU/station sonuçları kaybolmaz)
     try:
@@ -286,6 +309,45 @@ def cross_check(bm: BlockMap, station_names: set[str], symtab_jaccard: dict | No
             p.evidence.append("çapraz kontrol: " + ", ".join(why))
 
 
+def _jaccard(a: set, b: set) -> float:
+    return len(a & b) / len(a | b) if (a or b) else 0.0
+
+
+def symbol_cross_check(link: ProgramLink, folder_blocks: set, sym_blocks: set,
+                       station_names=()) -> tuple[float | None, str]:
+    """Block klasörü ↔ symbol table uyumu. (skor | None, kısa açıklama).
+
+    FB setleri ikisinde de doluysa FB Jaccard (>= %50 KANIT). FB tarafı boşsa tüm tiplerle (FC/DB/SFB/SFC) karşılaştırır:
+    en az 3 ortak block + Jaccard >= %50. Kontrol yapılamıyorsa None ("%0" yazılmaz). `link.confidence/evidence` set edilir
+    (zincir tam + station var + bağımsız kanıt: HW export station adı veya bu uyum)."""
+    fa = {x for x in folder_blocks if x[0] == "FB"}
+    fs = {x for x in sym_blocks if x[0] == "FB"}
+    score: float | None
+    if fa and fs:
+        score = _jaccard(fa, fs)
+        note = f"FB seti uyumu {score:.0%}"
+    elif not folder_blocks or not sym_blocks:
+        score, note = None, "kontrol yapılamadı: symbol table'da karşılaştırılacak block yok" \
+            if not sym_blocks else "kontrol yapılamadı: block klasöründe karşılaştırılacak block yok"
+    else:
+        common = len(set(folder_blocks) & set(sym_blocks))
+        j = _jaccard(set(folder_blocks), set(sym_blocks))
+        if common >= 3:
+            score, note = j, f"FB yok, tüm tiplerle uyum {j:.0%} ({common} ortak block)"
+        else:
+            score, note = None, f"kontrol yapılamadı: FB yok, tüm tiplerde yalnız {common} ortak block (en az 3 gerekir)"
+    why = []
+    norm = {s.strip().lower() for s in station_names}
+    if link.station_name and link.station_name.strip().lower() in norm:
+        why.append("station adı HW export ile aynı")
+    if score is not None and score >= 0.5:
+        why.append(f"symbol table {note}")
+    if link.block_folder and link.station_id is not None and why:
+        link.confidence = "KANIT"
+        link.evidence.append("çapraz kontrol: " + ", ".join(why))
+    return score, note
+
+
 def diagnostics(bm: BlockMap) -> str:
     """Müşteri adı İÇERMEYEN tanı metni (ID'ler, dosya var/yok, çözüm durumu) — geliştiriciyle paylaşılabilir."""
     out = ["Block klasörü ↔ AS zinciri tanısı (isimler maskeli)", ""]
@@ -302,7 +364,9 @@ def diagnostics(bm: BlockMap) -> str:
     for p in bm.links:
         out.append(f"- program {p.program_id}: block klasörü {p.block_folder.rsplit('/', 1)[-1] if p.block_folder else '-'}, "
                    f"CPU {'var' if p.cpu_name else '-'}, station {p.station_id if p.station_id is not None else '-'} "
-                   f"({p.station_type or '-'}), symbol {'var' if p.symbol_table else '-'}, güven {p.confidence}")
+                   f"({p.station_type or '-'}), symbol {'var' if p.symbol_table else '-'}, güven {p.confidence}"
+                   + (f", kayıt {rec}{' (boş)' if rec == 0 else ''}"
+                      if (rec := getattr(p, "_records", None)) is not None else ""))
     if bm.unknown:
         out += ["", "## çözülemeyenler"]
         for u in bm.unknown:
@@ -313,4 +377,4 @@ def diagnostics(bm: BlockMap) -> str:
     return "\n".join(out) + "\n"
 
 
-__all__ = ["BlockMap", "ProgramLink", "resolve", "cross_check", "diagnostics"]
+__all__ = ["BlockMap", "ProgramLink", "resolve", "cross_check", "symbol_cross_check", "diagnostics"]

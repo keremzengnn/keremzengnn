@@ -308,6 +308,48 @@ def _verified(lk) -> bool:
     return lk is not None and lk.confidence == "KANIT"
 
 
+def _cross_check_links(src: Source, d: DiscoveryResult, inv: Inventory, bm) -> None:
+    """Analizle aynı mantık: linkli, boş olmayan her klasör için block seti ↔ symbol table seti (+ HW export station adı)
+    çapraz kontrolü; geçerse link.confidence = KANIT."""
+    try:
+        from . import blockmap as _bmod
+    except Exception:  # noqa: BLE001
+        return
+    st_names = tuple(s["name"] for s in inv.hw_stations)
+    by_path = {i.path: i for i in d.block_folders}
+    kinds = ("FB", "FC", "SFB")
+    for lk in bm.links:
+        info = by_path.get(lk.block_folder) if lk.block_folder else None
+        if info is None or info.is_empty:
+            continue
+        try:
+            if info.dbt:
+                src.materialize(info.dbt)          # parse_subblk önbellekli: memo (DBT) önce yerinde olmalı
+            bf = parse_subblk(src.materialize(info.dbf))
+            folder_blocks = {(b.kind, b.number) for b in bf.blocks if b.kind in kinds}
+            sym_blocks: set = set()
+            if lk.symbol_table:
+                try:
+                    rows, _ = read_symlist_all(src.materialize(lk.symbol_table))
+                    for r in rows:
+                        m = re.match(r"(FB|FC|SFB)\s*(\d+)$", r["operand"])
+                        if m:
+                            sym_blocks.add((m.group(1), int(m.group(2))))
+                except Exception:  # noqa: BLE001 - symbol table okunamadı: sadece station adı kanıtı kalır
+                    pass
+            fn = getattr(_bmod, "symbol_cross_check", None)
+            if fn is not None:
+                fn(lk, folder_blocks, sym_blocks, st_names)
+            else:   # API henüz yok: analizdeki FB-Jaccard mantığı
+                fbs = {n for (t, n) in folder_blocks if t == "FB"}
+                sfb = {n for (t, n) in sym_blocks if t == "FB"}
+                score = len(fbs & sfb) / len(fbs | sfb) if (fbs or sfb) else 1.0
+                _bmod.cross_check(type(bm)(links=[lk]), set(st_names),
+                                  {lk.symbol_table: score} if lk.symbol_table and sym_blocks else None)
+        except Exception as e:  # noqa: BLE001 - çapraz kontrol yapılamazsa link ÇIKARIM kalır
+            inv.warnings.append(f"{info.path}: çapraz kontrol yapılamadı ({type(e).__name__}: {e})")
+
+
 def _resolve_blockmap(src: Source, d: DiscoveryResult, inv: Inventory):
     """S7 program -> block klasörü -> CPU -> station zinciri; bir kez çözülür (inv.blockmap), inv.folder_as doldurulur."""
     if inv.blockmap is not None:
@@ -324,6 +366,7 @@ def _resolve_blockmap(src: Source, d: DiscoveryResult, inv: Inventory):
     except Exception as e:  # noqa: BLE001
         inv.warnings.append(f"blockmap tanısı üretilemedi: {e}")
     inv.warnings += [f"S7 program ↔ AS: {u}" for u in bm.unknown]
+    _cross_check_links(src, d, inv, bm)
     unverified = []
     for lk in bm.links:
         if lk.block_folder:
@@ -669,7 +712,7 @@ def client_signature(listing: dict) -> frozenset:
 
 
 # Yapı tanısında açık yazılan (müşteriye özgü olmayan) STEP 7 / WinCC klasör adları
-KNOWN_DIRS = {"ombstx", "offline", "online", "homsave7", "s7hstatx", "ydbs", "global", "xutils", "s7asrcom", "s7cfc",
+KNOWN_DIRS = {"ombstx", "offline", "online", "homsave7", "s7hstatx", "s7hk31ax", "s7hkcomx", "ydbs", "global", "xutils", "s7asrcom", "s7cfc",
               "s7wb53ax", "s7netze", "s7nfrdbx", "s7nfrdb", "s7nfrsbx", "s7nfrsb", "s7ncfgx", "s7ncfg", "dbmhdbx", "hrs",
               "s7hk41ax", "s7hkdmax", "s7hkimdx", "s7pfaxdb", "subblk", "wincproj", "gracs", "scriptlib", "scriptact",
               "pas", "opc", "library", "text", "prt", "cfcdata", "chartsfc", "apilog", "s7fcpnx", "s7obbsx", "amobjs",
@@ -777,6 +820,8 @@ def _format_probe(src: Source, max_records: int = 200_000) -> list[str]:
         except Exception as ex:  # noqa: BLE001 - tanı bölümü; hata metni yazılır
             out.append(f"- {kind}: okunamadı ({type(ex).__name__})")
     out += _memo_format_probe(src)
+    from .probes import hw_probe
+    out += ["", "## hOmSave7 HW yapısı"] + hw_probe(src)
     toks = Counter()
     for e in src.entries:
         if e.name.lower().endswith(".mcp") and e.size < 50_000_000:

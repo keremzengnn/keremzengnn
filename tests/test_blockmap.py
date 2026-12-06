@@ -115,3 +115,47 @@ def test_s7h_hw_grouped_per_station(tmp_path):
     assert by["P1"].cpus[0][0] == "6ES7 315-2EH14-0AB0"
     from pcs7_analyzer.analyze import is_f_block_name
     assert not is_f_block_name("F_TRIG") and is_f_block_name("F_CH_DI")
+
+
+def test_symbol_cross_check_without_fb():
+    from pcs7_analyzer.blockmap import ProgramLink, symbol_cross_check
+
+    def link():
+        return ProgramLink("P", 1, "p", block_folder="P/f", station_id=5, station_name="S")
+
+    folder = {("FC", 1), ("FC", 2), ("DB", 1), ("DB", 2)}
+    lk = link()
+    sc, note = symbol_cross_check(lk, folder, {("FC", 1), ("FC", 2), ("DB", 1), ("DB", 2)})
+    assert sc == 1.0 and lk.confidence == "KANIT"
+    lk = link()
+    sc, note = symbol_cross_check(lk, folder, {("FC", 1), ("DB", 1)})            # 2 ortak < 3
+    assert sc is None and lk.confidence != "KANIT" and "%0" not in note
+    lk = link()
+    sc, note = symbol_cross_check(lk, folder, set())
+    assert sc is None and "%0" not in note and "yok" in note and lk.confidence != "KANIT"
+
+
+def test_symbol_cross_check_disjoint_fb_is_not_proof():
+    from pcs7_analyzer.blockmap import ProgramLink, symbol_cross_check
+    lk = ProgramLink("P", 1, "p", block_folder="P/f", station_id=5, station_name="S")
+    sc, note = symbol_cross_check(lk, {("FB", 1), ("FB", 2)}, {("FB", 3), ("FB", 4)})
+    assert sc == 0.0 and lk.confidence != "KANIT"
+
+
+def test_diagnostics_cpu_without_station(tmp_path):
+    proj = _project(tmp_path)
+    cd = proj / "hOmSave7" / "s7hk41ax"
+    write_dbf(cd / "HOBJECT1.DBF", [("ID", "N", 10), ("NAME", "C", 24), ("SUBSTATN", "N", 5), ("MODULN", "N", 5)],
+              [{"ID": 900, "NAME": "CPU_SECRET", "SUBSTATN": 1, "MODULN": 3}, {"ID": 901, "NAME": "C2", "SUBSTATN": 0, "MODULN": 3}])
+    rel_fields = [("SOBJID", "N", 10), ("SOBJTYP", "N", 10), ("RELID", "N", 10), ("TOBJID", "N", 10),
+                  ("TOBJTYP", "N", 10), ("TUNITID", "N", 10), ("TUNITTYP", "N", 10)]
+    write_dbf(cd / "HRELATI1.DBF", rel_fields,
+              [{"SOBJID": 900, "SOBJTYP": 1, "RELID": 16, "TOBJID": 3, "TOBJTYP": 2, "TUNITID": 0, "TUNITTYP": 0},
+               {"SOBJID": 901, "SOBJTYP": 1, "RELID": 16, "TOBJID": 5, "TOBJTYP": 2, "TUNITID": 0, "TUNITTYP": 0},
+               {"SOBJID": 901, "SOBJTYP": 1, "RELID": 1, "TOBJID": 0, "TOBJTYP": 1314972, "TUNITID": 0x22, "TUNITTYP": 0}])
+    with open_source(tmp_path) as src:
+        bm = resolve(src, ["MP/P1"])
+    txt = diagnostics(bm)
+    assert any("CPU bulundu, station bağı yok" in u for u in bm.unknown)
+    assert "CPU ID 900: rack 1, slot 3" in txt and "CPU ID 901" not in txt
+    assert "CPU_SECRET" not in txt and "kayıt 1" in txt

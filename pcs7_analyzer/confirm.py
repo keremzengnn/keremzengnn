@@ -82,7 +82,14 @@ def _situation_items(an) -> list[ConfirmItem]:
     elif an.pcs7_family and an.pcs7_family_confidence != Confidence.HIGH.value:
         out.append(ConfirmItem("PCS 7 sürümü", f"PCS 7 sürümünü ({an.pcs7_family}) SIMATIC Manager proje özelliklerinden teyit et.",
                                "proje dosyaları"))
-    weak = sorted({b.as_label for b in an.as_folders if b.counts and b.mapping_confidence != Confidence.HIGH.value})
+    from .quality import is_filled, is_ob_only
+    unsure = [b for b in an.as_folders if is_filled(b) and b.mapping_confidence != Confidence.HIGH.value]
+    weak = sorted({b.as_label for b in unsure if not is_ob_only(b)})
+    weak_ob = sorted({b.as_label for b in unsure if is_ob_only(b)})
+    if weak_ob:
+        out.append(ConfirmItem("Yalnız OB içeren block klasörleri",
+                               "Yalnız OB içeren klasörlerin AS'e ait olduğunu HW Config / NetPro'dan doğrula: "
+                               f"{', '.join(weak_ob[:8])}" + (f" (+{len(weak_ob) - 8})." if len(weak_ob) > 8 else "."), "ombstx"))
     if weak:
         out.append(ConfirmItem("Block klasörü ↔ AS eşlemesi",
                                f"Block klasörlerinin AS'e ait olduğunu HW Config / NetPro'dan doğrula: {', '.join(weak[:8])}"
