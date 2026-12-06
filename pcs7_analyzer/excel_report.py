@@ -418,6 +418,10 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows = [["Modül", "Dosya (backup içi tam yol)", "Neden", "Alan / ofset", "Ham değer"]] + an.unknown.rows()
     _no_data(rows, "okunamayan / tanınmayan dosya kaydı yok")
     wb.add_sheet("Analiz_Edilemeyenler", rows, header_rows={0}, filter_row=0, freeze=1, widths=[14, 70, 90, 14, 20])
+    if getattr(an, "wincc_conn", None):
+        rows = [["OS projesi", "Bağlantı", "Tür", "Kanal birimi", "Kaynak"]]
+        rows += [[c.os_project, c.name, c.kind, c.channel, c.source] for c in an.wincc_conn]
+        wb.add_sheet("WinCC bağlantıları", rows, header_rows={0}, filter_row=0, freeze=1, widths=[22, 40, 20, 26, 70])
     if an.diag is not None:
         dg = an.diag
         rows = [["Tür", "Zaman / önem", "Kategori", "Metin", "Kaynak"]]

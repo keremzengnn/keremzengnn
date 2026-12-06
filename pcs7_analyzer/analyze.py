@@ -345,6 +345,7 @@ class Analysis:
     kb_refs: dict = field(default_factory=dict)                    # {check_id: [kb.KbRef]} (doküman KB varsa)
     blockmap: object = None                                          # blockmap.BlockMap (ID zinciri)
     diag: object = None                                              # parsers.diag.DiagResult (DIAGNOSTICS arşivi varsa)
+    wincc_conn: list = field(default_factory=list)                   # parsers.wincc_conn.WinccConn (OS .mdf Tag Management)
     xutils: list = field(default_factory=list)                       # parsers.xutils.XutilsSet.summary() (çağrı ağacı setleri)
     installed_software: object = None                                # parsers.installed_sw.InstalledSoftware (export yoksa None)
     alm_licenses: object = None                                      # parsers.alm_keys.AlmKeys (list[LicenseKey]; export yoksa None)
@@ -1027,6 +1028,13 @@ def _analyze_diag(src: Source, an: Analysis, log) -> None:
         an.diag = None
 
 
+def _analyze_wincc_conn(src: Source, d, an: Analysis) -> None:
+    from .parsers.wincc_conn import read_wincc_connections
+    paths = [o.path for o in d.os_projects if not o.is_library]
+    if paths:
+        an.wincc_conn = read_wincc_connections(src, an.unknown, paths)
+
+
 def _lm_status(an: Analysis) -> None:
     """Logic Matrix: kurulu (block var) / kullanılıyor (instance veya WinCC'de LM tag/mesajı). Faceplate kanıt değil."""
     wincc_refs = sum(w.lm_refs for w in an.wincc.values())
@@ -1328,6 +1336,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "OS projeleri", log, _analyze_os, src, d, an)
     log("WinCC export'ları...")
     _stage(an, "WinCC export", log, _analyze_wincc_exports, src, d, an, list(extra_exports or []), log)
+    _stage(an, "WinCC bağlantıları (.mdf)", log, _analyze_wincc_conn, src, d, an)
     _stage(an, "Logic Matrix kullanımı", log, _lm_status, an)
     _stage(an, "Diagnostics (SQL / WinCC / event log)", log, _analyze_diag, src, an, log)
     _stage(an, "Kurulu yazılım / lisans export'ları", log, _analyze_software, src, d, an)

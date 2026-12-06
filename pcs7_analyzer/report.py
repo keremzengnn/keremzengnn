@@ -940,6 +940,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
         doc.append(Heading(1, "Upgrade hazırlık listesi"))
         doc.append(Bullets(prep_list(an)))
         _netpro_section(an, doc)
+        _wincc_conn_section(an, doc)
         license_section(an, doc)
         _open_section(an, doc)
         _readiness_section(an, doc)
@@ -964,6 +965,27 @@ def _netpro_section(an: Analysis, doc: list) -> None:
     doc.append(Heading(1, "Bağlantılar"))
     doc.append(Table(netpro_view.HEADERS, rows, widths=[22, 28, 38, 12]))       # eksiksiz liste (S7 connection'lar)
     doc.append(Note(f"{len(rows)} bağlantı. Excel: 'Baglantilar'. {netpro_view.SOURCE_NOTE}"))
+
+
+def wincc_conn_rows(an: Analysis) -> list[list[str]]:
+    """OS projesi başına bağlantı türü dağılımı + ad listesi (IP / parametre dizesi yok). Boşsa []."""
+    from .parsers.wincc_conn import summarize
+    rows = []
+    for osn, s in sorted(summarize(getattr(an, "wincc_conn", None) or []).items()):
+        dist = " · ".join(f"{lbl} {s[k]}" for k, lbl in (("named", "Named"), ("industrial_ethernet", "Industrial Ethernet"),
+                                                         ("opc", "OPC"), ("diğer", "Diğer")) if s[k])
+        rows.append([osn, dist, ", ".join(sorted(s["names"]))])
+    return rows
+
+
+def _wincc_conn_section(an: Analysis, doc: list) -> None:
+    """HTML / MD (full): WinCC Tag Management bağlantıları (.mdf). Word'de yok."""
+    rows = wincc_conn_rows(an)
+    if not rows:
+        return
+    doc.append(Heading(1, "WinCC bağlantıları"))
+    doc.append(Table(["OS projesi", "Tür dağılımı", "Bağlantı adları"], rows, widths=[20, 30, 50]))
+    doc.append(Note("Kaynak: OS projesi .mdf (MCPTCONNECTION / MCPTCHANNELUNIT). IP / parametre dizesi listelenmez."))
 
 
 def _open_section(an: Analysis, doc: list) -> None:

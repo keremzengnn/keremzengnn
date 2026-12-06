@@ -25,7 +25,8 @@ def test_needed_rules():
     assert needed("MP/AS01/hOmSave7/s7hstatx/x.s7h", 10)
     assert needed("MP/OS/wincproj/SRV1/SRV1.mcp", 10)
     assert needed("MP/OS/wincproj/SRV1/ScriptLib/Module1.bmo", 10)
-    assert not needed("MP/OS/wincproj/SRV1/SRV1.mdf", 10)
+    assert needed("MP/OS/wincproj/SRV1/SRV1.mdf", 10)                   # Tag Management bağlantıları (wincc_conn)
+    assert not needed("MP/OS/wincproj/SRV1/SRV1.mdf", 200 * 1024 * 1024)
     assert not needed("MP/OS/wincproj/SRV1/GraCS/Tank.pdl", 10)
     assert not needed("MP/OS/wincproj/SRV1/TemplateControl.cfg", 10)
     assert needed("exports/AS01.cfg", 10)
@@ -71,7 +72,7 @@ def test_package_gives_same_analysis(tmp_path):
     with zipfile.ZipFile(z) as zf:
         names = set(zf.namelist())
     assert MANIFEST in names
-    assert not any(n.lower().endswith((".pdl", ".mdf", ".ldf")) for n in names)
+    assert not any(n.lower().endswith((".pdl", ".ldf")) for n in names)
     assert _comparable(analyze(bk)) == _comparable(analyze(z))
     inv_a, inv_b = build_inventory(bk), build_inventory(z)
     def rows(s):   # Mevcut durum 'Genel' (kaynak adı / dosya sayısı) ve uyarı sayısı paket ile farklı olabilir
