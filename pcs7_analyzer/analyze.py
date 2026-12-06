@@ -354,6 +354,7 @@ class Analysis:
     hw_tree: list = field(default_factory=list)                      # parsers.hwtree.HwNode (station'ın HW kaynağı olarak kabul edilenler)
     po: object = None                                                # parsers.po_count.PoEstimate (backup'tan PO; kesin değil)
     netpro: object = None                                            # parsers.netpro.NetPro (bağlantılar; okunamadıysa None)
+    net_structure: object = None                                     # {proje: parsers.netze.NetStructure} (netpro_view)
 
     @property
     def as_folders(self) -> list:
@@ -1169,6 +1170,8 @@ def _analyze_netpro(src: Source, d, an: Analysis) -> None:
     n = read_netpro(src, an.unknown, pdirs)
     if n.connections or n.pc_stations:
         an.netpro = n
+    from . import netpro_view
+    an.net_structure = netpro_view.collect_structure(src, pdirs, an.unknown) or None
 
 
 def author_version_confirmed(author: str) -> str:

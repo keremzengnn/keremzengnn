@@ -15,17 +15,12 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 - `D:\Claude_Terminal\Calisma\` altındaki müşteri verili çalışma klasörleri silinmeli (`hwdisc`, `osrole`, `po_nolt`, `arch_pdf`, `lic`, `lic2`, `out`, `scr`, `rev`, `rev2`, `art`, `netz2`, `wcc_conn`, `dev5demo`, `dev8demo`).
 
 ## Bende bekleyen (geliştirici / sonraki agent)
-- **Tag Management bağlantıları (WinCC) — YAPILDI, doğrulama dar:** `parsers/wincc_conn.py` OS `.mdf` sayfalarından (`MCPTCONNECTION` + `MCPTCHANNELUNIT`, SQL attach yok) bağlantı adı + kanal birimi okur (bağlantı satırı sabit alan int16 @6 = kanal birimi ID; kanal birimi satırı int16 @0 = ID, projeye göre değişir). Rapora (HTML/MD/Excel; Word'de yok) "WinCC bağlantıları" bölümü. Gerçek veride yalnız Named ×1 ve TCP/IP ×1 görüldü; OPC / Industrial Ethernet (II) gerçek veriyle görülmedi (sentetik testte var); Mp_pdcs'te bir bağlantının kanal ID'si (128) birim tablosunda yok → "diğer" + unknown. Sütun sayısı 12/14 dışı sürümlerde satır atlanır. Envanter workbook'una sayfa eklenmedi; `probes.wincc_conn_probe` yapi_tanisi'ye bağlı değil. Sonraki adım: farklı tiplerde çok bağlantılı bir OS projesiyle doğrulama, envantere sayfa, `analyze_source` uçtan uca test.
-- **NetPro ağ yapısı:** `parsers/netze.py` `read_structure` (subnet tip + node sayısı) yazıldı, rapora BAĞLI DEĞİL. Subnet adı / S7-Subnet-ID çözülmedi; Ethernet 17 satır doğrulanamadı. S7 bağlantı listesi (`parsers/netpro.py`, `netpro_view.py`) rapora/envantere/Excel'e bağlı; ART/TYPE kodu anlamlandırılmadı (tabloda yok). Tip kodu 0x145101 (subnet) bilinmiyor.
-- OS rolü entegrasyonu: `analyze` + `collect.needed` YAPILDI (`OsProject.role_source`; dosyadan yüksek güvenli rol addan üstün, standby/es/reference yalnız addan). Kalan: `inventory.py` (hâlâ `os_role(ad)`), rapor/lisans katmanında `role_source` kullanımı.
-- `report.confirm_items`: `_extra_confirm` çıktısı `confirm.prune(an, items)` ile süzülmeli (tek satır; çağıran FC/OB, STEP 7 .cfg, zinciri tam S7 program maddeleri teyitten çıkar).
-- Yalnız-OS raporunda yanlış güvence (boş OS tablosu, "engelleyici yok"), Word hücre kesmesi, çift AS satırları (Word Tablo 4), etiketsiz/ham MLFB kalemleri, durum etiketi tutarsızlığı, qa yeni kontroller.
-- Lisans CSV: PH/IS V8.x→V9.1 satırı eksik; LICENSES metni `licenses.chain_text` ile birleşecek; yedekli OS server sayımı.
-- 11 belge kaynaklı yeni kontrol (min PO bellek tablosu, OS limitleri vb.), Released Modules geçmişi, compat matrisi.
-- `rapor.json` Installed Software kaynak dosya adı maskeleme; Nolt "ağaç yetersiz doğrulandı" uyarısına rağmen ağaçtan rapor (kod yolu gözden geçirilecek).
-- Çıktılarda backup kök yolu (mutlak) `index.html`, `rapor.json`, `envanter_ozet.json`, yol haritasında duruyor (Kaynak sütunları temiz); istenirse klasör adına indirilir.
-- `release-check` komutu repoda yok (CLAUDE.md/HANDOFF'ta anılıyor): ya eklenir ya dokümandan çıkarılır.
-- Bash ile dosya yazan ajan ihlalleri bu turda iki kez görüldü (testler Edit ile yeniden uygulandı); ajan brief'lerinde "Bash/Python ile dosya yazma yasak" cümlesi kalmalı.
+- **Doküman kaynağı gerekli (kural/MLFB uydurulmaz):** 11 belge kaynaklı kontrol — OS limitleri, Türkçe dil ayarı, IM 153-4 PN FW, CPU 410 NTP, CP 443-5/ET 200pro, Condition Monitoring PO ağırlığı, CPU_RT local data, Basis library alt sınırı, archive tag, PDM tag, min PO bellek tablosu. Gereken: Software update V10.0 SP2 (sistem limitleri, dil), Released Modules V10.0 SP2, CPU 410-5H manual (NTP), Licenses and Configuration Limits (PO ağırlık / archive / PDM / bellek), Basis/APL Readme. Ayrıca PH/IS V8.x→V9.1 lisans MLFB'si (CSV'de yalnız V8.x→V9.0 var; raporda "MLFB listede yok" + teyit), Released Modules geçmişi, compat matrisi.
+- **Gerçek veriyle doğrulanacak:** WinCC bağlantı tipleri (OPC / Industrial Ethernet yalnız sentetik), NetPro subnet tip kodu 0x145101 ve ART/TYPE kodları, `RELID 1315839` H yedek CPU-station bağı (maskeli tanıdan gözlem), SETTINGS.OM rolü, `report.unique_stations` çift AS tekilleştirmesi (kök neden analyze'da teyit edilmedi).
+- Envanter `.mdf`'leri analizden ayrı ikinci kez okur (önbellek yok); envanterde çözülemeyen kanal birimi unknown'a gitmiyor.
+- `log.txt` ve `compare` etiketleri hâlâ mutlak yol taşıyor (destek paketi maskeli).
+- Teyit listesinde aksiyon niteliğindeki LOW bulgular (FC 64 KB, know-how protection, AS-AS haberleşme): doğrulanmış bulguya çevrilip risk tablosuna alınması kullanıcı kararı.
+- Ajan kuralı: dosya yalnız Edit/Write ile; brief'lerde "Bash/Python ile dosya yazma yasak" cümlesi kalmalı (bu turda yine 2 ihlal oldu).
 
 ## Karar notları (Aksa turu, 2026-12-06)
 - AS RT PO: ana kaynak MELDOM instance sayımı (driver ve `.s7l` hariç, proje toplamı); License Information ile bir projede birebir (371). TransferLog yalnız yedek; TransferLog 0 çıkan projelerde kesin sayılmaz. OS PO: `Info.LicCount`, OS projesi başına gösterilir.
@@ -44,6 +39,7 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 Fiyat/maliyet/kur/marj işlenmez · halef tahmini yok ("halef belirlenemedi") · FAT/SAT/eğitim kalemi yok · Kalkulasyon xlsm kapsam dışı · kullanıcı çıktısında belirsizlik dili yok (iç Confidence modeli kalır) · IP/MAC çıktıya girmez.
 
 ## Kapandı
+- Açık işler turu (2026-12-06): WinCC bağlantıları envanter sayfası + yapi_tanisi probu + uçtan uca test · OS rolü SETTINGS.OM (analyze, envanter, rapor) · `confirm.prune` rapora bağlı · yalnız-OS raporu güvencesi, Word hücre kesmesi, çift AS satırı, etiketsiz MLFB, durum etiketleri + 5 yeni QA kontrolü · NetPro ağ yapısı rapor/Excel'e bağlı (`an.net_structure`) · LICENSES metni `chain_text`'ten, yedekli server sayımı testli · çıktılarda yalnız backup adı, Installed Software / ALM kaynak adı · CEXTTYPE-only MLFB kanıt değil · reddedilen ağaç station'lı projede `.s7h` fallback · `release-check` öz-kontrol (`--self`) · H yedek CPU-station bağı.
 - FAZ 0 (gitignore + guard testi) · FAZ 1A (belirsizlik dili) · FAZ 3 (v1.0.0, destek paketi, release-check, veri kalitesi).
 - HW ağacı (hOmSave7), DP adresi okuyucu, PO okuyucu, Installed Software + ALM okuyucu, lisans upgrade zinciri (`ca1f153`).
 - Aksa turu: envanter Hardware/Özel bloklar/Mevcut durum düzeni, rapor temizliği (AS STOP, "@", lisans kaynağı, backup yeterlilik), NetPro bağlantı listesi, OS PO proje başına, AS RT PO MELDOM.

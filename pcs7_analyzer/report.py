@@ -781,7 +781,7 @@ def prep_list(an: Analysis) -> list[str]:
         items.append(f"PC'ler: {DIRECT_UPDATE_RULE} Bu durumda temiz kurulum. {_os_txt}")
     elif (int(m.group(1)), int(m.group(2))) == (9, 1):
         items.append(f"PC'ler: {SP_CHECK_ACTION} {_os_txt}")
-    items.append("License key'ler update öncesi yedeklenmeli; upgrade key'leri kademeli (V8.x → V9.x, V9.x → V10.0.x) "
+    items.append("License key'ler update öncesi yedeklenmeli; upgrade paketleri 'Lisans' bölümündeki kademelerle "
                  "[1, Bölüm 4.3]. Software update konfigürasyon değişikliğinden önce tamamlanmalı.")
     if an.os_projects:
         items.append("OS design 'WinCC 3D' olmalı (diğer design'lar PCS 7'de onaylı değil) [1, Bölüm 9.6.1]; picture object "
