@@ -37,9 +37,127 @@ def _ext(name: str) -> str:
 def wincc_probe(src) -> list[str]:
     """WinCC proje klasörü yapısı prob'u -> madde satırları. Kendi hatasını yakalar."""
     try:
-        return _probe(src)
+        lines = _probe(src)
     except Exception as ex:  # noqa: BLE001
         return [f"- wincc_probe: okunamadı ({type(ex).__name__})"]
+    return lines + ["", "## WinCC derin"] + wincc_deep_probe(src)
+
+
+PDL_PROBE_BYTES = 256 * 1024      # PDL başına okunan ilk bayt (collect.py aynı sınırla paketler)
+_OLE_SIG = bytes.fromhex("D0CF11E0A1B11AE1")
+_OLE_KNOWN = {"root entry", "\x01compobj", "\x05summaryinformation", "\x05documentsummaryinformation", "contents",
+              "\x01ole", "\x03objinfo", "\x01ole10native"}
+_CLSID = re.compile(r"\{[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\}")
+_OCX = re.compile(r"[A-Za-z0-9_\-]{1,40}\.ocx", re.I)
+_PROGID_NEAR = re.compile(r"ProgID.{0,60}?([A-Za-z][A-Za-z0-9]{1,30}\.[A-Za-z][A-Za-z0-9]{1,40}(?:\.\d{1,2})?)", re.I | re.S)
+
+
+def pick_pdl_samples(entries, n: int = 3) -> list:
+    """GraCS altındaki ilk n custom (@'siz) PDL (path sırasıyla). collect.py de aynı seçimi paketler."""
+    pdl = sorted((e for e in entries if "/gracs/" in f"/{e.rel.lower()}" and e.rel.lower().endswith(".pdl")
+                  and not e.name.startswith("@") and e.rel.lower().split("/gracs/")[-1].count("/") == 0),
+                 key=lambda e: e.rel)
+    return pdl[:n]
+
+
+def ole_directory(d: bytes, max_entries: int = 32) -> list[tuple[str, str, int]] | None:
+    """OLE compound header + dizin sektörünün ardışık girişleri -> [(tür, maskeli ad, boyut)]. Zincir izlenmez (ilk girişler).
+    İmza yoksa None. Bilinmeyen ad 's<N>(<uzunluk>)' olarak maskelenir (müşteri metni sızmaz)."""
+    import struct
+    if d[:8] != _OLE_SIG or len(d) < 512:
+        return None
+    shift = struct.unpack_from("<H", d, 30)[0]
+    if shift not in (9, 12):
+        return []
+    ss = 1 << shift
+    start = struct.unpack_from("<i", d, 48)[0]
+    if start < 0:
+        return []
+    off = (start + 1) * ss
+    out = []
+    kinds = {1: "storage", 2: "stream", 5: "root"}
+    for i in range(max_entries):
+        o = off + 128 * i
+        if o + 128 > len(d):
+            break
+        nl = struct.unpack_from("<H", d, o + 64)[0]
+        typ = d[o + 66]
+        if typ == 0 or nl < 2 or nl > 64:
+            continue
+        name = d[o:o + nl - 2].decode("utf-16-le", "replace")
+        shown = name if name.lower() in _OLE_KNOWN else f"s{len(out) + 1}({len(name)})"
+        out.append((kinds.get(typ, f"tür{typ}"), shown, struct.unpack_from("<Q", d, o + 120)[0]))
+    return out
+
+
+def activex_markers(d: bytes) -> dict:
+    """PDL baytlarında ActiveX izleri: ProgID işareti sayısı, .ocx adları, CLSID sayısı, ProgID adayları (bileşen adı)."""
+    t = d.replace(b"\x00", b"").decode("latin1")        # UTF-16 ASCII karakterleri de yakalanır
+    prog = sorted({m.group(1) for m in _PROGID_NEAR.finditer(t)})
+    return {"progid_marks": len(re.findall(r"progid", t, re.I)), "ocx": sorted({m.group(0).lower() for m in _OCX.finditer(t)}),
+            "clsid": len(set(_CLSID.findall(t))), "progids": prog}
+
+
+def wincc_deep_probe(src, max_mdf: int = 128 * 1024 * 1024) -> list[str]:
+    """Faz 2 (PDL içerik analizi) için format teyidi: PDL OLE başlığı / stream adları (maskeli), ActiveX izleri,
+    .mdf tablo adları. Sadece sayı / yapı kodu; değer ve müşteri metni yok. Kendi hatasını yakalar."""
+    out: list[str] = []
+    for fn in (_pdl_deep, _mdf_deep):
+        try:
+            out += fn(src, max_mdf) if fn is _mdf_deep else fn(src)
+        except Exception as ex:  # noqa: BLE001
+            out.append(f"- {fn.__name__}: okunamadı ({type(ex).__name__})")
+    return out
+
+
+def _pdl_deep(src) -> list[str]:
+    picks = pick_pdl_samples(src.entries)
+    lines = [f"- PDL örnekleri (GraCS, ilk {len(picks)} custom, ilk {PDL_PROBE_BYTES // 1024} KB): "
+             f"{len(picks)}"]
+    for i, e in enumerate(picks, 1):
+        try:
+            d = src.read_head(e.rel, PDL_PROBE_BYTES)
+        except Exception as ex:  # noqa: BLE001
+            lines.append(f"  - örnek {i}: okunamadı ({type(ex).__name__})")
+            continue
+        ole = ole_directory(d)
+        sig = d[:8].hex().upper()
+        lines.append(f"  - örnek {i} ({e.size} bayt): ilk 8 bayt={sig}; OLE imzası (D0CF11E0): "
+                     f"{'var' if ole is not None else 'yok'}")
+        if ole:
+            lines.append("    - dizin girişleri (ilk, zincir izlenmedi): " + "; ".join(f"{t} {n} {s}B" for t, n, s in ole[:24]))
+        ax = activex_markers(d)
+        lines.append(f"    - ActiveX: ProgID işareti={ax['progid_marks']}, .ocx={len(ax['ocx'])}"
+                     f"{' (' + ', '.join(ax['ocx'][:10]) + ')' if ax['ocx'] else ''}, CLSID={ax['clsid']}"
+                     f"{', ProgID adayları: ' + ', '.join(ax['progids'][:15]) if ax['progids'] else ''}")
+    return lines
+
+
+def wincc_mdf_probe(src, max_mdf: int = 128 * 1024 * 1024) -> list[str]:
+    """.mdf tablo adı / satır sayısı / sütun sayısı listesi (değer yok). Tablo adı çözümü ÇIKARIM (sysschobjs)."""
+    try:
+        return _mdf_deep(src, max_mdf)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- wincc_mdf_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _mdf_deep(src, max_mdf: int) -> list[str]:
+    from .parsers.wincc_mdf import scan_mdf
+    mdfs = [e for e in src.entries if e.name.lower().endswith(".mdf") and "wincproj" in e.rel.lower()]
+    lines = [f"- .mdf tablo adları (sysschobjs çıkarımı; wincproj altında .mdf: {len(mdfs)})"]
+    for e in mdfs:
+        if e.size > max_mdf:
+            lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): çok büyük, taranmadı")
+            continue
+        sc = scan_mdf(src.read_bytes(e.rel))
+        lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): sayfa={sc.n_pages}, adı çözülen tablo={len(sc.tables)}, "
+                     f"Tag Management doğrulaması={'geçti' if sc.validated else 'geçmedi'}")
+        for t in sorted(sc.tables.values(), key=lambda t: (-t.rows, t.name))[:60]:
+            lines.append(f"    - {t.name}: satır={t.rows}, sütun={t.ncols if t.ncols is not None else '?'}")
+        if not sc.tables and sc.objects:
+            for oid, (rows, nc) in sorted(sc.objects.items(), key=lambda kv: -kv[1][0])[:30]:
+                lines.append(f"    - nesne {oid}: satır={rows}, sütun={nc if nc is not None else '?'} (ad çözülemedi)")
+    return lines
 
 
 _CONN_MARKERS = ("MCPTCONNECTION", "MCPTCHANNELUNIT", "CONNECTIONNAME", "CHANNELUNITNAME", "SIMATIC S7 Protocol Suite",

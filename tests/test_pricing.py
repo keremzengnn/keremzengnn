@@ -15,6 +15,13 @@ from pcs7_analyzer.pricing import PricingDraft, Product, EngRow, Technical
 PRICE_SENTINEL = "SENTETIK_FIYAT_FORMULU"
 
 
+@pytest.fixture(autouse=True)
+def _no_auto_template(monkeypatch):
+    """Repo / exe yanındaki gerçek şablon testleri etkilemesin (otomatik şablon testi kendi klasörünü verir)."""
+    from pcs7_analyzer import settings
+    monkeypatch.setattr(settings, "offer_template_dirs", lambda: [])
+
+
 def _col(i):
     return "ABCDEFGHIJKLMNOP"[i]
 
@@ -316,7 +323,7 @@ def test_outputs_and_cli(demo_an, tmp_path):
     out.mkdir()
     paths = pricing.write_outputs(demo_an, out, {}, None, tpl, logs.append)
     names = {p.name for p in paths}
-    assert names == {"teklif_taslak.xlsx", "teklif_dayanak.xlsx"}
+    assert names == {"teklif_taslak.xlsx", "teklif_dayanak.xlsx", "teklif_proje.csv"}
     filled = read_cells(out / "teklif_taslak.xlsx")
     assert filled["Proje"][("D", 5)].startswith("6ES7") and "Dayanak" not in filled     # Dayanak şablona eklenmez
     assert {"Dayanak", "Risk girdileri", "Teyit"} <= set(read_cells(out / "teklif_dayanak.xlsx"))
@@ -412,3 +419,109 @@ def test_eval_classify_and_compare(tmp_path):
     x = _book(tmp_path / "real.xlsx", [("Proje", _sheet(proje), False)])
     assert ev.read_offer_items(x) == [("6ES7651-5AX78-0YK5", 2)]
     assert "upgrade lisans paketi" in ev.render_md(None, ev.read_offer_items(x))
+
+
+# ---------------------------------------------------------------- tek teklif dosyası, otomatik şablon, CSV, OS Server
+def test_auto_template_pick_newest(demo_an, tmp_path, monkeypatch):
+    import os
+    from pcs7_analyzer import settings
+    d = tmp_path / "exe"
+    d.mkdir()
+    old = _v11(d / "Fiyatlama_Teklif_v10.xlsx")
+    new = _v11(d / "fiyatlama_v11.xlsx")
+    _v11(d / "~$Fiyatlama_v12.xlsx")                       # Office geçici dosyası sayılmaz
+    os.utime(old, (1_000_000, 1_000_000))
+    os.utime(new, (2_000_000, 2_000_000))
+    monkeypatch.setattr(settings, "offer_template_dirs", lambda: [d])
+    logs = []
+    assert settings.find_offer_template(logs.append) == new and any("en yenisi" in m for m in logs)
+    out = tmp_path / "o"
+    out.mkdir()
+    paths = pricing.write_outputs(demo_an, out, {}, None, None, logs.append)           # şablon verilmedi: otomatik bulunur
+    assert {p.name for p in paths} == {"teklif_taslak.xlsx", "teklif_dayanak.xlsx", "teklif_proje.csv"}
+    assert read_cells(out / "teklif_taslak.xlsx")["Proje"][("D", 5)].startswith("6ES7")   # şablon dolduruldu (v11 düzeni)
+    # ayardaki yol kayıpsa otomatik şablona düşer
+    out2 = tmp_path / "o2"
+    out2.mkdir()
+    pricing.write_outputs(demo_an, out2, {"fiyatlama_sablon": str(tmp_path / "yok.xlsx")}, None, None, logs.append)
+    assert "Proje" in read_cells(out2 / "teklif_taslak.xlsx") and any("bulunamadı" in m for m in logs)
+    monkeypatch.setattr(settings, "offer_template_dirs", lambda: [])
+    assert settings.find_offer_template() is None
+
+
+def test_project_csv_format(tmp_path):
+    d = _draft()
+    d.customer = "Test; \"A.Ş.\""
+    d.products[0].desc = 'Paket; "özel"'
+    p = pricing.write_project_csv(d, tmp_path / "teklif_proje.csv")
+    raw = p.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    import csv
+    import io
+    rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), delimiter=";"))
+    assert all(len(r) == 15 for r in rows)
+    assert rows[0][0] == "DI CS Project Team" and rows[1][0] == "Project " and rows[1][1] == f": {d.customer}"
+    assert rows[2][0] == "SD or STR "
+    assert rows[3][:12] == ["Position", "Item Group Number 1", "Product Description", "MLFB", "Qty", "Unit", "Exwork",
+                            "Delivery Time", "Order Code", "Status 1", "Status 2", "Status 3"]
+    assert rows[4][:6] == ["0010", "Lisans upgrade V9.x→V10.0", 'Paket; "özel"', "6ES7651-5AX78-0YK5", "2", "Piece(s)"]
+    assert rows[5][0] == "0020" and rows[5][4] == "" and rows[5][5] == "Piece(s)"          # adet bilinmiyor: boş
+    assert len(rows) == 4 + len(d.products)
+
+
+def _certain_roles(an):
+    import copy
+    an2 = copy.copy(an)
+    an2.os_projects = [copy.copy(o) for o in an.os_projects]
+    for o in an2.os_projects:
+        o.role_note = ""
+    return an2
+
+
+def test_os_server_qty_is_server_plus_standby(demo_an):
+    """Redundant çift (OS_SRV1 + OS_SRV1_StBy) = 2 server upgrade paketi. Rolü belirsiz OS (OS1000 'rolü teyit') client adedini
+    boş bırakır; nedeni teyitte yazılır. Rol belirsizliği giderilirse client = 4 (OS1000 + OSC01-03)."""
+    d = pricing.build_draft(demo_an, {})
+    srv = [p for p in d.products if "OS Server Upgrade" in p.desc]
+    assert srv and all(p.qty == 2 for p in srv)
+    cli = [p for p in d.products if "OS Client/SFC" in p.desc]
+    assert cli and all(p.qty is None for p in cli)
+    assert any("OS Client" in a and "Neden:" in a and "OS1000" in a for t, a in d.confirm)
+    d2 = pricing.build_draft(_certain_roles(demo_an), {})
+    srv2 = [p for p in d2.products if "OS Server Upgrade" in p.desc]
+    assert srv2 and all(p.qty == 2 for p in srv2)                                      # OS_SRV1 + OS_SRV1_StBy
+    assert all(p.qty == 4 for p in d2.products if "OS Client/SFC" in p.desc)
+    red = [p for p in d2.products if "Redundancy" in p.desc]
+    assert red and red[0].qty == 1                                                      # standby sayısı
+
+
+def test_full_mode_os_server_catalog(demo_an, tmp_path):
+    an2 = _certain_roles(demo_an)
+    # katalog yok: MLFB boş + teyit (MLFB uydurulmaz)
+    d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam"})
+    row = next(p for p in d.products if "OS Software Server" in p.desc)
+    assert row.mlfb == "" and row.qty == 2 and row.group == "Lisans (tam)" and row.kind == "tam lisans"
+    assert any(t == "OS Server tam lisans MLFB'si: katalog gerekli" for t, _a in d.confirm)
+    # sentetik katalog: açıklamadan bulunur; Redundancy / Upgrade satırları ve fiyat sütunu yok sayılır
+    cat = tmp_path / "kat.csv"
+    cat.write_text("MLFB,Description,List Price\n"
+                   "6ES7999-1AA00-0AA0,PCS 7 OS Software Server V10.0 (sentetik),9999\n"
+                   "6ES7999-2AA00-0AA0,PCS 7 OS Software Server V10.0 Redundancy (sentetik),9999\n"
+                   "6ES7999-3AA00-0AA0,PCS 7 OS Software Server Upgrade V10.0 (sentetik),9999\n", encoding="utf-8")
+    d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam", "katalog_yolu": str(cat)})
+    row = next(p for p in d.products if "OS Software Server" in p.desc)
+    assert row.mlfb == "6ES7999-1AA00-0AA0" and row.qty == 2
+    assert not any(t == "OS Server tam lisans MLFB'si: katalog gerekli" for t, _a in d.confirm)
+    # birden fazla aday: seçilmez
+    cat.write_text("MLFB,Description\n6ES7999-1AA00-0AA0,OS Software Server V10.0 PO100\n"
+                   "6ES7999-1AB00-0AA0,OS Software Server V10.0 PO1000\n", encoding="utf-8")
+    d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam", "katalog_yolu": str(cat)})
+    assert next(p for p in d.products if "OS Software Server" in p.desc).mlfb == ""
+    assert any("katalog gerekli" in t and "6ES7999-1AA00-0AA0" in a for t, a in d.confirm)
+
+
+def test_f_system_signature_only_on_customer_side():
+    from pcs7_analyzer.pricing import _texts
+    sie = [x["text"] for x in _texts()["technical"]["siemens"]]
+    cus = [x["text"] for x in _texts()["technical"]["customer"]]
+    assert not any("safety imzası" in t for t in sie) and any("safety imza" in t for t in cus)

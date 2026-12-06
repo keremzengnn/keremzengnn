@@ -1,4 +1,4 @@
-"""Envanter sadeleştirme: .s7h adet tekilleştirme, OS client grupları, 'build tespit edilemedi', xlsx widths/note."""
+"""Envanter sadeleştirme: .s7h adet tekilleştirme, OS client grupları, boş build hücresi, xlsx widths/note."""
 import zipfile
 
 from pcs7_analyzer import inventory as I
@@ -40,8 +40,8 @@ def test_current_state_hw_line_tolerates_unknown_adet():
 
 
 def test_wincc_build_label():
-    assert I.wincc_build_label("V08.00.00.00") == "build tespit edilemedi"
-    assert I.wincc_build_label("V07.03.20.04") == "V07.03.20.04" and I.wincc_build_label("") == "-"
+    assert I.wincc_build_label("V08.00.00.00") == ""                 # belirlenemeyen build: hücre boş (metin yazılmaz)
+    assert I.wincc_build_label("V07.03.20.04") == "V07.03.20.04" and I.wincc_build_label("") == ""
 
 
 def _os(name, build="V07.03.20.04"):
@@ -78,7 +78,7 @@ def test_client_group_only_different_client_listed_separately():
 def test_server_and_unknown_role_grouped_by_role_and_build_label():
     inv = _inv_os([], extra=[("SRV1", "server"), ("X1", "")])       # rol "" = belirlenemedi
     rows = {r[1]: r[2] for r in I._os_state_rows(inv, set())}
-    assert rows["OS server"].startswith("SRV1 (ES; WinCC build tespit edilemedi;")
+    assert rows["OS server"].startswith("SRV1 (ES; custom picture") and "build" not in rows["OS server"]   # build yazılmaz
     assert list(rows) == ["OS server"]                              # rolü belirsiz proje ana sayfada yok
 
 

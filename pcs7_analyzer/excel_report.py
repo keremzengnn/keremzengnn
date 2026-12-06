@@ -28,7 +28,7 @@ from .mlfb_info import describe
 from .parsers.subblk import lang_name
 from .report import (REFERENCES, SETUP_HEADERS, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows,
                      decision, manual_items, offer_inputs, prep_list, quote_rows, required_setup_rows, tr_upper,
-                     unique_stations, _mlfb_text, os_role_note)
+                     unique_stations, _mlfb_text, os_role_note, cpu_label)
 from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
@@ -235,7 +235,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         st = next((s for s in unique_stations(an) if s.project == b.info.project), None)
         apl = ", ".join(f"{a} ({n})" for a, n in sorted(b.libraries.get("APL", {}).items()))
         rows.append([b.as_label, tr_upper(an.mp_of(b.info.project)), ", ".join(conns_by_as.get(b.as_label.upper(), [])),
-                     "; ".join(_mlfb_text(o, fw, n) for o, fw, n in st.cpus) if st else "",
+                     "; ".join(cpu_label(st.cpus)) if st else "",
                      "; ".join(_mlfb_text(o, fw, n) for o, fw, n in st.cps) if st else "",
                      ("F-capable" if st and st.f_capable else "") + (" / F-System" if "F-System" in b.features else ""),
                      (st.field_io or ", ".join(f"{k} ×{v}" for k, v in st.slaves.items())) if st else "",
@@ -375,7 +375,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         hdr_rows.add(len(rows))
         rows.append(list(netpro_view.STRUCT_HEADERS))
         rows += [list(r) for r in srows]
-    wb.add_sheet("Baglantilar", rows, header_rows=hdr_rows, filter_row=0, freeze=1, widths=[24, 32, 40, 12])
+    wb.add_sheet("Baglantilar", rows, header_rows=hdr_rows, filter_row=0, freeze=1, widths=[24, 32, 26, 40, 12])
 
     # ---------------- 7 ENG_SRV1_Farklar ----------------
     rows = [["Kategori", "Karşılaştırma", "Öğe", "Durum", "Detay"]] + diff_rows

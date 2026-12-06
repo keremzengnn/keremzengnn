@@ -588,7 +588,8 @@ def _version_bullets(an: Analysis) -> list[str]:
     fam = an.pcs7_family
     step7 = sorted({re.sub(r" ->.*| \(.*", "", v.value) for v in an.versions
                     if v.item.startswith("STEP 7") and not v.item.endswith("(kurulu)")})
-    wincc = sorted({re.sub(r" \(build.*", "", v.value) for v in an.versions if v.item == "WinCC"})
+    wincc = sorted({re.sub(r" \(build.*", "", v.value) for v in an.versions
+                    if v.item == "WinCC" and not v.value.startswith("build tespit edilemedi")})   # build okunamadı: yazılmaz
     inner = ", ".join([f"STEP 7 {s}" for s in step7] + wincc)
     libs = [v for v in an.versions if v.item in ("APL", "Basis Library", "S7 F Systems Failsafe Blocks")]
     lib_txt = "; ".join(f"{v.item} {v.value}" for v in libs)
@@ -656,6 +657,29 @@ def _mlfb_text(order: str, fw: str = "", name: str = "") -> str:
     return f"{base} {fw}".strip()
 
 
+def cpu_label(cpus) -> list[str]:
+    """Station CPU'ları tek ifadede: aynı tipten 2+ CPU (H-system) -> '2 × <MLFB / model> (H)'; tek CPU aynen."""
+    cnt = Counter(_mlfb_text(o, fw, n) for o, fw, n in cpus)
+    return [f"{v} × {k} (H)" if v > 1 else k for k, v in cnt.items()]
+
+
+def _link_rows(links) -> list[list[str]]:
+    """S7 program ↔ CPU ↔ station satırları; aynı station + aynı program (H-system'de iki CPU) tek satırda birleşir:
+    CPU = '2 × <CPU> (H)'."""
+    groups: dict[tuple, list] = {}
+    for lk in links:
+        groups.setdefault((lk.station_name or f"#{id(lk)}", lk.program_name or str(lk.program_id)), []).append(lk)
+    rows = []
+    for (_st, prog), lks in groups.items():
+        first = lks[0]
+        cnt = Counter(lk.cpu_name or "-" for lk in lks)
+        cpu = ", ".join(f"{n} × {k} (H)" if n > 1 else k for k, n in cnt.items())
+        rows.append([prog, next((lk.block_folder for lk in lks if lk.block_folder), None) or "-", cpu,
+                     f"{first.station_name} ({first.station_type})" if first.station_name else "-",
+                     next((lk.symbol_table for lk in lks if lk.symbol_table), None) or "-"])
+    return rows
+
+
 def unique_stations(an: Analysis) -> list:
     """AS tablosu için station'lar, (proje, ad) başına bir kez. Aynı station birden çok kaynaktan gelebilir
     (HW export + hOmSave7 ağacı / .s7h, iki yedek export); en çok modül içereni tutulur, sıra korunur."""
@@ -675,7 +699,7 @@ def _as_rows(an: Analysis) -> list[list[str]]:
     for s in sorted(unique_stations(an), key=lambda s: _natkey(s.name)):
         cpu = Counter(_mlfb_text(o, fw, n) for o, fw, n in s.cpus)
         cp = Counter(_mlfb_text(o, fw, n) for o, fw, n in s.cps)
-        comm = [k for k in cpu] + [k + (f" ({v // 2} çift)" if v > 2 and v % 2 == 0 else (f" ×{v}" if v > 2 else ""))
+        comm = cpu_label(s.cpus) + [k +(f" ({v // 2} çift)" if v > 2 and v % 2 == 0 else (f" ×{v}" if v > 2 else ""))
                                   for k, v in cp.items()]
         fam = Counter()
         for k, n in s.slaves.items():
@@ -858,8 +882,8 @@ def manual_items(an: Analysis) -> list[list[str]]:
     bk = licenses.po_from_backup(an)
     alm, sw = an.alm_licenses, an.installed_software
     rows = [
-        ["AS RT PO (PCS 7 License Information)", m.as_rt_po or (bk["as_rt_po"]["text"] if "as_rt_po" in bk else "eksik")],
-        ["OS PO", m.os_po or (bk["os_po"]["text"] if "os_po" in bk else "eksik")],
+        ["AS RT PO (PCS 7 License Information)", m.as_rt_po or (licenses.clean_source(bk["as_rt_po"]["text"]) if "as_rt_po" in bk else "eksik")],
+        ["OS PO", m.os_po or (licenses.clean_source(bk["os_po"]["text"]) if "os_po" in bk else "eksik")],
         ["Archive tag", m.archive_tags or "eksik"],
         ["Mevcut lisanslar (existing_licenses: kalem, adet, sürüm)", _existing_summary(an)],
         ["Tesisteki lisans key'leri (ALM)", m.license_keys or (f"ALM export'u backup'ta ({len(alm)} kayıt)" if alm else "eksik")],
@@ -1139,7 +1163,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
     sw = _software_rows(an, full)
     if sw:
         doc.append(Table(["AS", "Library / opsiyon", "Custom block'lar"], sw, cap("Yazılım içeriği"), widths=[10, 45, 45]))
-    srows = required_setup_rows(an_all, full)                                # teklif kalemleri tüm bulgularla (teklifle aynı)
+    srows = required_setup_rows(an_all, full) if full else []                # Word'de yok (HTML / Excel'de; teklif kalemleri teklifle aynı)
     if srows:
         doc.append(Heading(1, OPTIONS_HEADING))
         doc.append(Table(SETUP_HEADERS, srows, widths=[30, 16, 42, 12]))    # numarasız (Tablo 1-6 numaralandırması bozulmasın)
@@ -1183,13 +1207,37 @@ def build_document(an: Analysis, full: bool = True) -> list:
         if an.diag is not None:
             _diag_section(an, doc)
 
+    if not full:
+        _word_license(doc, an_all)                # müşteri raporu: kısa teklif ürün listesi (tam: HTML / Excel)
+        _confirm_section(an_all, doc)
+        _references(doc)                                     # Word: Referanslar en son bölüm
+        return doc
+
+    _references(doc)
+    _appendix(an, doc)
+    _confirm_section(an_all, doc)
+    return doc
+
+
+def _references(doc: list) -> None:
     doc.append(Heading(1, "Referans dokümanlar"))
     doc.append(Table(["No", "Doküman", "Doküman no.", "Tarih"], REFERENCES, widths=[6, 56, 22, 16]))
 
-    if full:
-        _appendix(an, doc)
-    _confirm_section(an_all, doc)
-    return doc
+
+WORD_LICENSE_ROWS = 12      # Word kısa lisans tablosu: en fazla satır (kalanı HTML / Excel 'Lisans_Upgrade')
+
+
+def _word_license(doc: list, an_all: Analysis) -> None:
+    """Word (müşteri raporu): teklif ürün listesiyle aynı kalemler, tek kısa tablo. Teklif girdisi yoksa bölüm yazılmaz."""
+    offer = offer_rows(an_all)
+    if offer is None or not offer[0]:
+        return
+    rows, ids = offer
+    doc.append(Heading(1, "Gerekli upgrade lisansları"))
+    doc.append(Table(OFFER_HEADERS, rows[:WORD_LICENSE_ROWS], widths=[22, 20, 6, 52],      # numarasız (Tablo 1-6 bozulmaz)
+                     row_ids=ids[:WORD_LICENSE_ROWS]))
+    if len(rows) > WORD_LICENSE_ROWS:
+        doc.append(Note(_more(len(rows) - WORD_LICENSE_ROWS, "Lisans_Upgrade", "kalem")))
 
 
 def _netpro_section(an: Analysis, doc: list) -> None:
@@ -1205,7 +1253,7 @@ def _netpro_section(an: Analysis, doc: list) -> None:
     if not rows:
         return
     doc.append(Heading(1, "Bağlantılar"))
-    doc.append(Table(netpro_view.HEADERS, rows, widths=[22, 28, 38, 12]))       # eksiksiz liste (S7 connection'lar)
+    doc.append(Table(netpro_view.HEADERS, rows, widths=[20, 26, 22, 32, 10]))       # eksiksiz liste (S7 connection'lar)
     doc.append(Note(f"{len(rows)} bağlantı. Excel: 'Baglantilar'."))
 
 
@@ -1300,7 +1348,7 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Heading(2, "HW Config detayı"))
         rows = []
         for s in sorted(unique_stations(an), key=lambda s: _natkey(s.name)):
-            rows.append([s.name, "; ".join(_mlfb_text(o, fw, n) for o, fw, n in s.cpus) or "-",
+            rows.append([s.name, "; ".join(cpu_label(s.cpus)) or "-",
                          "; ".join(_mlfb_text(o, fw, n) for o, fw, n in s.cps) or "-",
                          str(s.h_sync or "-"), "-" if s.f_capable is None else ("Evet" if s.f_capable else "Hayır"),
                          "-" if s.pdm_used is None else ("Evet" if s.pdm_used else "Hayır"), (f"s7h: {len(s.source.split(', '))} dosya ({s.source.split(', ')[0].rsplit('/', 1)[0]})" if s.kind == "s7h"
@@ -1344,10 +1392,7 @@ def _appendix(an: Analysis, doc: list) -> None:
     sure_links = [lk for lk in (an.blockmap.links if an.blockmap is not None else []) if lk.confidence == "KANIT"]
     if sure_links:
         doc.append(Heading(2, "S7 program ↔ CPU ↔ station"))
-        doc.append(Table(["S7 program", "Block klasörü", "CPU", "Station", "Symbol table"],
-                         [[lk.program_name or str(lk.program_id), lk.block_folder or "-", lk.cpu_name or "-",
-                           f"{lk.station_name} ({lk.station_type})" if lk.station_name else "-", lk.symbol_table or "-"]
-                          for lk in sure_links]))
+        doc.append(Table(["S7 program", "Block klasörü", "CPU", "Station", "Symbol table"], _link_rows(sure_links)))
     doc.append(Heading(2, "Block klasörleri"))
     rows, empty = [], []
     for b in an.block_folders:
@@ -1394,7 +1439,8 @@ def _appendix(an: Analysis, doc: list) -> None:
     if an.os_projects:
         doc.append(Heading(2, "OS projeleri"))
         doc.append(Table(["OS projesi", "Rol", "Yer", "WinCC", "Custom picture", "Faceplate", "Script", "OPC", "Klasör"],
-                         [[o.info.name, o.role, "ES" if o.in_es else "OS PC kopyası", o.info.wincc_build or "-",
+                         [[o.info.name, o.role, "ES" if o.in_es else "OS PC kopyası",
+                           "" if not o.info.wincc_build or o.info.wincc_build.endswith(".00.00") else o.info.wincc_build,
                            str(o.pictures.get("custom", 0)), str(o.pictures.get("faceplate", 0) + o.pictures.get("f_faceplate", 0)),
                            str(len(o.scripts)), _fmt_list(o.opc, 3), o.info.path]
                           for o in an.os_projects]))

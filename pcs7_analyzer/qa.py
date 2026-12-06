@@ -224,16 +224,12 @@ def qa_unreadable(q):
 
 
 def qa_highlight(q):
-    """Sarı highlight yalnız 'Teyit edilecek noktalar' bölümünde olur; ana bölümlerde kalmamalı."""
+    """Word'de sarı highlight kullanılmaz (teyit bölümü dahil)."""
     if not q.docx:
         return
-    from .confirm import HEADING
-    runs = q.docx["runs"]
-    cut = next((i for i, r in enumerate(runs) if r["text"].strip() == HEADING), len(runs))
-    main = [r["text"] for r in runs[:cut] if r["highlight"] and r["text"].strip()]
-    if main:
-        yield Issue(HATA, "HIGHLIGHT", f"{len(main)} metin ana bölümde sarı highlight'lı (ilk: '{main[0][:60]}')",
-                    "rapor.docx")
+    hl = [r["text"] for r in q.docx["runs"] if r["highlight"] and r["text"].strip()]
+    if hl:
+        yield Issue(HATA, "HIGHLIGHT", f"{len(hl)} metin sarı highlight'lı (ilk: '{hl[0][:60]}')", "rapor.docx")
 
 
 def qa_direct_format(q):

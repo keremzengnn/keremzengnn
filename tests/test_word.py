@@ -92,12 +92,14 @@ def test_body_structure(docx):
     assert sum(1 for k in kids if k.startswith("<w:sectPr")) == 1
     order = ["ÖZET", "Sonuç: Proje upgrade edilebilir", "Tablo 1: Genel değerlendirme", "PROJE ENVANTERİ",
              "Tablo 2: AS envanteri", "Tablo 3: OS yapısı", "Tablo 4: WinCC yapısı", "Tablo 5: Yazılım içeriği",
-             "RİSKLER", "Zorluklar", "Tablo 6: Zorluklar ve etkileri", "Referans dokümanlar"]
+             "RİSKLER", "Zorluklar", "Tablo 6: Zorluklar ve etkileri", "Gerekli upgrade lisansları",
+             "Teyit edilecek noktalar", "Referans dokümanlar"]               # Referanslar en son bölüm
     pos = [d.index(x) for x in order]
     assert pos == sorted(pos)
     assert "Teklif öncesi" not in d and "Ek A" not in d and "hazırlık listesi" not in d   # Word = müşteri raporu
-    assert d.count("<w:tbl>") == 8            # + numarasız 'Kullanılan opsiyon / add-on' tablosu
-    assert "Mevcut mimari" in d and "Kullanılan opsiyon / add-on" in d
+    assert d.count("<w:tbl>") == 8            # 6 numaralı + numarasız lisans tablosu + Referanslar
+    assert "Mevcut mimari" in d and "Kullanılan opsiyon / add-on" not in d             # setup detayı Word'de yok
+    assert "Ağ yapısı" not in d and "<w:highlight" not in d
     assert 'w:val="Topline"' in d and 'w:val="berschrift1"' in d and 'w:val="TableHead"' in d
 
 
@@ -140,7 +142,7 @@ def test_assumption_runs_highlighted():
     assert "highlight" not in _runs("teyit edilmeli", highlight=False)
 
 
-def test_highlight_only_in_confirm_section(tmp_path):
+def test_no_highlight_anywhere_in_word(tmp_path):
     from pcs7_analyzer import confirm
     from pcs7_analyzer.report import Bullets, Heading, Para, ReportMeta
     from pcs7_analyzer.settings import find_template
@@ -149,6 +151,5 @@ def test_highlight_only_in_confirm_section(tmp_path):
     out = DocxBuilder(find_template()).render(blocks, ReportMeta(), ("k", ["a"], "b", "c"), tmp_path / "x.docx")
     import zipfile
     xml = zipfile.ZipFile(out).read("word/document.xml").decode("utf-8")
-    assert xml.count('<w:highlight w:val="yellow"/>') == 2           # sadece "Konu:" ve " aksiyon"
+    assert "<w:highlight" not in xml                                  # teyit bölümü dahil hiçbir yerde sarı yok
     assert xml.index("ana metin") < xml.index(confirm.HEADING) < xml.index("aksiyon")
-    assert 'highlight' not in xml[:xml.index("aksiyon") - 200].split(confirm.HEADING)[0]

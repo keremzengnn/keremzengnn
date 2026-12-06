@@ -24,10 +24,11 @@ def test_analysis_reads_netpro(tmp_path):
     assert an.netpro is not None and len(an.netpro.connections) == 6
     rows = netpro_view.rows(an.netpro)
     assert len(rows) == 4                                         # H station'ın iki özdeş tablosu tek satır
-    assert ["AS_TWO", "Conn_C", "AS_ONE / PROJ_A", "Evet"] in rows
-    assert ["AS_ONE", "Conn_A", "AS_FAR / OTHER_PRJ", "Hayır"] in rows
+    assert ["AS_TWO", "Conn_C", "W#16#0001", "AS_ONE / PROJ_A", "Evet"] in rows
+    assert ["AS_ONE", "Conn_A", "W#16#0001", "AS_FAR / OTHER_PRJ", "Hayır"] in rows
     assert not any("7" == c for r in rows for c in r)             # ART kodu sütunu yok
-    assert netpro_view.HEADERS == ["Station", "Bağlantı adı", "Partner (station / proje)", "Aynı proje"]
+    assert netpro_view.HEADERS == ["Station", "Bağlantı adı", "ID", "Partner (station / proje)", "Aynı proje"]
+    assert all(c.local_id is not None and c.partner_id is None for c in an.netpro.connections)   # partner ID alanı yok: üretilmez
 
 
 def test_open_item_only_when_not_read(tmp_path):
@@ -76,12 +77,25 @@ def test_inventory_sheet(tmp_path):
     inv = build_inventory(_fixture(tmp_path))
     assert inv.has("Bağlantılar") and "Bağlantılar" in SHEET_ORDER
     sh = inv.sheet("Bağlantılar")
-    assert sh.headers == netpro_view.HEADERS[:3] and len(sh.rows) == 4 and not sh.note     # 'Aynı proje' sütunu yok
-    assert any(r[2].endswith(" (başka proje)") for r in sh.rows)
+    assert sh.headers == netpro_view.HEADERS[:4] and len(sh.rows) == 4 and not sh.note     # 'Aynı proje' sütunu yok
+    assert any(r[3].endswith(" (başka proje)") for r in sh.rows) and all(r[2].startswith("W#16#") for r in sh.rows)
     assert [c for c in inv.confirm if c.topic == "PC station"]
 
 
 def test_demo_has_connections(tmp_path):
     an = analyze(build_demo_project(tmp_path))
     rows = netpro_view.rows(an.netpro)
-    assert ["AS02", "AS02_PARTNER", "AS_FAR / PARTNER_PRJ", "Hayır"] in rows
+    assert any(r[:2] == ["AS02", "AS02_PARTNER"] and r[3:] == ["AS_FAR / PARTNER_PRJ", "Hayır"] for r in rows)
+
+
+def test_id_text_hex_local_and_partner():
+    from types import SimpleNamespace as NS
+    assert netpro_view.id_text(NS(local_id=1, partner_id=None)) == "W#16#0001"
+    assert netpro_view.id_text(NS(local_id=0x10, partner_id=0x2A)) == "W#16#0010 → W#16#002A"
+    assert netpro_view.id_text(NS(local_id=None, partner_id=None)) == ""        # alan yok: değer uydurulmaz
+
+
+def test_partner_id_read_only_from_named_field():
+    from pcs7_analyzer.parsers.netpro import PARTNER_ID_FIELDS, _first_int
+    assert _first_int(({"LOCALID": 3}, {"REMID": "7"}, {}), PARTNER_ID_FIELDS) == 7
+    assert _first_int(({"LOCALID": 3}, {}), PARTNER_ID_FIELDS) is None

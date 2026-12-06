@@ -40,6 +40,19 @@ def _kb_status() -> str:
     return f"Doküman arşivi: var ({mb:.0f} MB)"
 
 
+def _offer_status() -> str:
+    """Teklif şablonu / katalog durumu (tek satır): ayar > exe / repo yanındaki Fiyatlama*_v*.xlsx > şablonsuz."""
+    st = settings.load()
+    sab = st.get("fiyatlama_sablon", "")
+    if sab and Path(sab).is_file():
+        t = f"Teklif şablonu: {Path(sab).name}"
+    else:
+        auto = settings.find_offer_template()
+        t = f"Teklif şablonu: {auto.name} (otomatik)" if auto else "Teklif şablonu: yok (şablonsuz taslak)"
+    kat = st.get("katalog_yolu", "")
+    return t + (f" · Katalog: {Path(kat).name}" if kat and Path(kat).is_file() else " · Katalog: yok")
+
+
 def _write_error_log(out_dir: Path | None, tb: str) -> Path:
     """Traceback'i çıktı klasörünün log.txt'sine (yoksa ayar klasörüne) ekler; dosya yolunu döndürür."""
     for d in ([out_dir] if out_dir else []) + [settings.settings_path().parent]:
@@ -248,7 +261,7 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     col_btn.pack(side="left", padx=6)
     cmp_btn = ttk.Button(obtn, text="Karşılaştır (B seç)…")
     cmp_btn.pack(side="left")
-    tkl_btn = ttk.Button(obtn, text="Teklif Excel'ini doldur…")
+    tkl_btn = ttk.Button(obtn, text="Teklif Excel'ini doldur")
     tkl_btn.pack(side="left", padx=6)
     kb_btn = ttk.Button(obtn, text="Siemens doküman arşivi (KB) oluştur…")
     kb_btn.pack(side="left", padx=6)
@@ -264,6 +277,12 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     team = settings.team_file()
     if team:
         ttk.Label(info, text=f"   Ekip ayarları: {team}", style="Hint.TLabel").pack(side="left")
+    offer_var = tk.StringVar(value=_offer_status())
+    tinfo = ttk.Frame(other)
+    tinfo.pack(fill="x", pady=(4, 0))
+    ttk.Button(tinfo, text="Teklif şablonu…", command=lambda: pick_offer_template()).pack(side="left")
+    ttk.Button(tinfo, text="Ürün kataloğu…", command=lambda: pick_catalog()).pack(side="left", padx=6)
+    ttk.Label(tinfo, textvariable=offer_var, style="Hint.TLabel").pack(side="left")
 
     # Gelişmiş (opsiyonel): backup dışındaki WinCC export'u, PO, PC station listesi, önceki rapor
     adv = ttk.Frame(other)
@@ -502,13 +521,26 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
         if not src_var.get().strip():
             messagebox.showwarning("Backup", "Önce backup'ı (yukarıda) seçin.")
             return
+        # Şablon sorulmaz: ayar `fiyatlama_sablon` > exe / repo yanındaki Fiyatlama*_v*.xlsx > şablonsuz taslak
+        start("teklif")
+
+    def pick_offer_template():
         saved = settings.load().get("fiyatlama_sablon", "")
-        t = filedialog.askopenfilename(title="Boş fiyatlama şablonu (.xlsx) (iptal = şablonsuz taslak)",
+        t = filedialog.askopenfilename(title="Teklif şablonu (.xlsx) - bir kez seçilir, ayarlara kaydedilir",
                                        initialdir=str(Path(saved).parent) if saved else init_dir(),
                                        filetypes=[("Excel", "*.xlsx"), ("Tümü", "*.*")])
         if t:
             settings.save({"fiyatlama_sablon": t})
-        start("teklif", t or "")
+            offer_var.set(_offer_status())
+
+    def pick_catalog():
+        saved = settings.load().get("katalog_yolu", "")
+        t = filedialog.askopenfilename(title="Ürün kataloğu (KG_STPCS7 PDF / xlsx / csv) - bir kez seçilir",
+                                       initialdir=str(Path(saved).parent) if saved else init_dir(),
+                                       filetypes=[("Katalog", "*.pdf *.xlsx *.csv"), ("Tümü", "*.*")])
+        if t:
+            settings.save({"katalog_yolu": t})
+            offer_var.set(_offer_status())
 
     def start_kb():
         messagebox.showinfo("Doküman arşivi",

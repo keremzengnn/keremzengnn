@@ -197,7 +197,8 @@ def quote_inputs(an) -> list[list[str]]:
             parts.append(f"{label}: {man}")
             srcs.add("manuel giriş")
         elif key in bk:
-            parts.append(f"{label}: {bk[key]['text']}")
+            from .licenses import clean_source
+            parts.append(f"{label}: {clean_source(bk[key]['text'])}")
             srcs.add("backup (PCS 7 License Information ile doğrula)")
         else:
             parts.append(f"{label}: veri yok, manuel giriş")

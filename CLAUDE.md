@@ -222,7 +222,7 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
   "library" (OS PC kopyası değil). Karışık versiyon sadece gerçek sürümlerle (ELEMENTA/ELEM_400 değil). OS-only projede
   S7RESOFF yok uyarısı verilmez. yapi_tanisi'nde block author dağılımı (eski PCS 7 Library author'larını eşlemek için).
 - Üçüncü proje turu (2026-10-24): 15 .mcp'nin hepsinde sadece 'V08.00.00.00' (block'lar APL V9.1) -> 'xx.00.00' build
-  PCS 7 ailesi için hiç kullanılmaz ("build tespit edilemedi"), analiz + envanter. Word risk tablosu konu başına
+  PCS 7 ailesi için hiç kullanılmaz (build hücresi boş kalır, "build tespit edilemedi" yazılmaz), analiz + envanter. Word risk tablosu konu başına
   `report.WORD_MAX_FINDINGS` bulgu, kalanı "+N bulgu daha (Excel 'Bulgular')".
 - Kapsam: `docs/COVERAGE.md` (her madde YAPILDI / KISMİ / YAPILAMADI + neden), kararlar `docs/DECISIONS.md`.
 - `blockmap.py`: ID zinciri hrs/S7RESOFF → linkhrs.lnk (01 60 11 00 + int16) → ombstx/offline/<ID:08X>; HRELATI1 RELID 16

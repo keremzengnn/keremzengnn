@@ -13,7 +13,7 @@ from pcs7_analyzer import confirm, licenses
 from pcs7_analyzer.analyze import ManualInputs, analyze
 from pcs7_analyzer.demo import build_demo_project
 from pcs7_analyzer.excel_report import SHEETS, write_excel
-from pcs7_analyzer.report import (Heading, build_document, confirm_items, prep_list, render_html, render_markdown,
+from pcs7_analyzer.report import (Heading, Table, build_document, confirm_items, prep_list, render_html, render_markdown,
                                   version_note)
 
 DATA = Path(licenses.__file__).parent / "data"
@@ -92,8 +92,10 @@ def test_counts_redundant_server_and_clients():
 def test_counts_blank_when_role_uncertain():
     note = "rol proje adından belirlenemedi, client olarak sınıflandırıldı"
     inp = licenses.counts_from_analysis(_fake([_os("PRJ_SRV1", "server"), _os("XYZ", "client", note=note)]))
-    assert inp.counts["os_server"] is None and inp.counts["os_client"] is None     # tahmin yok
+    assert inp.counts["os_server"] == 1 and inp.counts["os_client"] is None     # server rolü belli: adet yazılır; client tahmin yok
     assert any("manuel" in n for n in inp.notes)
+    inp = licenses.counts_from_analysis(_fake([_os("PRJ_SRV1", "server", note=note), _os("X", "client")]))
+    assert inp.counts["os_server"] is None and inp.counts["os_client"] == 1
 
 
 # ---------------- zincir / görünüm ----------------
@@ -199,8 +201,10 @@ def test_os_po_per_project_not_largest(an):
 def test_full_report_has_license_section_word_does_not(an):
     full = build_document(_with(an, "V8.1"), full=True)
     assert "Gerekli upgrade lisansları" in [b.text for b in full if isinstance(b, Heading)]
-    word = build_document(_with(an, "V8.1"), full=False)
-    assert "Gerekli upgrade lisansları" not in [b.text for b in word if isinstance(b, Heading)]
+    word = build_document(_with(an, "V8.1"), full=False)       # Word: tek kısa teklif ürün tablosu (kademe tabloları / bullet'lar yok)
+    heads = [b.text for b in word if isinstance(b, Heading)]
+    assert heads.count("Gerekli upgrade lisansları") == 1 and heads[-2:] == ["Teyit edilecek noktalar", "Referans dokümanlar"]
+    assert not any(isinstance(b, Table) and b.headers[0] == "Paket" for b in word)
     for render in (render_html, render_markdown):
         assert "Gerekli upgrade lisansları" in render(_with(an, "V8.1"))
 

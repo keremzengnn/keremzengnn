@@ -1171,10 +1171,31 @@ def os_limits(c, an):
     return out
 
 
+def _mdf_metric(an, os_name: str, metric: str):
+    """(değer, .mdf yolu) — sadece doğrulanmış tablo okumasından (parsers.wincc_mdf); yoksa (None, '')."""
+    vals = [(m.counts[metric], m.source) for m in (getattr(an, "wincc_mdf", None) or [])
+            if m.os_project == os_name and m.validated and metric in m.counts]
+    return (sum(v for v, _ in vals), vals[0][1]) if vals else (None, "")
+
+
 def lic_archive_tags(c, an):
-    if not _os_pool(an):
+    pool = _os_pool(an)
+    if not pool:
         return []
-    return [_f(c, "Archive tag sayısı backup'tan okunamıyor (Tag Logging arşiv tanımları). OS server / single station başına en "
+    out, missing = [], []
+    for o in pool:
+        n, srcf = _mdf_metric(an, o.info.name, "archive_tags")
+        if n is None:
+            missing.append(o)
+            continue
+        over = n > LIM_ARCHIVE_TAGS_OS
+        out.append(_f(c, f"{o.info.name}: {fmt_num(n)} archive tag (Tag Logging tablosundan okundu); OS başına en fazla "
+                         f"{fmt_num(LIM_ARCHIVE_TAGS_OS)}" + (" -> LİMİT AŞILIYOR." if over else ".") +
+                      " 'WinCC Archive' lisansları toplanır (1.500'den başlar); redundant sistemde iki arşiv için de lisans gerekir.",
+                      [srcf], scope=o.info.name, severity=M if over else None))
+    if out and not missing:
+        return out
+    return out + [_f(c, "Archive tag sayısı backup'tan okunamıyor (Tag Logging arşiv tanımları). OS server / single station başına en "
                   f"fazla {fmt_num(LIM_ARCHIVE_TAGS_OS)} archive tag; 'WinCC Archive' lisansları toplanır (1.500'den başlar), "
                   "redundant sistemde iki arşiv için de lisans gerekir, Process Historian kullanılıyorsa OS'larda yine "
                   "WinCC Archive gerekir.", [], Confidence.LOW,
@@ -1273,10 +1294,35 @@ def as_min_po_memory(c, an):
                        "FAQ 38855207 tablosundan (data/min_po_by_memory.csv) bul ve AS RT PO ile karşılaştır.")]
 
 
+def wincc_script_risk(c, an):
+    """WinCC script'lerinde 3rd party bileşen / DLL / SQL / Shell (parsers.wincc_scripts). Script içeriği yazılmaz."""
+    out = []
+    for o in an.os_projects:
+        si = getattr(o, "script_info", None)
+        if o.info.is_library or not si or not si.has_risk:
+            continue
+        d = (f"{o.info.name}: script'lerde ({si.n_files} dosya, {fmt_num(si.lines)} satır) dış bileşen kullanımı: "
+             + "; ".join(si.risk_labels()) + ". V10.0 SP2'de (yeni Windows / SQL / 64 bit) bu çağrıların çalışması "
+             "ve 3rd party bileşenlerin uyumu test edilmeli.")
+        if si.has_direct_risk:
+            out.append(_f(c, d, [o.info.path or o.info.name], scope=o.info.name))
+        else:
+            out.append(_f(c, d, [o.info.path or o.info.name], Confidence.LOW, scope=o.info.name,
+                          confirm=f"{o.info.name}: script'lerde geçen ProgID'lerin ({_short(si.progids_3rd, 4)}) 3rd party olup "
+                                  "olmadığını ve V10.0 SP2 uyumunu teyit et."))
+    return out
+
+
 def os_language(c, an):
     if not an.os_projects:
         return []
-    return [_f(c, "OS proje dilleri ve PC işletim sistemi dili backup'tan okunamıyor. Asian dil kolonu / Asian OS / Asian "
+    out = []
+    for o in _os_pool(an):
+        n, srcf = _mdf_metric(an, o.info.name, "languages")
+        if n is not None:
+            out.append(_f(c, f"{o.info.name}: text library'de {n} dil (WinCC veritabanından okundu). Dil kolonlarının Asian "
+                             "olup olmadığı dosyadan okunamıyor.", [srcf], scope=o.info.name))
+    return out + [_f(c, "OS proje dilleri ve PC işletim sistemi dili backup'tan okunamıyor. Asian dil kolonu / Asian OS / Asian "
                   "PCS 7 sürümü varsa USB hardlock gerekir; Asian metin gerekmiyorsa dil kolonları OS text library'den "
                   "silinir. Update sonrası eklenen display dillerinde mesaj metinleri block instance'larında İngilizce görünür.",
                [], Confidence.LOW,
@@ -1386,6 +1432,8 @@ CHECKS: list[Check] = [
           f"{RELEASED_V91}; {RELEASED}", hw_released_dropped),
     Check("OS_LANGUAGE", "OS / PC dili", "Asian text / USB hardlock; eklenen display dillerinde İngilizce mesaj metni", L,
           f"{SW_UPDATE}, 4.2 / 9.5.3", os_language),
+    Check("WINCC_SCRIPT_RISK", "WinCC script'leri", "Script'lerde 3rd party ProgID / dış DLL / SQL / Shell kullanımı", M, "-",
+          wincc_script_risk),
 ]
 
 
@@ -1490,6 +1538,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "HW_RELEASED_DROPPED": ("V10.0 SP2'de released olmayan modülleri değiştir; halef modülü Released Modules / Compatibility Tool ile belirle.",
                             "Siemens + Müşteri"),
     "OS_LANGUAGE": ("OS proje dillerini ve PC dilini müşteriden teyit et; Asian text varsa USB hardlock planla.", "Müşteri"),
+    "WINCC_SCRIPT_RISK": ("Script'leri V10.0 SP2'de test et; 3rd party bileşenlerin uyumunu teyit et.", "Siemens"),
 }
 
 

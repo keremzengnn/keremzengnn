@@ -72,7 +72,10 @@ def test_package_gives_same_analysis(tmp_path):
     with zipfile.ZipFile(z) as zf:
         names = set(zf.namelist())
     assert MANIFEST in names
-    assert not any(n.lower().endswith((".pdl", ".ldf")) for n in names)
+    assert not any(n.lower().endswith(".ldf") for n in names)
+    with zipfile.ZipFile(z) as zf:       # PDL: sadece yapı prob'u için ilk 3 custom, ilk N KB (kesik)
+        pdl = [i for i in zf.infolist() if i.filename.lower().endswith(".pdl")]
+    assert len(pdl) <= 3 and all(i.file_size <= 256 * 1024 and not i.filename.rsplit("/", 1)[-1].startswith("@") for i in pdl)
     assert _comparable(analyze(bk)) == _comparable(analyze(z))
     inv_a, inv_b = build_inventory(bk), build_inventory(z)
     def rows(s):   # Mevcut durum 'Genel' (kaynak adı / dosya sayısı) ve uyarı sayısı paket ile farklı olabilir

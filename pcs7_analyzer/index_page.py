@@ -31,6 +31,7 @@ FILES = [
     ("rapor.xlsx", "Müşteri / teklif", "Analiz Excel'i: AS envanteri, HW modüller, custom block'lar, OS/WinCC, farklar"),
     ("teklif_taslak.xlsx", "Müşteri / teklif", "Teklif taslağı: fiyatlama şablonu doldurulmuş (şablon verilmediyse şablonsuz taslak): MLFB / adet / açıklama, mühendislik, teknik açıklamalar; fiyat yok"),
     ("teklif_dayanak.xlsx", "Müşteri / teklif", "Teklif dayanağı: her satırın nedeni + Finding ID, risk girdileri, teyit edilecek noktalar"),
+    ("teklif_proje.csv", "Müşteri / teklif", "Teklif ürün kalemleri, şablondaki Proje sayfası CSV biçiminde (';' ayraçlı, içe aktarma için)"),
     ("envanter.xlsx", "Detay", "Envanter Excel'i: backup'taki her şey sayfa sayfa (Mevcut durum ilk sayfa)"),
     ("semboller.xlsx", "Detay", "Symbol table'lar (tüm semboller) ve sembol kontrolleri"),
     ("fark.xlsx", "Detay", "Karşılaştırma: iki backup arasındaki farklar + hangisi baz alınmalı"),

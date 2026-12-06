@@ -15,11 +15,12 @@ from pathlib import Path
 
 KEYS = ("author", "department", "template", "released", "out_root", "target", "kb_db", "last_source_dir",
         "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_lisans_modu",
-        "teklif_oneri_notlari")
+        "teklif_oneri_notlari", "katalog_yolu")
 BOOL_KEYS = ("teklif_oneri_notlari",)     # true / false (varsayılan true: Mühendislik E sütununa kısa öneri notu)
 DICT_KEYS: tuple = ()     # değeri nesne olan ayarlar (şu an yok; mühendislik saati ekip tarafından girilir, hesaplanmaz)
 TEAM_FILE = "pcs7_analyzer_ayarlar.json"
-_PATH_KEYS = ("template", "released", "out_root", "kb_db", "fiyatlama_sablon")
+_PATH_KEYS = ("template", "released", "out_root", "kb_db", "fiyatlama_sablon", "katalog_yolu")
+OFFER_TEMPLATE_GLOB = "fiyatlama*_v*.xlsx"      # exe / repo yanında aranan şablon deseni (büyük-küçük harf duyarsız)
 
 
 def settings_path() -> Path:
@@ -99,6 +100,42 @@ def find_template(explicit: str | None = None) -> Path | None:
             for p in sorted(d.glob("*.dotx")):
                 return p
     return None
+
+
+def offer_template_dirs() -> list[Path]:
+    """Teklif şablonunun otomatik aranacağı klasörler: exe'nin klasörü (donmuş), repo kökü (Baslat.bat yanı)."""
+    dirs: list[Path] = []
+    if getattr(sys, "frozen", False):
+        dirs.append(Path(sys.executable).resolve().parent)
+    dirs.append(Path(__file__).resolve().parents[1])
+    return dirs
+
+
+def find_offer_template(log=None) -> Path | None:
+    """exe / repo yanında `Fiyatlama*_v*.xlsx` deseninde şablon; birden fazlaysa en yeni mtime (log'a yazılır). Yoksa None."""
+    import fnmatch
+    found: dict[str, tuple[float, Path]] = {}
+    for d in offer_template_dirs():
+        try:
+            entries = list(d.iterdir())
+        except OSError:
+            continue
+        for p in entries:
+            n = p.name.lower()
+            if n.startswith(("~$", "teklif_")) or not fnmatch.fnmatchcase(n, OFFER_TEMPLATE_GLOB):
+                continue
+            try:
+                if p.is_file():
+                    found[str(p.resolve())] = (p.stat().st_mtime, p)
+            except OSError:
+                continue
+    if not found:
+        return None
+    ranked = sorted(found.values(), key=lambda t: (t[0], t[1].name), reverse=True)
+    if len(ranked) > 1 and log:
+        log(f"Birden fazla teklif şablonu bulundu; en yenisi kullanılıyor: {ranked[0][1].name} "
+            f"(diğerleri: {', '.join(p.name for _m, p in ranked[1:])})")
+    return ranked[0][1]
 
 
 def find_kb(explicit: str | None = None) -> Path | None:

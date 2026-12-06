@@ -147,10 +147,10 @@ def test_highlight_in_main_section_is_error(tmp_path):
     assert c["HIGHLIGHT"][0].level == HATA
 
 
-def test_highlight_ok_only_after_confirm_heading(tmp_path):
+def test_highlight_in_confirm_section_is_error_too(tmp_path):
     from pcs7_analyzer.confirm import HEADING
     write_docx(tmp_path / "rapor.docx", _p(_run("Ana bölüm metni."), _run(HEADING), _run("Aksiyon cümlesi.", highlight=True)))
-    assert "HIGHLIGHT" not in checks(tmp_path)
+    assert checks(tmp_path)["HIGHLIGHT"][0].level == HATA          # Word'de sarı highlight hiçbir yerde yok
 
 
 def test_direct_format(tmp_path):

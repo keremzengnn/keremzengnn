@@ -746,8 +746,7 @@ def _os(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     from .parsers.wincc import archive_files
     from .parsers.wincc import list_os_entries
     sh = Sheet("OS projeleri", ["OS", "Rol", "Yer", "Multiproject", "WinCC build", "Custom picture", "Son değişiklik"],
-               note="'OS PC kopyası' = .s7p dışında bulunan OS projesi. Rol boş = son sayfadaki maddelere bakın. "
-                    "'build tespit edilemedi' = .mcp'den WinCC build okunamadı. Klasör: "
+               note="Rol boş = son sayfadaki maddelere bakın. Klasör: "
                     + ", ".join(sorted({o.path.rsplit("/wincproj/", 1)[0] for o in d.os_projects})[:10]))
     for o in d.os_projects:
         in_es = o.project != "-"
@@ -806,10 +805,10 @@ def _wincc_conn(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
 
 
 def wincc_build_label(build: str) -> str:
-    """'V07.03.20.04' -> aynen; 'Vxx.00.00.00' (.00.00 ile biten: format dizisi olabilir) -> 'build tespit edilemedi'."""
-    if not build:
-        return "-"
-    return "build tespit edilemedi" if build.endswith(".00.00") else build
+    """'V07.03.20.04' -> aynen; 'Vxx.00.00.00' (.00.00 ile biten: format dizisi olabilir) veya boş -> '' (hücre boş kalır)."""
+    if not build or build.endswith(".00.00"):
+        return ""
+    return build
 
 
 def client_signature(listing: dict) -> frozenset:
@@ -1014,9 +1013,10 @@ def _hw_line(items: Counter, extra: list[str]) -> str:
 
 def _os_detail(o, yer: str) -> str:
     mm = re.match(r"V0?(\d+)\.(\d\d)", o.wincc_build or "")
-    wcc = ("WinCC build tespit edilemedi" if (o.wincc_build or "").endswith(".00.00")
-           else f"WinCC {int(mm.group(1))}.{int(mm.group(2))}" if mm else "WinCC -")
-    return (f"{o.name} ({yer}; {wcc}; custom picture {o.custom_pictures}, VBS {o.vbs_modules} modül + "
+    wcc = ("" if (o.wincc_build or "").endswith(".00.00")
+           else f"WinCC {int(mm.group(1))}.{int(mm.group(2))}" if mm else "")
+    wcc = f"{wcc}; " if wcc else ""
+    return (f"{o.name} ({yer}; {wcc}custom picture {o.custom_pictures}, VBS {o.vbs_modules} modül + "
             f"{o.vbs_actions} action, C action {o.c_actions})")
 
 
@@ -1305,9 +1305,9 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     from . import netpro_view
     from .parsers.netpro import read_netpro
     n = read_netpro(src, None, sorted(set(_proj_dirs(d))))
-    rows = [[r[0], r[1], r[2] + (" (başka proje)" if r[3] == "Hayır" else "")] for r in netpro_view.rows(n)]
+    rows = [[r[0], r[1], r[2], r[3] + (" (başka proje)" if r[4] == "Hayır" else "")] for r in netpro_view.rows(n)]
     if rows:
-        inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS[:3]), rows, widths=[24, 32, 50]))
+        inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS[:4]), rows, widths=[24, 32, 26, 50]))
     for topic, action, where in netpro_view.confirm_items(n):
         inv.add_confirm(topic, action, where)
 
@@ -1355,7 +1355,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
                 for author, n in cnt.items():
                     authors[f"{lib}: {author}"] += n
     step7 = sorted({st["used_s7"] for st in inv.hw_stations if st["used_s7"]})
-    wincc = sorted({wincc_build_label(o.wincc_build) for o in d.os_projects if o.wincc_build})
+    wincc = sorted({wincc_build_label(o.wincc_build) for o in d.os_projects if wincc_build_label(o.wincc_build)})
     inv.summary = [
         ("Kaynak", inv.source), ("Tarih", inv.created),
         ("Dosya / boyut", f"{d.n_files} dosya, {d.total_bytes / 1e9:.2f} GB"),

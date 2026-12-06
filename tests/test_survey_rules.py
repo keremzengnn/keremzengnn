@@ -243,7 +243,8 @@ def test_demo_end_to_end(tmp_path):
     word = report.build_document(an, full=False)
     assert "## Kullanılan opsiyon / add-on" in full and "Mevcut mimari" in full and "**Proje:** Standart dışı" in full
     assert any(getattr(b, "text", "") == "Mevcut mimari" for b in word)
-    assert any(getattr(b, "headers", None) == report.SETUP_HEADERS for b in word)
+    assert any(getattr(b, "headers", None) == report.SETUP_HEADERS for b in report.build_document(an, full=True))
+    assert not any(getattr(b, "headers", None) == report.SETUP_HEADERS for b in word)      # Word kısa: setup detayı yok
     tables = [b.caption for b in word if getattr(b, "caption", "").startswith("Tablo ")]
     assert [c.split(":")[0] for c in tables] == [f"Tablo {i}" for i in range(1, len(tables) + 1)]
     arch = next(b for b in word if getattr(b, "items", None) and any("**AS:**" in i for i in b.items))

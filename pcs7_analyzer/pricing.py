@@ -255,10 +255,29 @@ def _po_needs(an) -> dict[str, list[int]]:
     return out
 
 
-def _full_license_rows(an, lic_fids: list[str], confirm: list) -> list[Product]:
+_OS_SERVER_FULL = re.compile(r"OS\s+Software\s+Server\s+V10\.0", re.I)
+_OS_SERVER_SKIP = re.compile(r"redundan|upgrade|update", re.I)
+
+
+def _os_server_full_candidates(st: dict) -> list[tuple[str, str]]:
+    """Kullanıcı kataloğunda (ayar `katalog_yolu`) 'OS Software Server V10.0' açıklamalı tam lisans satırları: [(MLFB, açıklama)].
+    Katalog yoksa / okunamazsa boş. MLFB uydurulmaz: yalnız katalogdaki satırdan."""
+    path = (st.get("katalog_yolu") or "").strip()
+    if not path or not Path(path).is_file():
+        return []
+    from .offer import catalog
+    out: list[tuple[str, str]] = []
+    for mlfb, desc in catalog.load(Path(path)).items():
+        if _OS_SERVER_FULL.search(desc) and not _OS_SERVER_SKIP.search(desc):
+            out.append((mlfb, desc))
+    return sorted(out)
+
+
+def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None = None) -> list[Product]:
     """Tam lisans alternatifi (ayar fiyatlama_lisans_modu = 'tam'): istasyon lisansları + PO paketleri (100'lük)."""
     full, rows = _full(), []
-    c = licenses.counts_from_analysis(an).counts
+    lic = licenses.counts_from_analysis(an)
+    c = lic.counts
     po = _po_needs(an)
 
     def add(key: str, qty: int | None, why: str):
@@ -270,8 +289,25 @@ def _full_license_rows(an, lic_fids: list[str], confirm: list) -> list[Product]:
                          ("os_client", "os_client", "OS Client")):
         if c.get(ck):
             add(key, c[ck], why)
-    if c.get("os_server"):
-        confirm.append(("Tam lisans: OS Server", "OS Server tam lisans MLFB'si repoda yok; katalogdan seç."))
+    if c.get("os_server") or {"server", "standby"} & set(lic.roles):
+        qty = c.get("os_server")                    # server + standby (redundant çift = 2); rol belirsizse None
+        cands = _os_server_full_candidates(st or {})
+        if len(cands) == 1:
+            mlfb, desc = cands[0]
+            rows.append(Product(mlfb, qty, desc, "Tam lisans: OS Server (server + standby); MLFB kullanıcı kataloğundan "
+                                "('OS Software Server V10.0' açıklaması)", lic_fids, "Lisans (tam)", "tam lisans"))
+            confirm.append(("Tam lisans: OS Server", f"OS Server tam lisans MLFB'si katalogdan seçildi ({mlfb}); sürüm ve "
+                                                     "PO kademesini katalogla teyit et."))
+        else:
+            rows.append(Product("", qty, "PCS 7 OS Software Server V10.0 (MLFB seçilecek)",
+                                "Tam lisans: OS Server (server + standby); MLFB repoda yok", lic_fids, "Lisans (tam)", "tam lisans"))
+            why = ("katalogda 'OS Software Server V10.0' için birden fazla satır var: " + ", ".join(m for m, _d in cands[:5])
+                   if len(cands) > 1 else "katalog verilmedi (ayar katalog_yolu) veya satır bulunamadı")
+            confirm.append(("OS Server tam lisans MLFB'si: katalog gerekli", f"OS Server tam lisans MLFB'si repoda yok; {why}. "
+                                                                              "Katalogdan seç."))
+        if qty is None:
+            confirm.append(("Adet: OS Server (tam lisans)", "OS Server adedi (server + standby) belirlenemedi; rol teyidi "
+                                                            "veya manuel giriş gerekli."))
     if po:        # PO paket adedi hesaplanmaz: PO satırı yazılmaz, sayılar yalnız Dayanak'ta
         confirm.append(("Tam lisans: PO paketleri", "PO paket satırları yazılmadı; AS RT PO / OS PO sayıları Dayanak dosyasında, "
                                                     "paket seçimini ve adedini ekip yapar."))
@@ -288,7 +324,9 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
     mode = (st.get("fiyatlama_lisans_modu") or "upgrade").strip().lower()
     mode = mode if mode in ("upgrade", "tam") else "upgrade"
     if mode == "tam":
-        out.extend(_full_license_rows(an, lic_fids, confirm))
+        out.extend(_full_license_rows(an, lic_fids, confirm, st))
+    lic_in = licenses.counts_from_analysis(an)
+    unsure = next((n for n in lic_in.notes if re.match(r"OS (server / client|client|server) sayısı boş", n, re.I)), "")
     for r in (view.rows if mode == "upgrade" else []):
         mlfb = r[5] if want == "online" else r[4]
         note = ""
@@ -299,7 +337,8 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
         kademe = str(r[0]).replace(" ", "")
         out.append(Product(mlfb, qty, str(r[1]), f"Lisans kademesi {r[0]}: {r[2]}{note}", lic_fids, f"Lisans upgrade {kademe}"))
         if qty is None:
-            confirm.append((f"Adet: {r[1]}", f"{r[2]} adedi belirlenemedi; müşteriden veya manuel girişten (existing_licenses) al."))
+            confirm.append((f"Adet: {r[1]}", f"{r[2]} adedi belirlenemedi; müşteriden veya manuel girişten (existing_licenses) al."
+                            + (f" Neden: {unsure}" if unsure and str(r[2]).startswith("OS ") else "")))
         if not mlfb:
             confirm.append((f"MLFB: {r[1]}", "Katalog verisinde bu paket için MLFB yok; elle seç."))
     facts = _facts(an, bool(out))
@@ -502,6 +541,28 @@ def _project_rows(d: PricingDraft) -> list[list]:
     for i, p in enumerate(d.products):
         rows.append([(i + 1) * 10, p.group, p.desc, p.mlfb, p.qty if p.qty is not None else "", UNIT if p.qty is not None else ""])
     return rows
+
+
+CSV_COLS = 15
+CSV_HEADER = ["Position", "Item Group Number 1", "Product Description", "MLFB", "Qty", "Unit", "Exwork", "Delivery Time",
+              "Order Code", "Status 1", "Status 2", "Status 3"]
+
+
+def write_project_csv(d: PricingDraft, out_path: Path) -> Path:
+    """`teklif_proje.csv`: Proje sayfasının CSV dışa aktarımı biçimi (Excel CSV kuralları): ';' ayraç, UTF-8 BOM, CRLF, 15 sütun.
+    Satır 1 'DI CS Project Team', 2 'Project', 3 'SD or STR', 4 başlık, sonra ürün kalemleri (Position 0010, 0020 ...;
+    Unit boşsa 'Piece(s)'). Fiyat / Exwork / Delivery Time boş."""
+    import csv
+
+    def pad(cells: list) -> list:
+        return (list(cells) + [""] * CSV_COLS)[:CSV_COLS]
+    rows = [pad(["DI CS Project Team"]), pad(["Project ", f": {d.customer}"]), pad(["SD or STR ", ": "]), pad(CSV_HEADER)]
+    for i, p in enumerate(d.products):
+        rows.append(pad([f"{(i + 1) * 10:04d}", p.group, p.desc, p.mlfb, p.qty if p.qty is not None else "", UNIT]))
+    out_path = Path(out_path)
+    with out_path.open("w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f, delimiter=";", lineterminator="\r\n").writerows(rows)
+    return out_path
 
 
 def _write_workbook(wb, path: Path) -> Path:
@@ -1137,8 +1198,9 @@ def fill_template(d: PricingDraft, template: Path, out_path: Path) -> FillResult
 # ---------------------------------------------------------------------------
 def write_outputs(an, out_dir: Path, settings: dict | None = None, customer: str | None = None,
                   template: Path | None = None, log=print) -> list[Path]:
-    """fiyatlama_taslak.xlsx her zaman; şablon (parametre ya da ayar `fiyatlama_sablon`) varsa fiyatlama.xlsx (doldurulmuş
-    şablon) + fiyatlama_dayanak.xlsx (Dayanak, Risk girdileri, Teyit). Şablon hatası taslağı engellemez."""
+    """Her zaman TEK teklif dosyası `teklif_taslak.xlsx`: şablon sırası = parametre > ayar `fiyatlama_sablon` > exe / repo
+    yanında `Fiyatlama*_v*.xlsx` (en yeni mtime) > şablonsuz taslak. Yanında `teklif_dayanak.xlsx` (Dayanak, Risk girdileri,
+    Teyit) ve `teklif_proje.csv` (Proje sayfası biçimi). Şablon hatası taslağı engellemez."""
     st = settings or {}
     out_dir = Path(out_dir)
     d = build_draft(an, st, customer)
@@ -1146,24 +1208,34 @@ def write_outputs(an, out_dir: Path, settings: dict | None = None, customer: str
     tpl = Path(template) if template else (Path(st["fiyatlama_sablon"]) if st.get("fiyatlama_sablon") else None)
     extra: list[tuple[str, str]] = []
     filled = False
+    if tpl is not None and not tpl.is_file():
+        log(f"UYARI: teklif şablonu bulunamadı: {tpl.name}")
+        tpl = None
+        if not template:                              # ayardaki yol kayıp: exe / repo yanındaki şablona düş
+            from . import settings as _settings
+            tpl = _settings.find_offer_template(log)
+    elif tpl is None:
+        from . import settings as _settings
+        tpl = _settings.find_offer_template(log)
     if tpl is not None:
-        if not tpl.is_file():
-            log(f"UYARI: teklif şablonu bulunamadı: {tpl.name}")
-        else:
-            try:
-                res = fill_template(d, tpl, out_dir / "teklif_taslak.xlsx")
-                filled = True
-                paths.append(res.out)
-                extra = [("Şablon", w) for w in res.warnings] + [("Şablonda yer bulunamadı", x) for x in res.leftover]
-                log(f"Teklif taslağı (şablon doldurulmuş, fiyat yok): {res.out}")
-            except (TemplateError, OSError, zipfile.BadZipFile) as e:
-                log(f"UYARI: teklif şablonu doldurulamadı ({type(e).__name__}: {e}); taslak şablonsuz yazıldı.")
-                extra = [("Şablon", f"doldurulamadı: {e}")]
+        try:
+            res = fill_template(d, tpl, out_dir / "teklif_taslak.xlsx")
+            filled = True
+            paths.append(res.out)
+            extra = [("Şablon", w) for w in res.warnings] + [("Şablonda yer bulunamadı", x) for x in res.leftover]
+            log(f"Teklif taslağı (şablon doldurulmuş, fiyat yok; şablon: {tpl.name}): {res.out}")
+        except (TemplateError, OSError, zipfile.BadZipFile) as e:
+            log(f"UYARI: teklif şablonu doldurulamadı ({type(e).__name__}: {e}); taslak şablonsuz yazıldı.")
+            extra = [("Şablon", f"doldurulamadı: {e}")]
     if not filled:                                   # şablonsuz taslak: aynı ad
         p = write_draft(d, out_dir / "teklif_taslak.xlsx", extra)
         paths.append(p)
         log(f"Teklif taslağı (şablonsuz, fiyat yok): {p}")
     paths.append(write_basis(d, out_dir / "teklif_dayanak.xlsx", extra))
+    try:
+        paths.append(write_project_csv(d, out_dir / "teklif_proje.csv"))
+    except OSError as e:
+        log(f"UYARI: teklif_proje.csv yazılamadı ({type(e).__name__}: {e})")
     return paths
 
 

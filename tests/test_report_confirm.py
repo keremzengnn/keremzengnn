@@ -52,12 +52,13 @@ def test_main_sections_have_no_forbidden_words(an, full):
 def test_confirm_section_is_last_and_not_a_table(an, full):
     doc = build_document(an, full=full)
     _, tail = _split(doc)
-    assert [type(b) for b in tail] == [Heading, Bullets]               # numarasız madde listesi: Word Tablo numarası değişmez
+    # numarasız madde listesi: Word Tablo numarası değişmez. Word'de Referanslar teyit bölümünden sonra (en son).
+    assert [type(b) for b in tail] == ([Heading, Bullets] if full else [Heading, Bullets, Heading, Table])
     assert [b.caption for b in doc if isinstance(b, Table) and b.caption.startswith("Tablo ")] == [
         "Tablo 1: Genel değerlendirme", "Tablo 2: AS envanteri", "Tablo 3: OS yapısı", "Tablo 4: WinCC yapısı",
         "Tablo 5: Yazılım içeriği", "Tablo 6: Zorluklar ve etkileri"]
     last_h1 = [b for b in doc if isinstance(b, Heading) and b.level == 1][-1]
-    assert last_h1.text == confirm.HEADING
+    assert last_h1.text == (confirm.HEADING if full else "Referans dokümanlar")
 
 
 def test_confirm_items_unique_and_action_sentences(an):

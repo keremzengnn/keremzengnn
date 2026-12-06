@@ -61,9 +61,11 @@ def test_fallback_when_offer_fails(an, monkeypatch):
         report._OFFER_CACHE.clear()
 
 
-def test_options_table_same_in_word_and_excel(an):
+def test_options_table_in_html_and_excel_not_in_word(an):
     word = build_document(an, full=False)
-    t = next(b for b in word if isinstance(b, Table) and b.headers == report.SETUP_HEADERS)
+    assert not any(isinstance(b, Table) and b.headers == report.SETUP_HEADERS for b in word)   # Word kısa: setup detayı yok
+    full = build_document(an, full=True)
+    t = next(b for b in full if isinstance(b, Table) and b.headers == report.SETUP_HEADERS)
     assert t.caption == ""                                                               # numarasız (Tablo 1-6 bozulmaz)
     sh = next(s for s in build_workbook(an).sheets if s["name"] == "Setup_Addon")
     assert sh["rows"][0][:4] == report.SETUP_HEADERS

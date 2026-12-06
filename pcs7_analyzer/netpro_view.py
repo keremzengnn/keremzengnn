@@ -1,11 +1,12 @@
 """NetPro bağlantıları: kullanıcıya görünen tablo ve teyit maddeleri (rapor HTML/MD, Excel, envanter ortak).
 
-Tablo: Station · Bağlantı adı · Partner (station / proje) · Aynı proje. ART / TYPE kodları gösterilmez (anlamı belgelenmemiş).
+Tablo: Station · Bağlantı adı · ID (Local ID [→ Partner ID], 'W#16#xxxx') · Partner (station / proje) · Aynı proje.
+ART / TYPE kodları gösterilmez (anlamı belgelenmemiş). Partner ID yalnız dosyada alan varsa yazılır (değer üretilmez).
 PC station listesi ana tabloda yok: 'PC station' etiketi doğrulanmadığı için yalnız teyit maddesinde.
 """
 from __future__ import annotations
 
-HEADERS = ["Station", "Bağlantı adı", "Partner (station / proje)", "Aynı proje"]
+HEADERS = ["Station", "Bağlantı adı", "ID", "Partner (station / proje)", "Aynı proje"]
 SOURCE_NOTE = "Kaynak: CONN/CO_*/HOMOVERB.DBF, HOMTABV4.DBF, HOMTABV5.DBF; bağlantı sayacı: CONN/VERBTAB.DBF."
 LIST_MAX = 12            # teyit maddesinde gösterilen ad sayısı
 
@@ -90,18 +91,29 @@ def _partner(c) -> str:
     return " / ".join(x for x in (st, pr) if x) or "-"
 
 
+def _hex(v) -> str:
+    return "" if v is None or v < 0 else f"W#16#{v:04X}"
+
+
+def id_text(c) -> str:
+    """STEP 7 gösterimi: 'W#16#0001' (local ID) ya da 'W#16#0001 → W#16#0002' (local → partner ID); ID okunamadıysa ''."""
+    loc, par = _hex(getattr(c, "local_id", None)), _hex(getattr(c, "partner_id", None))
+    return f"{loc} → {par}" if loc and par else loc or par
+
+
 def rows(netpro) -> list[list[str]]:
-    """Bağlantı satırları (station, ad, partner, aynı proje); aynı bağlantı birden çok tabloda ise tek satır."""
+    """Bağlantı satırları (station, ad, ID, partner, aynı proje); aynı bağlantı birden çok tabloda ise tek satır."""
     if netpro is None:
         return []
     seen: set = set()
     out: list[list[str]] = []
     for c in netpro.connections:
-        key = (c.project, c.station.lower(), c.name.lower(), c.partner_station.lower(), c.partner_project.lower())
+        key = (c.project, c.station.lower(), c.name.lower(), c.partner_station.lower(), c.partner_project.lower(),
+               getattr(c, "local_id", None))
         if key in seen:
             continue
         seen.add(key)
-        out.append([c.station or "-", c.name or "-", _partner(c), _same(c.local_project_same)])
+        out.append([c.station or "-", c.name or "-", id_text(c), _partner(c), _same(c.local_project_same)])
     out.sort(key=lambda r: (r[0].lower(), r[1].lower()))
     return out
 

@@ -47,6 +47,22 @@ class Connection:
     partner_module: str = ""        # HOMTABV4.UN_MODNAME (ham)
     one_sided: int | None = None    # HOMOVERB.EINSEITIG (ham)
     station_type_code: int | None = None
+    local_id: int | None = None     # HOMOVERB.LOCALID (STEP 7 'Local ID', W#16#xxxx); alan yoksa None
+    partner_id: int | None = None   # partner ID alanı (PARTID / REMID ... adlı sayısal alan); alan yoksa None
+
+
+# Partner ID için aranan alan adları (HOMOVERB / HOMTABV4 / HOMTABV5); standart şemada yoksa partner_id None kalır, değer üretilmez.
+PARTNER_ID_FIELDS = ("PARTNERID", "PARTID", "PARTNER_ID", "REMOTEID", "REMLOCALID", "REMLOCID", "REMID", "REMPARTID", "PID")
+
+
+def _first_int(rows: tuple, names: tuple) -> int | None:
+    """Satırlarda (sırayla) verilen alan adlarından ilk sayısal değer; yoksa None."""
+    for r in rows:
+        for n in names:
+            v = _int(r.get(n)) if r else None
+            if v is not None:
+                return v
+    return None
 
 
 @dataclass
@@ -272,7 +288,9 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
                 station=st_name, name=_s(r.get("NAME")), partner_project=rp, partner_station=_s(r5.get("REMSSNAME")),
                 local_project_same=same, type_code=_int(r.get("TYPE")), art_code=_int(r.get("ART")),
                 source=f"{files['homoverb']}: ID {rid}", project=prefix, project_name=proj_name, table_id=n,
-                partner_module=_s(r4.get("UN_MODNAME")), one_sided=_int(r.get("EINSEITIG")), station_type_code=st_type)
+                partner_module=_s(r4.get("UN_MODNAME")), one_sided=_int(r.get("EINSEITIG")), station_type_code=st_type,
+                local_id=_first_int((r,), ("LOCALID", "LOKID", "LID")),
+                partner_id=_first_int((r, r5, r4), PARTNER_ID_FIELDS))
             if rid not in v4 and "homtabv4" in files or rid not in v5 and "homtabv5" in files:
                 _unk(unknown, files["homoverb"], "HOMOVERB ID'si HOMTABV4/V5'te yok (partner bilgisi eksik)", f"CO_{n}", rid)
             out.connections.append(c)

@@ -35,11 +35,17 @@ Pencerede **Sorun bildir** düğmesi veya komut satırında `--support-bundle <�
 Analiz çıktısına `teklif_taslak.xlsx` ve `teklif_dayanak.xlsx` eklenir. **Fiyat, maliyet, saatlik ücret ve mühendislik saati yoktur**;
 araç yalnız kalem listesini (MLFB / adet / açıklama), mühendislik aktivitelerini (Hours boş, analiz parametreleri Description'da) ve
 teknik açıklamaları doldurur.
-- **Kendi şablonunuz:** pencerede **Teklif Excel'ini doldur…** veya `python -m pcs7_analyzer teklif <backup|zip> --template <şablon.xlsx> [-o klasör] [--customer ad]`
+- **Şablon seçimi (her seferinde sorulmaz):** her analizde TEK dosya `teklif_taslak.xlsx` üretilir. Şablon sırası: `--template` > ayar
+  `fiyatlama_sablon` (pencerede **Teklif şablonu…** ile bir kez seçilir) > exe / repo yanındaki `Fiyatlama*_v*.xlsx` (birden fazlaysa en yeni
+  tarihli, günlüğe yazılır) > şablonsuz taslak. Pencerede analizden sonra **Teklif Excel'ini doldur** tek tıkla aynı dosyayı yeniden üretir.
+  Ek çıktı `teklif_proje.csv`: Proje sayfasının CSV dışa aktarımı biçimi (`;` ayraç, UTF-8 BOM, CRLF, 15 sütun; Position 0010, 0020 …).
+- **Ürün kataloğu (isteğe bağlı):** ayar `katalog_yolu` (pencerede **Ürün kataloğu…**; KG_STPCS7 PDF / xlsx / csv). `tam` lisans modunda OS Server
+  tam lisans MLFB'si katalogdan 'OS Software Server V10.0' açıklamasıyla aranır; katalog yoksa MLFB boş kalır ve teyit listesine yazılır.
+  Yalnız MLFB ve açıklama sütunları okunur (fiyat okunmaz).
+- **Kendi şablonunuz:** `python -m pcs7_analyzer teklif <backup|zip> --template <şablon.xlsx> [-o klasör] [--customer ad]`
   (`fiyatlama` aynı komutun takma adı). Şablon kopyalanır; yalnız girdi hücreleri yazılır (Proje sayfası MLFB / adet / açıklama, Ürün Listesi D,
   Mühendislik B-C-D-E, Teknik Açıklamalar B-D-F veya Teklif Kapsamı B, Diğer Maliyetler B-E, Proje Teknik Çalışma). Formüller, fiyat sütunları ve
-  gizli sayfalar olduğu gibi kalır, **yeni sayfa eklenmez**, açılışta yeniden hesaplanır. Yolu `pcs7_analyzer_ayarlar.json` içinde `fiyatlama_sablon`
-  olarak verirseniz her analizde otomatik doldurulur (`teklif_taslak.xlsx`).
+  gizli sayfalar olduğu gibi kalır, **yeni sayfa eklenmez**, açılışta yeniden hesaplanır. Teknik Açıklamalar 'Sıra No' boş ve formülsüzse doldurulur.
 - **Şablon yoksa:** `teklif_taslak.xlsx` şablondaki sayfa adlarıyla (Proje, Ürün Listesi - Fiyatlama, Mühendislik, Diğer Maliyetler, Teknik Açıklamalar) yazılır.
 - **teklif_dayanak.xlsx:** her kalemin nedeni + Finding ID, risk girdileri (Riskler sayfasına yüzde yazılmaz), PO sayıları (yalnız sayı), teyit edilecek noktalar.
 - **Ayarlar:** `fiyatlama_teslim` (`online` varsayılan | `goods`), `fiyatlama_lisans_modu` (`upgrade` varsayılan | `tam`), `teklif_oneri_notlari` (`true` | `false`).

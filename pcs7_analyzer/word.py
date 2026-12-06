@@ -17,7 +17,6 @@ from datetime import date
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import confirm
 from .fmt import fmt_date
 from .report import Bullets, Heading, Note, Para, ReportMeta, Table, Topline, badge_class, tr_upper
 
@@ -76,8 +75,9 @@ def _t(text: str) -> str:
     return f'<w:t xml:space="preserve">{escape(_BAD_XML.sub("", text))}</w:t>'
 
 
-# Sarı highlight (run seviyesinde) YALNIZ "Teyit edilecek noktalar" bölümünde. Ana tablolarda belirsizlik dili yoktur
-# (confirm.FORBIDDEN, qa.forbidden_words); `is_assumption` IR'da bir cümlenin belirsizlik içerip içermediğini işaretler.
+# Word'de sarı highlight kullanılmaz (render hiçbir yerde `highlight=True` vermez; qa_highlight denetler). Ana tablolarda
+# belirsizlik dili yoktur (confirm.FORBIDDEN, qa.forbidden_words); `is_assumption` IR'da bir cümlenin belirsizlik içerip
+# içermediğini işaretler.
 ASSUMPTION_MARKERS = ("teyit edilmeli", "teyit gerek", "çıkarım", "varsayım", "heuristic")
 
 
@@ -240,10 +240,7 @@ class DocxBuilder:
         s_h1 = self.sid("heading 1")
         s_h2 = self.sid("heading 2")
         s_list = self.sid("list paragraph", "bullets")
-        in_confirm = False       # "Teyit edilecek noktalar" bölümünden sonrası: sarı highlight
-        for i, b in enumerate(blocks):
-            if isinstance(b, Heading) and b.level == 1:
-                in_confirm = b.text == confirm.HEADING
+        for i, b in enumerate(blocks):                    # Word'de sarı highlight yok (teyit bölümü dahil)
             if isinstance(b, Topline):
                 if i:
                     body.append(self.p(""))
@@ -251,11 +248,11 @@ class DocxBuilder:
             elif isinstance(b, Heading):
                 body.append(self.p(b.text, s_h1 if b.level == 1 else s_h2))
             elif isinstance(b, Para):
-                body.append(self.p(b.text, highlight=in_confirm))
+                body.append(self.p(b.text))
             elif isinstance(b, Note):
-                body.append(self.p(f"Not: {b.text}", highlight=in_confirm))
+                body.append(self.p(f"Not: {b.text}"))
             elif isinstance(b, Bullets):
-                body.extend(self.p(i, s_list, highlight=in_confirm) for i in b.items)
+                body.extend(self.p(i, s_list) for i in b.items)
             elif isinstance(b, Table):
                 body.append(self.table(b))
         body.append(self.main_sectpr())

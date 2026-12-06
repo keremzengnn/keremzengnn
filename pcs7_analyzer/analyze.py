@@ -223,6 +223,8 @@ class OsProject:
     apc_typicals: bool = False                         # @PCS7TypicalsAPC.pdl (iç prosedürde silinir)
     sfc: dict = field(default_factory=dict)            # parsers.wincc.sfc_visualization
     archives: dict = field(default_factory=dict)       # parsers.wincc.archive_files
+    script_info: object = None                         # parsers.wincc_scripts.ScriptInfo (script yoksa None)
+    options: list = field(default_factory=list)        # parsers.wincc.OsOption (Web Navigator, DataMonitor, Reports …)
 
 
 @dataclass
@@ -370,6 +372,7 @@ class Analysis:
     blockmap: object = None                                          # blockmap.BlockMap (ID zinciri)
     diag: object = None                                              # parsers.diag.DiagResult (DIAGNOSTICS arşivi varsa)
     wincc_conn: list = field(default_factory=list)                   # parsers.wincc_conn.WinccConn (OS .mdf Tag Management)
+    wincc_mdf: list = field(default_factory=list)                    # parsers.wincc_mdf.MdfCounts (OS .mdf tablo sayıları)
     xutils: list = field(default_factory=list)                       # parsers.xutils.XutilsSet.summary() (çağrı ağacı setleri)
     installed_software: object = None                                # parsers.installed_sw.InstalledSoftware (export yoksa None)
     alm_licenses: object = None                                      # parsers.alm_keys.AlmKeys (list[LicenseKey]; export yoksa None)
@@ -1079,6 +1082,30 @@ def _analyze_wincc_conn(src: Source, d, an: Analysis) -> None:
         an.wincc_conn = read_wincc_connections(src, an.unknown, paths)
 
 
+def _analyze_wincc_mdf(src: Source, d, an: Analysis) -> None:
+    from .parsers.wincc_mdf import read_wincc_mdf
+    paths = [o.path for o in d.os_projects if not o.is_library]
+    if paths:
+        an.wincc_mdf = read_wincc_mdf(src, an.unknown, paths)
+
+
+def _analyze_wincc_scripts(src: Source, d, an: Analysis) -> None:
+    """Script analizi + opsiyon tespiti; OS projesi başına yalıtılmış (hata -> unknown)."""
+    from .parsers.wincc import detect_options
+    from .parsers.wincc_scripts import analyze_scripts
+    for op in an.os_projects:
+        if op.info.is_library:
+            continue
+        try:
+            op.script_info = analyze_scripts(src.entries, op.info.path, src.read_bytes, op.info.name, an.unknown)
+        except Exception as e:  # noqa: BLE001
+            an.unknown.add("wincc_scripts", op.info.path or op.info.name, f"script analizi hatası ({type(e).__name__}: {e})")
+        try:
+            op.options = detect_options(src.entries, op.info.path)
+        except Exception as e:  # noqa: BLE001
+            an.unknown.add("wincc_options", op.info.path or op.info.name, f"opsiyon tespiti hatası ({type(e).__name__}: {e})")
+
+
 def _lm_status(an: Analysis) -> None:
     """Logic Matrix: kurulu (block var) / kullanılıyor (instance veya WinCC'de LM tag/mesajı). Faceplate kanıt değil."""
     wincc_refs = sum(w.lm_refs for w in an.wincc.values())
@@ -1521,6 +1548,8 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     log("WinCC export'ları...")
     _stage(an, "WinCC export", log, _analyze_wincc_exports, src, d, an, list(extra_exports or []), log)
     _stage(an, "WinCC bağlantıları (.mdf)", log, _analyze_wincc_conn, src, d, an)
+    _stage(an, "WinCC tablo sayıları (.mdf)", log, _analyze_wincc_mdf, src, d, an)
+    _stage(an, "WinCC script'leri / opsiyonlar", log, _analyze_wincc_scripts, src, d, an)
     _stage(an, "Logic Matrix kullanımı", log, _lm_status, an)
     _stage(an, "Diagnostics (SQL / WinCC / event log)", log, _analyze_diag, src, an, log)
     _stage(an, "Kurulu yazılım / lisans export'ları", log, _analyze_software, src, d, an)

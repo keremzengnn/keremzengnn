@@ -314,19 +314,22 @@ def counts_from_analysis(an) -> LicenseInputs:
     if roles.get("es"):
         counts["es"] = roles["es"]
         notes.append(f"ES: {roles['es']}.")
-    unsure = sorted(o.info.name for o in pool if o.role_note and o.role in ("client", "server"))
-    if unsure:
-        notes.append("OS server / client sayısı boş: rol proje adından kesinleşmedi (" + ", ".join(unsure[:6])
-                     + "); adet manuel girilmeli.")
-    else:
+    unsure_srv = sorted(o.info.name for o in pool if o.role_note and o.role == "server")
+    unsure_cli = sorted(o.info.name for o in pool if o.role_note and o.role == "client")
+    if unsure_srv:
+        notes.append("OS Server sayısı boş: rol kesinleşmedi (" + ", ".join(unsure_srv[:6]) + "); adet manuel girilmeli.")
+    else:      # server / standby rolü bilinen projeler: adet yazılır (redundant: server + standby = 2 paket)
         n_srv, n_stby = roles.get("server", 0), roles.get("standby", 0)
         if n_srv or n_stby:
             counts["os_server"] = n_srv + n_stby
             notes.append(f"OS Server: {n_srv} server + {n_stby} standby = {n_srv + n_stby} paket"
                          + (" (redundant: her server PC için ayrı paket)." if n_stby else "."))
-        if roles.get("client"):
-            counts["os_client"] = roles["client"]
-            notes.append(f"OS Client: {roles['client']}.")
+    if unsure_cli:
+        notes.append("OS Client sayısı boş: rol proje adından kesinleşmedi (" + ", ".join(unsure_cli[:6])
+                     + "); adet manuel girilmeli.")
+    elif roles.get("client"):
+        counts["os_client"] = roles["client"]
+        notes.append(f"OS Client: {roles['client']}.")
     if roles.get("single"):
         counts["os_single"] = roles["single"]
         notes.append(f"OS Single Station: {roles['single']}.")
@@ -457,7 +460,7 @@ def clean_source(text: str) -> str:
 def po_text(an, key: str) -> str:
     """Tek kalem için backup metni; yoksa 'veri yok, manuel giriş'."""
     b = po_from_backup(an).get(key)
-    return b["text"] if b else "veri yok, manuel giriş"
+    return clean_source(b["text"]) if b else "veri yok, manuel giriş"
 NO_EXISTING = "Mevcut lisans girilmedi"
 
 
@@ -536,7 +539,7 @@ def build_view(an) -> LicenseView:
             continue
         if not b["exact"] and e.qty >= b["qty"]:
             continue                          # üst sınır: mevcut lisans ondan büyük / eşitse çelişki yok
-        conf.append((f"{EXISTING_KEYS[key]} farkı", f"{EXISTING_KEYS[key]}: girilen / ALM değeri {e.qty}, {b['text']}: "
+        conf.append((f"{EXISTING_KEYS[key]} farkı", f"{EXISTING_KEYS[key]}: girilen / ALM değeri {e.qty}, {clean_source(b['text'])}: "
                      "farkı PCS 7 License Information ile doğrula."))
     if "os_po" in bk and "os_po" not in ex:
         conf.append(("OS PO", "OS PO sayısı backup'taki son OS compile tarihine aittir: PCS 7 License Information ile karşılaştır."))

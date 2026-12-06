@@ -85,6 +85,8 @@ def needed(rel: str, size: int) -> bool:
         return size <= _MAX_TEXT                      # DIAGNOSTICS: SQL ERRORLOG, WinCC diagnose, event log CSV
     if in_wincc and name.endswith(_SCRIPT_EXT):
         return size <= 5_000_000                      # VBS / C script'ler (OPC, 3rd party referansları için)
+    if in_wincc and name.endswith((".fct", ".h")) and "/library/" in f"/{low}":
+        return size <= 2_000_000                      # C library kaynakları (parsers.wincc_scripts, analiz ≤ 2 MB okur)
     return False
 
 
@@ -96,15 +98,18 @@ def collect(source: Path, out_zip: Path, log=print) -> dict:
     with open_source(source, log) as src:
         stats["files"] = len(src.entries)
         rows = []
+        from .probes import PDL_PROBE_BYTES, pick_pdl_samples
+        pdl_heads = {e.rel for e in pick_pdl_samples(src.entries)}   # yapı prob'u: ilk 3 custom PDL'nin ilk N KB'ı
         with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
             for i, e in enumerate(src.entries, 1):
                 stats["bytes_total"] += e.size
-                inc = needed(e.rel, e.size)
+                head = e.rel in pdl_heads
+                inc = needed(e.rel, e.size) or head
                 if inc:
                     try:
-                        _add(zf, src, e)
+                        _add(zf, src, e, PDL_PROBE_BYTES if head and not needed(e.rel, e.size) else None)
                         stats["included"] += 1
-                        stats["bytes_included"] += e.size
+                        stats["bytes_included"] += min(e.size, PDL_PROBE_BYTES) if head else e.size
                     except Exception as ex:  # noqa: BLE001 - okunamayan dosya paketi durdurmaz
                         inc = False
                         stats["errors"].append(f"{e.rel}: {type(ex).__name__}: {ex}")
@@ -124,15 +129,18 @@ def collect(source: Path, out_zip: Path, log=print) -> dict:
     return stats
 
 
-def _add(zf: zipfile.ZipFile, src: Source, e) -> None:
+def _add(zf: zipfile.ZipFile, src: Source, e, limit: int | None = None) -> None:
+    """limit: sadece ilk `limit` bayt paketlenir (PDL yapı prob'u: dosya kesik, manifest orijinal boyutu tutar)."""
     zi = zipfile.ZipInfo(e.rel, date_time=_zip_time(e.mtime))
     zi.compress_type = zipfile.ZIP_DEFLATED
+    left = limit if limit is not None else e.size + (1 << 30)
     with open(src.materialize(e.rel), "rb") as f, zf.open(zi, "w", force_zip64=e.size > 2_000_000_000) as dst:
-        while True:
-            b = f.read(1 << 20)
+        while left > 0:
+            b = f.read(min(1 << 20, left))
             if not b:
                 break
             dst.write(b)
+            left -= len(b)
 
 
 def _zip_time(ts: float) -> tuple:

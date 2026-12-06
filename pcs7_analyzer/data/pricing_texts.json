@@ -40,8 +40,7 @@
       {"when": "no_f", "text": "Teklif kapsamında failsafe programlama veya ekipman öngörülmemiştir."},
       {"when": "has_old_std_lib", "text": "Eski Channel driver ve standart library block'ları APL karşılıklarıyla değiştirilecek; değişim sonrası kritik sinyaller test edilecektir."},
       {"when": "apl_update", "text": "APL block'ları V10.0 SP2 ile uyumlu library sürümüne güncellenecek (library update); değişim sonrası kritik sinyaller test edilecektir."},
-      {"when": "has_opc", "text": "OPC lisansı tek istasyon için seçilmiştir."},
-      {"when": "has_f", "text": "F-System: safety imzası (signature) değişecektir."}
+      {"when": "has_opc", "text": "OPC lisansı tek istasyon için seçilmiştir."}
     ],
     "customer": [
       {"when": "always", "text": "PC altyapısı (UPS, klavye, monitör vb.) {musteri} tarafından sağlanacaktır."},

@@ -5,6 +5,7 @@ import csv
 import io
 import re
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -225,3 +226,52 @@ def archive_files(entries, os_dir: str, os_name: str) -> dict:
         elif re.match(rf"{re.escape(n)}_?(alg|tlg)_.*\.(mdf|ldf)$", low):
             out["segments"].append((sub, e.size, e.mtime))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Opsiyon tespiti (dosya / klasör imzası; sadece açıkça adlandırılan imzalar, zayıf kanıt eklenmez)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class OsOption:
+    name: str           # Web Navigator / DataMonitor / User Archive / Reports / Lifebeat / Horn
+    count: int          # kanıt dosya sayısı (Reports: layout + PRT_ dosyaları)
+    evidence: str       # ilk kanıt yolu (OS projesine göre göreli)
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.count})" if self.name == "Reports" else self.name
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s_\-]", "", s.lower())
+
+
+def detect_options(entries, os_dir: str) -> list[OsOption]:
+    """OS projesindeki opsiyon izleri. Kanıt: kök klasör adı (WebNavigator, DataMonitor, UserArchive, Horn), Reports için
+    *.rpl / *.rp1 layout veya PRT_* dosyaları, Lifebeat için adında 'lifebeat' geçen klasör / dosya. Sıra sabit.
+    Genel 'Web' klasörü zayıf kanıt olduğu için sayılmaz."""
+    prefix = os_dir + "/" if os_dir else ""
+    root_dirs = {"webnavigator": "Web Navigator", "datamonitor": "DataMonitor", "userarchive": "User Archive",
+                 "userarchives": "User Archive", "horn": "Horn"}
+    found: dict[str, list] = {}       # opsiyon -> [sayı, ilk kanıt]
+
+    def hit(name: str, ev: str) -> None:
+        found.setdefault(name, [0, ev])[0] += 1
+
+    for e in entries:
+        if not e.rel.startswith(prefix):
+            continue
+        sub = e.rel[len(prefix):]
+        parts = sub.split("/")
+        fname = parts[-1].lower()
+        if len(parts) > 1 and _norm(parts[0]) in root_dirs:
+            hit(root_dirs[_norm(parts[0])], parts[0] + "/")
+        if len(parts) == 1 and fname.rsplit(".", 1)[0] == "horn":
+            hit("Horn", parts[0])
+        if fname.endswith((".rpl", ".rp1")) or fname.startswith("prt_"):
+            hit("Reports", sub)
+        if any("lifebeat" in p.lower() for p in parts):
+            hit("Lifebeat", sub)
+    order = ["Web Navigator", "DataMonitor", "User Archive", "Reports", "Lifebeat", "Horn"]
+    return [OsOption(n, found[n][0], found[n][1]) for n in order if n in found]
