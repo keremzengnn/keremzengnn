@@ -159,3 +159,40 @@ def test_diagnostics_cpu_without_station(tmp_path):
     assert any("CPU bulundu, station bağı yok" in u for u in bm.unknown)
     assert "CPU ID 900: rack 1, slot 3" in txt and "CPU ID 901" not in txt
     assert "CPU_SECRET" not in txt and "kayıt 1" in txt
+
+
+def test_h_second_cpu_links_via_relid_1315839(tmp_path):
+    """H-system ikinci CPU (rack 1): CPU-station ilişkisi / UNITID yok, yalnız RELID 1315839 -> station tipli nesne var."""
+    proj = _project(tmp_path, cfg_station="ST_NORTH")
+    cd = proj / "hOmSave7" / "s7hk41ax"
+    write_dbf(cd / "HOBJECT1.DBF", [("ID", "N", 10), ("NAME", "C", 24), ("SUBSTATN", "N", 5), ("MODULN", "N", 5),
+                                    ("UNITID", "N", 10)],
+              [{"ID": 900, "NAME": "CPU 417-4H", "SUBSTATN": 0, "MODULN": 3, "UNITID": 0x21},
+               {"ID": 901, "NAME": "CPU 417-4H", "SUBSTATN": 1, "MODULN": 3, "UNITID": 3}])     # UNITID station listesinde yok
+    rel_fields = [("SOBJID", "N", 10), ("SOBJTYP", "N", 10), ("RELID", "N", 10), ("TOBJID", "N", 10),
+                  ("TOBJTYP", "N", 10), ("TUNITID", "N", 10), ("TUNITTYP", "N", 10)]
+    write_dbf(cd / "HRELATI1.DBF", rel_fields,
+              [{"SOBJID": 900, "SOBJTYP": 1, "RELID": 16, "TOBJID": 3, "TOBJTYP": 2, "TUNITID": 0, "TUNITTYP": 0},
+               {"SOBJID": 900, "SOBJTYP": 1, "RELID": 1, "TOBJID": 0, "TOBJTYP": 1314972, "TUNITID": 0x21, "TUNITTYP": 0},
+               {"SOBJID": 901, "SOBJTYP": 1, "RELID": 16, "TOBJID": 5, "TOBJTYP": 2, "TUNITID": 0, "TUNITTYP": 0},
+               {"SOBJID": 901, "SOBJTYP": 1, "RELID": 1315839, "TOBJID": 0x22, "TOBJTYP": 1315650, "TUNITID": 0, "TUNITTYP": 0}])
+    with open_source(tmp_path) as src:
+        bm = resolve(src, ["MP/P1"])
+    b = bm.for_folder("MP/P1/ombstx/offline/00000012")
+    assert (b.station_id, b.station_name, b.station_type, b.cpu_name) == (0x22, "ST_SOUTH", "S7-400H", "CPU 417-4H")
+    assert b.rack == 1 and any("RELID 1315839" in e for e in b.evidence)
+    assert not bm.unknown and "station'a bağlanamayan" not in diagnostics(bm)
+
+
+def test_relid_1315839_unknown_station_stays_unlinked(tmp_path):
+    proj = _project(tmp_path)
+    cd = proj / "hOmSave7" / "s7hk41ax"
+    rel_fields = [("SOBJID", "N", 10), ("SOBJTYP", "N", 10), ("RELID", "N", 10), ("TOBJID", "N", 10),
+                  ("TOBJTYP", "N", 10), ("TUNITID", "N", 10), ("TUNITTYP", "N", 10)]
+    write_dbf(cd / "HRELATI1.DBF", rel_fields,
+              [{"SOBJID": 901, "SOBJTYP": 1, "RELID": 16, "TOBJID": 5, "TOBJTYP": 2, "TUNITID": 0, "TUNITTYP": 0},
+               {"SOBJID": 901, "SOBJTYP": 1, "RELID": 1315839, "TOBJID": 777, "TOBJTYP": 1315650, "TUNITID": 0, "TUNITTYP": 0}])
+    with open_source(tmp_path) as src:
+        bm = resolve(src, ["MP/P1"])
+    assert bm.for_folder("MP/P1/ombstx/offline/00000012").station_id is None
+    assert any("CPU bulundu, station bağı yok" in u for u in bm.unknown)

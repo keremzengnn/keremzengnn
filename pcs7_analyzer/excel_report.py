@@ -393,7 +393,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     if not lv.rows:
         rows.append([Cell(f"Veri yok: {lv.family or 'sürüm bilinmiyor'}: {lv.note or 'upgrade paketi yok'}", "gray")])
     rows.append([])
-    rows.append([Cell("Mevcut lisans girilmedi: adetler girdi sayımına göre (backup)." if not lv.existing_given
+    rows.append([Cell("Mevcut lisans girilmedi." if not lv.existing_given
                       else "Mevcut lisans: manuel girişten (existing_licenses).", "bold")])
     if lv.existing_rows:
         rows.append([])
@@ -402,7 +402,6 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows += [list(r) for r in lv.existing_rows]
     rows.append([])
     rows += [[n] for n in _lic.section_lines(lv)[2:]]
-    rows.append(["Fiyat yok; ASIA (SN) paketleri listelenmedi."])
     wb.add_sheet("Lisans_Upgrade", rows, header_rows=hdr_rows, freeze=1,
                  widths=[14, 62, 26, 7, 22, 22, 40, 18, 30])
     from .readiness import FINDINGS_COLUMNS

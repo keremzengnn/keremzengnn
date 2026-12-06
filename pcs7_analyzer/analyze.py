@@ -25,6 +25,7 @@ from .parsers import (
     parse_symbol_asc, parse_symlist_dbf, scan_s7h,
 )
 from .parsers.wincc import archive_files, list_os_entries, picture_kind, sfc_visualization
+from .parsers.wincc_role import read_role
 from .parsers.wincc_export import (
     alarms, assign_os, by_os, compare_exports, connections, lm_usage, looks_like_export, parse_export, sfc_struct_tags,
     tag_totals,
@@ -218,6 +219,7 @@ class OsProject:
     opc: list[str] = field(default_factory=list)
     cas_packages: list[str] = field(default_factory=list)
     role_note: str = ""
+    role_source: str = ""                               # rol dosyadan okunduysa kaynak (winccom/SETTINGS.OM), adıyla ise boş
     apc_typicals: bool = False                         # @PCS7TypicalsAPC.pdl (iç prosedürde silinir)
     sfc: dict = field(default_factory=dict)            # parsers.wincc.sfc_visualization
     archives: dict = field(default_factory=dict)       # parsers.wincc.archive_files
@@ -853,13 +855,25 @@ def _analyze_os(src: Source, d: DiscoveryResult, an: Analysis) -> None:
         op = OsProject(info=info, role=os_role(info.name), in_es=info.project != "-")
         if info.is_library:
             op.role, op.role_note = "library", "library projesindeki (.s7l) OS: master data, karşılaştırmaya girmez"
+        if not info.is_library and op.role in ("?", "client", "server"):
+            # Dosyadan rol (winccom/SETTINGS.OM ProjectType, alan gözlemi): yüksek güvenle varsa addan üstündür.
+            # standby / es / reference sadece addan gelir (dosyadan kanıtlanamaz), bunlara dokunulmaz.
+            try:
+                ev = read_role(src.entries, info.path, src.read_bytes)
+            except Exception as e:  # noqa: BLE001 - rol okuma hatası analizi durdurmaz
+                an.unknown.add("OS rolü", info.path or info.name, f"SETTINGS.OM okunamadı: {type(e).__name__}: {e}")
+                ev = None
+            if ev is not None and ev.confidence == "high" and ev.role in ("single", "server", "client"):
+                op.role = "client" if ev.role == "client" else "server"     # single station = tek başına server işlevi
+                op.role_source = f"{ev.source_rel} (ProjectType={ev.project_type})"
+                op.role_note = ""
         if op.role == "?":
             op.role, op.role_note = "client", "rol proje adından belirlenemedi, client olarak sınıflandırıldı"
         op.sfc = sfc_visualization(src.entries, info.path, src.read_bytes)
         op.archives = archive_files(src.entries, info.path, info.name)
         # İsimden client görünen ama runtime arşivi (Alg/Tlg / segment) olan proje: server (client'larda arşiv olmaz)
         arch = op.archives.get("alg_tlg") or op.archives.get("segments")
-        if op.role == "client" and arch:
+        if op.role == "client" and arch and not op.role_source:
             op.role = "server"
             op.role_note = ((op.role_note + "; ") if op.role_note else "") + \
                 f"adı client kalıbında ama arşiv dosyaları var ({len(arch)}): server olarak sınıflandırıldı"
@@ -936,7 +950,7 @@ def _analyze_os(src: Source, d: DiscoveryResult, an: Analysis) -> None:
             ))
         ref_custom = min((o.pictures.get("custom", 0) for o in groups[ref_sig]), default=0)
         for o in clients:
-            if o.pictures.get("custom", 0) > ref_custom:
+            if o.pictures.get("custom", 0) > ref_custom and not o.role_source:      # rol dosyadan okunduysa teyit gerekmez
                 o.role_note = (o.role_note + "; " if o.role_note else "") + \
                     f"diğer client'lardan farklı olarak {o.pictures['custom']} custom picture içeriyor: rolü teyit"
 
@@ -1172,7 +1186,8 @@ def _versions(an: Analysis) -> None:
         fam = STEP7_TO_PCS7.get(key)
         an.versions.append(VersionInfo(f"STEP 7 ({st.name})", f"V{tok.group(1)}.{tok.group(2)}{sp}"
                                        + (f" -> PCS 7 {fam} ailesi ile uyumlu" if fam else ""),
-                                       st.source, Confidence.LOW.value))
+                                       st.source,      # .cfg export'tan okunan USED_S7_VERSIONS kesin; .s7h taraması değil
+                                       Confidence.HIGH.value if st.kind == "cfg" else Confidence.LOW.value))
         if fam:
             cands.append((fam, "STEP 7", False))
     seen = set()

@@ -352,9 +352,16 @@ def lib_masterdata(c, an):
         return [_f(c, f"Eski block'lar bulundu: {where}. Library update öncesi master data library'den silinmeli "
                       "(OB_DIAG1, OR_M_16C güncel Basis block'larıdır, silinmez).",
                    sorted({b.info.dbf for b, _ in found}))]
-    return [_f(c, "OB_DIAG / OR_M_16 / OR_M_32 backup'taki block klasörlerinde bulunamadı; master data library ayrı "
-                  "bir projedeyse orada kontrol edilmeli (OB_DIAG1, OR_M_16C silinmez).", [], Confidence.LOW,
-                   confirm="Master data library'de OB_DIAG / OR_M_16 / OR_M_32 block'larının olup olmadığını kontrol et.")]
+    libs = [b for b in an.block_folders if b.info.is_library and b.counts]
+    if libs:      # master data library backup'ta var ve okundu: bulundu / bulunamadı kesin, müşteriye sorulmaz
+        return [_f(c, f"OB_DIAG / OR_M_16 / OR_M_32 backup'taki AS block klasörlerinde ve {len(libs)} library projesinde "
+                      "(master data) bulunamadı; silinecek block yok (OB_DIAG1, OR_M_16C silinmez).",
+                   sorted({b.info.dbf for b in libs}), severity=L)]
+    return [_f(c, "OB_DIAG / OR_M_16 / OR_M_32 backup'taki block klasörlerinde bulunamadı; backup'ta master data library "
+                  "projesi (.s7l) yok. Library ayrı bir projedeyse orada kontrol edilmeli (OB_DIAG1, OR_M_16C silinmez).",
+               [], Confidence.LOW,
+               confirm="Master data library'de OB_DIAG / OR_M_16 / OR_M_32 block'larının olup olmadığını kontrol et "
+                       "(backup'ta library projesi yok).")]
 
 
 def blk_custom(c, an):
@@ -380,8 +387,7 @@ def blk_unused(c, an):
         if unused or b.unused_library_fbs:
             out.append(_f(c, f"{b.as_label}: instance DB'si olmayan custom: {_short(unused, 5) or '-'}; library: "
                              f"{_short(b.unused_library_fbs, 5) or '-'} (multi-instance kullanımı hariç)", [b.info.dbf],
-                          Confidence.LOW, scope=b.as_label,
-                          confirm=f"{b.as_label}: instance DB'si olmayan block'ların multi-instance olarak kullanılıp kullanılmadığını CFC / FB içinde kontrol et."))
+                          scope=b.as_label))      # multi-instance kontrolü ACTIONS['BLK_UNUSED'] aksiyonunda (teyit değil)
     return out
 
 
@@ -390,7 +396,7 @@ def blk_symbol(c, an):
     for b in an.as_folders:
         if b.symbol_only:
             out.append(_f(c, f"{b.as_label}: symbol'de olup block klasöründe olmayan: {_short(b.symbol_only, 6)}",
-                          [b.symbol_source, b.info.dbf], Confidence.LOW, scope=b.as_label))
+                          [b.symbol_source, b.info.dbf], scope=b.as_label))      # karşılaştırma ACTIONS['BLK_SYMBOL_MISMATCH']'te
     return out
 
 
@@ -613,16 +619,25 @@ def opc_3rd_party(c, an):
 
 
 def os_conn_redundancy(c, an):
-    has_h = any(any("5H" in (n or o).upper() or "-5H" in o for o, _, n in s.cpus) for s in an.stations)
+    def _h(s):
+        return any("5H" in (n or o).upper() or "-5H" in o for o, _, n in s.cpus)
+    has_h = any(_h(s) for s in an.stations)
+    # Hedef AS tipi HW verisinden kesin: projedeki tüm station'lar H (hedef H) veya hiçbiri H değil (hedef H değil)
+    all_h = bool(an.stations) and all(_h(s) for s in an.stations)
+    known_target = all_h or (bool(an.stations) and not has_h)
     out = []
     for w in an.wincc.values():
         for cn in w.connections:
             if cn.kind == "tcpip":
                 out.append(_f(c, f"{w.name}: connection '{cn.name}' named connection değil, tek IP'li TCP/IP ({cn.ip}; "
-                                 f"{cn.tags + cn.struct_tags} tag)" + (". Projede H-system var: bu bağlantı bir H-system'e "
-                                 "gidiyorsa redundant değildir -> named connection'a çevrilmeli." if has_h else "."),
-                              confidence=Confidence.LOW, severity=M if has_h else L,
-                              confirm=f"{w.name}: '{cn.name}' bağlantısının gittiği AS'in H-system olup olmadığını kontrol et."))
+                                 f"{cn.tags + cn.struct_tags} tag)" + (
+                                     ". Projedeki tüm AS'ler H-system: bu bağlantı redundant değildir -> named connection'a "
+                                     "çevrilmeli." if all_h else
+                                     ". Projede H-system var: bu bağlantı bir H-system'e gidiyorsa redundant değildir -> "
+                                     "named connection'a çevrilmeli." if has_h else "."),
+                              confidence=Confidence.HIGH if known_target else Confidence.LOW, severity=M if has_h else L,
+                              confirm="" if known_target else
+                              f"{w.name}: '{cn.name}' bağlantısının gittiği AS'in H-system olup olmadığını kontrol et."))
     return out
 
 

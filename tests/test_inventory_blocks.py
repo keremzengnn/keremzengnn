@@ -21,7 +21,16 @@ def inv(tmp_path_factory):
 
 
 def _special(inv, proj):
-    return {(r[3], r[4]): r for r in inv.sheet("Özel blok detayı").rows if r[0] == proj}
+    """{(tür, no): (satır, 'FB1990 ad (n inst.)' metni)} — gruplu detayın Block'lar hücresinden."""
+    out = {}
+    for r in inv.sheet("Özel blok detayı").rows:
+        if r[0] != proj:
+            continue
+        for t in r[5].split(" · "):
+            m = re.match(r"([A-Z]+)(\d+)", t)
+            if m:
+                out[(m.group(1), int(m.group(2)))] = (r, t)
+    return out
 
 
 def test_only_block_sheets(inv):
@@ -32,8 +41,7 @@ def test_only_block_sheets(inv):
 def test_folders_compact(inv):
     sh = inv.sheet("Block klasörleri")
     assert sh.headers == ["Proje", "AS / S7 program", "Block sayısı", "Library'ler", "Dikkat edilecek block"]
-    assert "boş block klasörü" not in sh.note                            # boş klasör notu yok
-    assert "DEMO_MP/AS01/ombstx/offline/00000001" in sh.note             # Klasör sütunu yok: yollar notta
+    assert sh.note == ""                                                 # sheet notu yok, sadece tablo
     assert not any("00000002" in str(r) for r in sh.rows)                # boş klasör satırı yok
     as01 = next(r for r in sh.rows if r[0] == "DEMO_MP/AS01")
     assert as01[1] == "-"                                                # demo AS01: ID zinciri yok
@@ -56,14 +64,15 @@ def test_folders_compact(inv):
 
 
 def test_special_blocks_custom_and_comm(inv):
-    s = _special(inv, "DEMO_MP/AS01")
-    assert s[("FB", 1990)][2] == "Custom" and s[("FB", 1990)][5] == "SINAMICS_G120" and s[("FB", 1990)][6] == "BM"
-    assert s[("FB", 1990)][7] == "SCL" and s[("FB", 1990)][8] == 1
-    assert s[("FB", 1993)][2] == "Custom" and s[("FB", 1993)][7] == "STL"
-    assert s[("FB", 2500)][2] == "Header'sız" and s[("FB", 2500)][5] == "E_AUTSIMRST (symbol)"
-    assert s[("SFB", 14)][2] == "Haberleşme" and s[("SFB", 14)][5] == "GET" and s[("SFB", 14)][8] == 1
-    assert s[("FB", 60)][2] == "PCS 7 Library V7.1"
-    assert s[("FB", 1700)][2] == "Logic Matrix"
+    s = _special(inv, "DEMO_MP/AS01")        # {(tür, no): (satır [proje, AS, kategori, author, dil, Block'lar], metin)}
+    r, t = s[("FB", 1990)]
+    assert r[2] == "Custom" and r[3] == "BM" and r[4] == "SCL" and t == "FB1990 SINAMICS_G120 (1 inst.)"
+    assert s[("FB", 1993)][0][2] == "Custom" and s[("FB", 1993)][0][4] == "STL"
+    assert s[("FB", 1990)][0] is not s[("FB", 1993)][0]                  # farklı dil -> farklı satır
+    assert s[("FB", 2500)][0][2] == "Header'sız" and "E_AUTSIMRST (symbol)" in s[("FB", 2500)][1]
+    assert s[("SFB", 14)][0][2] == "Haberleşme" and s[("SFB", 14)][1] == "SFB14 GET (1 inst.)"
+    assert s[("FB", 60)][0][2] == "PCS 7 Library V7.1"
+    assert s[("FB", 1700)][0][2] == "Logic Matrix"
 
 
 def test_special_summary_first(inv):
@@ -74,23 +83,29 @@ def test_special_summary_first(inv):
     assert cats == sorted(cats, key=lambda c: order.get(c, 99))          # _cat_order sırası
     custom = next(r for r in sm.rows if r[0] == "Custom")
     assert "FB1990" in custom[2] and custom[1] >= 2
-    det = inv.sheet("Özel blok detayı").rows
-    assert sum(1 for r in det if r[2] == "Custom") <= I.SPECIAL_DETAIL_LIMIT
+    sh = inv.sheet("Özel blok detayı")
+    assert sh.headers == ["Proje", "Klasör / AS", "Kategori", "Author", "Dil", "Block'lar"] and not sh.note
+    assert all(len(r) == 6 for r in sh.rows)
+    assert len({tuple(r[:5]) for r in sh.rows}) == len(sh.rows)           # (proje, AS, kategori, author, dil) başına tek satır
+    assert "Standart library" not in inv.sheet("Özel bloklar").note and "listelenmez" not in inv.sheet("Özel bloklar").note
+    assert "Klasörler (satır" not in inv.sheet("Block klasörleri").note
 
 
-def test_summary_and_detail_limits():
+def test_summary_and_detail_no_truncation():
     cats = {"Custom": 40}
     nums = {"Custom": [f"FB{i}" for i in range(40)]}
     row = I._special_summary(__import__("collections").Counter(cats), nums)[0]
     assert row[1] == 40 and row[2].endswith("+25") and "FB14" in row[2] and "FB15" not in row[2]
-    rows = [["P", "L", "Custom", "FB", i, "", "", "", ""] for i in range(40)]
-    det = I._special_detail_rows(rows)
-    assert len(det) == I.SPECIAL_DETAIL_LIMIT + 1 and det[-1][5] == "+15 block (özet sayfasında)"
+    detail = [("P", "L", "Custom", "BM", "SCL", ("FB", i), I._block_text("FB", i, f"N{i}", i % 3)) for i in range(40)]
+    det = I._special_detail_rows(detail)
+    assert len(det) == 1 and det[0][:5] == ["P", "L", "Custom", "BM", "SCL"]
+    items = det[0][5].split(" · ")
+    assert len(items) == 40 and items[0] == "FB0 N0" and items[1] == "FB1 N1 (1 inst.)" and "+" not in det[0][5]
 
 
 def test_standard_libraries_not_listed(inv):
     rows = inv.sheet("Özel blok detayı").rows
-    authors = {r[6] for r in rows}
+    authors = {r[3] for r in rows}
     assert not authors & {"AdvLib80", "AdvLib81", "AdvLib82", "DRIVER81", "ES_MAP"}     # ES_SFC = SFC kategorisi (WP1)
     s = _special(inv, "DEMO_MP/AS01")
     for key in (("FB", 1827), ("FB", 1851), ("FC", 256), ("FC", 1)):
@@ -100,8 +115,9 @@ def test_standard_libraries_not_listed(inv):
 def test_f_system_summarized(inv):
     f = [r for r in inv.sheet("Özel blok detayı").rows if r[0] == "AS02" and r[2] == "F-System"]
     assert len(f) == 2                                                   # author başına tek satır
-    hl = next(r for r in f if r[3] == "FB")
-    assert hl[4] == "FB351, FB352, FB353" and hl[5] == "3 block (özet)" and hl[8] == 7
+    hl = next(r for r in f if "FB351" in r[5])
+    assert [t.split(" ")[0] for t in hl[5].split(" · ")] == ["FB351", "FB352", "FB353"]
+    assert sum(int(m) for m in re.findall(r"\((\d+) inst\.\)", hl[5])) == 7
 
 
 def _b(name="", author="", kind="FB", nr=1):
@@ -133,7 +149,7 @@ def test_special_category(name, author, protected, symbol, cat):
 
 
 def test_unknown_authors_one_line_in_note(inv):
-    unk = {r[6] for r in inv.sheet("Özel blok detayı").rows if r[2] == "Tanınmayan author"}
+    unk = {r[3] for r in inv.sheet("Özel blok detayı").rows if r[2] == "Tanınmayan author"}
     items = [c for c in inv.confirm if c.topic == "Block author'ları"]
     assert unk and len(items) == 1 and all(a in items[0].action for a in unk)      # tek madde, notta yok
     assert "Tanınmayan author'lar" not in inv.sheet("Özel bloklar").note

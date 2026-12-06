@@ -1,8 +1,7 @@
 """Lisans upgrade paketleri: hangi PCS 7 ailesinden V10.0'a hangi adımlarla, hangi paketlerle.
 
 Kaynak: `data/license_upgrades_V10.0.csv` (Katalog ST PCS 7 2024, Update/upgrade packages, `tools/extract_license_upgrades.py`).
-Fiyat / maliyet yok. V10.0 ve V10.0 SP2 aynı lisansları kullanır (kullanıcı bilgisi): V9.x -> V10.0 paketleri SP2 için de
-geçerli, ayrı SP2 paketi yok. Zincir kuralları `analyze.staged_path_from` ile uyumlu; ara adım / halef tahmini yapılmaz.
+Fiyat / maliyet yok. V9.x -> V10.0 paketleri SP2 için de geçerlidir (kullanıcı bilgisi). Zincir kuralları `analyze.staged_path_from` ile uyumlu; ara adım / halef tahmini yapılmaz.
 """
 from __future__ import annotations
 
@@ -250,6 +249,8 @@ class LicenseInputs:
     counts: dict[str, int | None]
     notes: list[str] = field(default_factory=list)                       # nasıl sayıldı / neden boş
     flags: list[tuple[str, str, str]] = field(default_factory=list)      # (kalem, durum, kaynak)
+    os_present: bool = False                                             # server / client / single OS projesi var (rol belirsiz olabilir)
+    roles: frozenset = frozenset()                                       # bilinen roller ('single', 'server', 'standby', 'client', 'es')
 
 
 MANUAL_ONLY = "backup'tan okunamaz (manuel giriş)"
@@ -267,7 +268,7 @@ def counts_from_analysis(an) -> LicenseInputs:
     notes: list[str] = []
     if roles.get("es"):
         counts["es"] = roles["es"]
-        notes.append(f"ES: {roles['es']} (Engineering OS projesi; rol proje adından).")
+        notes.append(f"ES: {roles['es']}.")
     unsure = sorted(o.info.name for o in pool if o.role_note and o.role in ("client", "server"))
     if unsure:
         notes.append("OS server / client sayısı boş: rol proje adından kesinleşmedi (" + ", ".join(unsure[:6])
@@ -280,8 +281,10 @@ def counts_from_analysis(an) -> LicenseInputs:
                          + (" (redundant: her server PC için ayrı paket)." if n_stby else "."))
         if roles.get("client"):
             counts["os_client"] = roles["client"]
-            notes.append(f"OS Client: {roles['client']} (rol proje adından).")
-    notes.append("OS Single Station sayısı rol adından çıkarılamaz: manuel giriş.")
+            notes.append(f"OS Client: {roles['client']}.")
+    if roles.get("single"):
+        counts["os_single"] = roles["single"]
+        notes.append(f"OS Single Station: {roles['single']}.")
     ex = effective_existing(an.manual)
     flags: list[tuple[str, str, str]] = []
     ops = pool or list(an.os_projects)
@@ -300,7 +303,8 @@ def counts_from_analysis(an) -> LicenseInputs:
                         ("PH / IS", ("ph_is",)), ("OpenPCS 7", ("openpcs",))):
         have = any(k in ex for k in keys)
         flags.append((label, "var (manuel giriş)" if have else MANUAL_ONLY, "manuel giriş" if have else "-"))
-    return LicenseInputs(counts, notes, flags)
+    os_present = any(r != "es" for r in roles)
+    return LicenseInputs(counts, notes, flags, os_present, frozenset(roles))
 
 
 def _key_for(package: str, station_type: str) -> str:
@@ -397,6 +401,14 @@ def as_po_projects(po) -> list[tuple[str, int]]:
     return out
 
 
+def clean_source(text: str) -> str:
+    """Kullanıcıya görünen PO / lisans metninden '(kaynak: ...)' parantezlerini atar; tarih kalır."""
+    t = re.sub(r"\s*\(kaynak:?\s*backup MELDOM[^)]*\)", "", text)
+    t = re.sub(r"\s*\(kaynak:?\s*[^,)]*,\s*([^)]*)\)", r" (\1)", t)
+    t = re.sub(r"\s*\(kaynak:?[^)]*\)", "", t)
+    return t.strip()
+
+
 def po_text(an, key: str) -> str:
     """Tek kalem için backup metni; yoksa 'veri yok, manuel giriş'."""
     b = po_from_backup(an).get(key)
@@ -437,22 +449,24 @@ def build_view(an) -> LicenseView:
     used: set[str] = set()
     unknown_qty: list[str] = []
     lm_used = any(a == "Logic Matrix" and b.startswith("var") for a, b, _ in inp.flags)
+    # Projede bulunan istasyon tipleri adet bilinmese de listelenir (adet: "belirlenmedi"; tahmin yok).
+    always = {"es"} | ({"os_server", "os_client"} if inp.os_present else set()) | ({"os_single"} if "single" in inp.roles else set())
     for ql in quote_lines(chain, qty):
         key = _key_for(ql.package, ql.station_type)
         e = ex.get(key)
         # Projede karşılığı olmayan, adedi 0 / bilinmeyen paket listelenmez (ör. Logic Matrix Viewer yalnız LM kullanılıyorsa).
         if e is not None and e.qty == 0:
             continue
-        if e is None and not (ql.qty or 0) and not (key == "logic_matrix" and lm_used):
+        if e is None and not (ql.qty or 0) and not (key == "logic_matrix" and lm_used) and key not in always:
             continue
         if e is not None:
             used.add(key)
         if e is not None and e.qty is not None:
             need = f"{e.qty} (mevcut lisans kadar)"
         elif ql.qty is not None:
-            need = f"{ql.qty} (girdi sayımına göre)" if not ex else f"{ql.qty} (backup sayımı)"
+            need = str(ql.qty)
         else:
-            need = "adet bilinmiyor (manuel giriş)"
+            need = "belirlenmedi"
             unknown_qty.append(ql.station_type)
         rows.append([f"{ql.step.from_v} → {ql.step.to_v}", ql.package, ql.station_type,
                      ql.qty if ql.qty is not None else "", ql.mlfbs.get("goods", ""), ql.mlfbs.get("online", ""),
@@ -466,10 +480,10 @@ def build_view(an) -> LicenseView:
             pk = ("Kademe tablosunda" if key in used else
                   "Katalogda bu paket yok / zincir boş" if key not in pkg_keys or not chain else "Kademe tablosunda")
         erows.append([EXISTING_KEYS[key], e.qty if e.qty is not None else e.raw, e.version, pk,
-                      (bk.get(key) or {}).get("text", "") if key in PO_LABELS else ""])
+                      clean_source((bk.get(key) or {}).get("text", "")) if key in PO_LABELS else ""])
     for key, b in bk.items():                 # backup'ta okunan ama girilmeyen PO kalemleri
         if key not in ex:
-            erows.append([EXISTING_KEYS[key], "", "", PO_NOTE, b["text"]])
+            erows.append([EXISTING_KEYS[key], "", "", PO_NOTE, clean_source(b["text"])])
     conf: list[tuple[str, str]] = []
     for key, b in bk.items():                 # girilen / ALM değeri ile backup değeri farkı
         e = ex.get(key)
@@ -483,17 +497,25 @@ def build_view(an) -> LicenseView:
         conf.append(("OS PO", "OS PO sayısı backup'taki son OS compile tarihine aittir: PCS 7 License Information ile karşılaştır."))
     if not ex:
         conf.append(("Mevcut lisanslar", "Mevcut lisans listesi girilmedi: ALM / PCS 7 License Information çıktısı manuel girişe "
-                     "(--manual, existing_licenses) eklenmeli; adetler girdi sayımına göre."))
+                     "(--manual, existing_licenses) eklenmeli."))
     pv = _parse(fam)
     if not chain and not (pv and pv[0] >= 10):
         conf.append(("Lisans upgrade yolu", f"{fam or 'Sürüm bilinmiyor'}: {note}"))
     if unknown_qty:
-        conf.append(("Lisans adetleri", ", ".join(sorted(set(unknown_qty))) + " paket adedi backup'tan belirlenemedi; "
+        conf.append(("Lisans adetleri", ", ".join(dict.fromkeys(unknown_qty)) + ": adet belirlenmedi; "
                      "müşteriden alınmalı veya manuel girişe eklenmeli."))
     asp = bk.get("as_rt_po") or {}
     as_proj = " · ".join(f"{p}: {n}" for p, n in asp.get("per_project", ())) if len(asp.get("per_project", ())) > 1 else ""
-    return LicenseView(fam or "", chain, note, rows, erows, bool(ex), inp, conf, (bk.get("os_po") or {}).get("text", ""),
+    return LicenseView(fam or "", chain, note, rows, erows, bool(ex), inp, conf, clean_source((bk.get("os_po") or {}).get("text", "")),
                        as_proj)
+
+
+def _qty_summary(view: LicenseView) -> str:
+    """Kademe tablosundaki istasyon tipleri için adet özeti (belirlenmeyen = 'belirlenmedi')."""
+    seen: dict[str, str] = {}
+    for r in view.rows:
+        seen.setdefault(r[2], str(r[8]).split(" (")[0])
+    return "; ".join(f"{t} {q}" for t, q in seen.items())
 
 
 def section_lines(view: LicenseView) -> list[str]:
@@ -501,13 +523,12 @@ def section_lines(view: LicenseView) -> list[str]:
     out = []
     if view.steps:
         out.append(f"**Kademe zinciri:** {view.family} → V10.0 SP2 için lisans kademeleri: "
-                   + "; ".join(f"{s.from_v} → {s.to_v}" for s in view.steps)
-                   + ". V10.0 ve V10.0 SP2 aynı lisansları kullanır (ayrı SP2 paketi yok).")
+                   + "; ".join(f"{s.from_v} → {s.to_v}" for s in view.steps) + ".")
     else:
         out.append(f"**Kademe zinciri:** {view.family or 'sürüm bilinmiyor'}: {view.note}")
-    out.append("**Mevcut lisans:** " + ("girişe göre aşağıda." if view.existing_given else
-                                        f"{NO_EXISTING}; adetler girdi sayımına göre (backup)."))
-    out += [f"**Girdi sayımı:** {n}" for n in view.inputs.notes]
+    out.append("**Mevcut lisans:** " + ("girişe göre aşağıda." if view.existing_given else NO_EXISTING + "."))
+    if view.rows:
+        out.append("**Adetler:** " + _qty_summary(view) + ".")
     if view.os_po:
         out.append("**OS PO (OS projesi başına):** " + view.os_po + ".")
     if view.as_po_projects:

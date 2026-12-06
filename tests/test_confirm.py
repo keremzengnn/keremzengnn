@@ -74,3 +74,66 @@ def test_not_checked_and_unmatched_copy_items():
     assert any("WinCC Configuration Studio export'u yok" in i.action for i in items)
     assert not any("OS_X" in i.action for i in items)           # OS PC kopyası maddesi teyit listesinden çıktı
     assert not any("boom" in i.action for i in items)           # dahili hata kullanıcıya gitmez
+
+
+# --- teyit listesini küçültme: kaynaktan çözülebilen / düz aksiyon olanlar teyit değil -------------------------
+
+def test_prune_plain_actions_and_resolved(tmp_path):
+    from types import SimpleNamespace as NS
+    an = _an(tmp_path)
+    folder = an.block_folders[0].info.path
+    linked = next(lk for lk in an.blockmap.links if lk.station_id is not None)
+    its = [confirm.ConfirmItem("AS01 FB1990 X", "Çağıran FC/OB'leri (OB1) kaynak kodda kontrol et; recompile sonrası fonksiyon testi yap.", folder),
+           confirm.ConfirmItem("STEP 7 (AS01) sürümü", "V5.5 SP4 değerini kaynak dosyada doğrula.", "exports/AS01.cfg"),
+           confirm.ConfirmItem("STEP 7 (AS02) sürümü", "V5.5 SP4 değerini kaynak dosyada doğrula.", "MP/AS02/x.s7h"),
+           confirm.ConfirmItem("S7 program P", "CPU / station eşlemesini (a / b) HW Config'te doğrula.", linked.block_folder),
+           confirm.ConfirmItem("Karışık library versiyonları · AS01", "Müşteriden teyit et.", "")]
+    kept = [i.topic for i in confirm.prune(an, its)]
+    assert kept == ["STEP 7 (AS02) sürümü", "Karışık library versiyonları · AS01"]
+
+
+def test_demo_step7_from_cfg_is_verified_and_no_generic_os_role_item(tmp_path):
+    an = _an(tmp_path)
+    assert all(v.confidence != "low" for v in an.versions if v.item.startswith("STEP 7") and "cfg" in v.source.lower())
+    topics = {i.topic: i.action for i in confirm.collect(an)}
+    assert not any(t.startswith("STEP 7") for t in topics)
+    assert "Symbol ↔ block · AS01" not in topics and "Kullanılmayan block'lar · AS01" not in topics
+    if "OS rolleri" in topics:            # yalnız rolü belirlenemeyen OS (role_note) sorulur, genel soru yok
+        assert "rollerini (server / standby" not in topics["OS rolleri"]
+
+
+def test_masterdata_resolved_from_library_project():
+    from types import SimpleNamespace as NS
+    from pcs7_analyzer.checks import get_check, lib_masterdata
+    lib = NS(info=NS(is_library=True, dbf="Lib/ombstx/offline/00000001/SUBBLK.DBF"), counts={"FB": 3}, block_names=["FB_X"],
+             libraries={}, as_label="Lib")
+    asf = NS(info=NS(is_library=False, dbf="P/x.dbf"), counts={"FB": 3}, block_names=["FB_Y"], libraries={"APL": 5}, as_label="AS1")
+    an = NS(block_folders=[asf, lib])
+    (f,) = lib_masterdata(get_check("LIB_MASTERDATA_DELETE"), an)
+    assert f.verified and not f.confirm_action and "silinecek block yok" in f.detail
+    lib.block_names = ["OB_DIAG"]
+    (f,) = lib_masterdata(get_check("LIB_MASTERDATA_DELETE"), an)
+    assert f.verified and "OB_DIAG" in f.detail and "Lib" in f.detail
+    an = NS(block_folders=[asf])                       # library projesi yok: sorulur
+    (f,) = lib_masterdata(get_check("LIB_MASTERDATA_DELETE"), an)
+    assert not f.verified and f.confirm_action
+
+
+def test_os_connection_target_known_from_hw():
+    from types import SimpleNamespace as NS
+    from pcs7_analyzer.checks import get_check, os_conn_redundancy
+    cn = NS(name="TANK", kind="tcpip", ip="10.0.0.1", tags=3, struct_tags=0)
+    h = NS(cpus=[("6ES7 410-5HX08-0AB0", "V8.2", "CPU 410-5H")])
+    non_h = NS(cpus=[("6ES7 416-3ES07-0AB0", "V7.0", "CPU 416-3")])
+    c = get_check("OS_CONN_REDUNDANCY")
+
+    def run(stations):
+        return os_conn_redundancy(c, NS(stations=stations, wincc={"x": NS(name="SRV1", connections=[cn])}))
+    (f,) = run([h])
+    assert f.verified and "tüm AS'ler H-system" in f.detail and not f.confirm_action
+    (f,) = run([non_h])
+    assert f.verified
+    (f,) = run([h, non_h])                              # karışık: hedef bilinmiyor
+    assert not f.verified and "H-system olup olmadığını" in f.confirm_action
+    (f,) = run([])
+    assert not f.verified

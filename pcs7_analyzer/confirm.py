@@ -84,7 +84,9 @@ def _situation_items(an) -> list[ConfirmItem]:
         out.append(ConfirmItem("PCS 7 sürümü", f"PCS 7 sürümünü ({an.pcs7_family}) SIMATIC Manager proje özelliklerinden veya Installed Software export'undan teyit et.",
                                "proje dosyaları"))
     from .quality import is_filled, is_ob_only
-    unsure = [b for b in an.as_folders if is_filled(b) and b.mapping_confidence != Confidence.HIGH.value]
+    # Eşleme ancak ID zinciri (S7 program -> CPU -> station) kurulamadıysa sorulur; zincir tam ise çözülmüştür
+    unsure = [b for b in an.as_folders if is_filled(b) and b.mapping_confidence != Confidence.HIGH.value
+              and not str(getattr(b, "mapping", "")).startswith("ID zinciri")]
     weak = sorted({b.as_label for b in unsure if not is_ob_only(b)})
     weak_ob = sorted({b.as_label for b in unsure if is_ob_only(b)})
     if weak_ob:
@@ -98,9 +100,33 @@ def _situation_items(an) -> list[ConfirmItem]:
     noted = sorted({f"{o.info.name} ({o.role_note})" for o in an.os_projects if o.role_note})
     if noted:
         out.append(ConfirmItem("OS rolleri", f"Şu OS projelerinin rolünü müşteriden teyit et: {'; '.join(noted[:6])}.", "wincproj"))
-    elif any(o.role != "library" for o in an.os_projects):
-        out.append(ConfirmItem("OS rolleri", "OS projelerinin rollerini (server / standby / client / ES) müşteriden teyit et.", "wincproj"))
+    # Rolü dosyadan (SETTINGS.OM) veya addan belirlenebilen OS için soru yok: yalnız belirlenemeyenler (role_note) sorulur
     return out
+
+
+_CALLERS_TOPIC = re.compile(r"\b(FB|FC)\d+\b")
+
+
+def is_plain_action(an, it: ConfirmItem) -> bool:
+    """Teyit değil, düz aksiyon / çözülmüş bilgi mi? (Aksiyon tablosunda zaten var ya da kaynaktan doğrulanmış.)
+
+    - Custom block'ta "Çağıran FC/OB'leri ... kaynak kodda kontrol et; recompile sonrası fonksiyon testi yap" (aksiyon).
+    - "STEP 7 (ASxx) sürümü ... doğrula": değer HW Config export'undan (.cfg) okunmuşsa kesin.
+    - "S7 program ... CPU / station eşlemesini doğrula": ID zinciri tam (station bulundu) ise çözülmüş.
+    """
+    if it.action.startswith("Çağıran FC/OB'leri") and _CALLERS_TOPIC.search(it.topic):
+        return True
+    if it.topic.startswith("STEP 7 (") and it.where.lower().endswith(".cfg"):
+        return True
+    if it.topic.startswith("S7 program ") and getattr(an, "blockmap", None) is not None and it.where:
+        lk = an.blockmap.for_folder(it.where)
+        return lk is not None and lk.station_id is not None
+    return False
+
+
+def prune(an, items) -> list[ConfirmItem]:
+    """`is_plain_action` maddelerini ayıklar (rapor katmanı maddeleri için; `report.confirm_items` çağırır)."""
+    return [i for i in items if not is_plain_action(an, i)]
 
 
 def collect(an) -> list[ConfirmItem]:
@@ -112,7 +138,7 @@ def collect(an) -> list[ConfirmItem]:
     items = (_finding_items(an) + _not_checked_items(an) + _situation_items(an)
              + [ConfirmItem("Açık konu", _fix(x), "") for x in an.open_items])
     seen, out = set(), []
-    for it in items:
+    for it in prune(an, items):
         key = (it.topic, it.action)
         if key not in seen:
             seen.add(key)

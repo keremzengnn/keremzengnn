@@ -199,7 +199,7 @@ def test_inventory_hardware_from_tree(tmp_path):
     inv = build_inventory(tmp_path)
     hw = inv.sheet("Hardware")
     assert hw.headers == ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"] and len(hw.rows) >= 4
-    assert "hOmSave7" in hw.note
+    assert hw.note == ""                                        # Hardware sayfasında not yok
     assert not any(r[1] in ("submodule", "interface") for r in hw.rows)
     assert all(len(r) == 7 for r in hw.rows)
     cur = {(r[0], r[1]): r for r in inv.sheet("Mevcut durum").rows}

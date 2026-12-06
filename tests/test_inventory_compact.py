@@ -35,7 +35,7 @@ def test_hardware_single_table(inv_out):
     inv, _ = inv_out
     hw = inv.sheet("Hardware")
     assert hw.headers == ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"]
-    assert "AS01.cfg" in hw.note and "AS02.cfg" in hw.note        # Kaynak / Dosya sütunu yok: bilgi sheet notunda
+    assert hw.note == ""                                           # Hardware: sheet notu yok
     as01 = [r for r in hw.rows if r[0] == "AS01"]
     kinds = [r[1] for r in as01]
     assert kinds == sorted(kinds, key=lambda k: ("Rack", "PS", "CPU", "CP", "IM", "modül", "GSD", "Aksesuar", "diğer").index(k))
@@ -61,7 +61,7 @@ def test_current_state_compact(inv_out):
     inv, _ = inv_out
     rows = inv.sheet("Mevcut durum").rows
     assert len(rows) <= 40
-    assert sum(1 for r in rows if r[0] == "Yazılım") == 3
+    assert sum(1 for r in rows if r[0] == "Yazılım") == 2
     assert [r[1] for r in rows if r[0] == "Hardware"] == ["AS01", "AS02"]      # station başına tek satır
     assert all(r[0] != "OS" or r[1] for r in rows)
 
@@ -77,7 +77,7 @@ def test_hardware_without_export_has_no_scan_rows_but_confirm_item(tmp_path):
     assert not any(r[0] == "Hardware" and r[1] != "-" for r in inv.sheet("Mevcut durum").rows)
     hw = [c for c in inv.confirm if c.topic == "Hardware"]
     assert hw and ".cfg" in hw[0].action
-    assert cur[("Yazılım", "STEP 7")].startswith("tespit edilemedi")
+    assert ("Yazılım", "STEP 7") not in cur
 
 
 def test_render_html_skips_empty():

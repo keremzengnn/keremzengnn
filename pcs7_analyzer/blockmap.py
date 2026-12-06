@@ -9,6 +9,8 @@ bkz. docs/blockmap_findings.md):
   3. hOmSave7/<s7hk41ax|s7hk31ax|s7hkcomx>/HRELATI1.DBF
                                  RELID = 16: SOBJID = CPU nesnesi, TOBJID = S7 program ID
                                  TOBJTYP 1314972 / 1315656 (H yedek CPU): SOBJID = CPU, TUNITID = station ID
+                                 yedek: RELID 1315839, TOBJTYP station tipi (1314969/70, 1315650/51): SOBJID = CPU,
+                                 TOBJID = station ID (H-system ikinci CPU, rack 1)
   4. aynı klasörde HOBJECT1.DBF  ID = CPU -> NAME, SUBSTATN (rack), MODULN (slot)
   5. hOmSave7/s7hstatx/HOBJECT1.DBF  station: ID, NAME, OBJTYP (1314969 S7-300, 1314970 S7-400, 1315650 S7-400H,
                                  1315651 RTX); station HW dosyası hOmSave7/s7hstatx/<station ID hex>.s7h
@@ -40,6 +42,8 @@ STATION_TYPES = {1314969: "S7-300", 1314970: "S7-400", 1315650: "S7-400H", 13156
 CPU_DIRS = ("s7hk41ax", "s7hk31ax", "s7hkcomx")
 REL_PROGRAM = 16
 REL_CPU_IN_STATION = (1314972, 1315656)
+REL_CPU_TO_STATION_OBJ = 1315839                   # CPU -> station nesnesi (TOBJID = station ID); H-system ikinci CPU (rack 1) bu bağla gelir
+STATION_OBJTYPS = tuple(STATION_TYPES)             # 1314969 / 1314970 / 1315650 / 1315651
 LINK_RECORD = 0x200
 SIG_BLOCKFOLDER = b"\x01\x60\x11\x00"
 
@@ -222,6 +226,15 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
         for r in rels:
             if _int(r.get("TOBJTYP")) in REL_CPU_IN_STATION and _int(r.get("SOBJID")) is not None:
                 cpu_station.setdefault(_int(r.get("SOBJID")), _int(r.get("TUNITID")))
+        # Yedek bağ: CPU (SOBJID) -> station tipli nesne (TOBJTYP station tipi, TOBJID = station ID, station listesinde).
+        # Gerçek projelerde H-system'in ikinci CPU'su (rack 1) yalnız bu ilişkiyle station'a bağlı (alan gözlemi).
+        cpu_station_obj: dict = {}
+        for r in rels:
+            cid_, tid_ = _int(r.get("SOBJID")), _int(r.get("TOBJID"))
+            if (_int(r.get("RELID")) == REL_CPU_TO_STATION_OBJ and _int(r.get("TOBJTYP")) in STATION_OBJTYPS
+                    and cid_ is not None and tid_ in stations):
+                cpu_station_obj.setdefault(cid_, tid_)
+        st[f"{d}: CPU-station yedek bağı (RELID {REL_CPU_TO_STATION_OBJ}) çözülen CPU"] = len(cpu_station_obj)
         for r in rels:
             if _int(r.get("RELID")) != REL_PROGRAM:
                 continue
@@ -237,6 +250,9 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
             if sid is None and cpu_unit.get(cid) in stations:      # H-system yedek CPU: HOBJECT1.UNITID = station
                 sid = cpu_unit[cid]
                 p.evidence.append(f"{obj_f}: CPU {cid} UNITID -> station {sid}")
+            if sid is None and cid in cpu_station_obj:             # H-system ikinci CPU: RELID 1315839 -> station
+                sid = cpu_station_obj[cid]
+                p.evidence.append(f"{rel_f}: CPU {cid} -> station {sid} (RELID {REL_CPU_TO_STATION_OBJ}, yedek bağ)")
             if sid is not None:
                 p.station_id = sid
                 if sid in stations:
@@ -247,7 +263,7 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
         # station'sız CPU tanısı (yalnız sayısal ID / rack / slot; ad yok), histogram CPU ID'sine göre
         orphans = []
         for cid in sorted(prog_cpu_ids):
-            if cpu_station.get(cid) is not None or cpu_unit.get(cid) in stations:
+            if cpu_station.get(cid) is not None or cpu_unit.get(cid) in stations or cid in cpu_station_obj:
                 continue
             name_rack_slot = cpus.get(cid, (None, None, None))
             hist: dict = {}
@@ -264,7 +280,7 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
     for p in progs.values():
         if p.block_folder and p.station_id is None and not is_library:
             if getattr(p, "_cpu_id", None) is not None:
-                why = "CPU bulundu, station bağı yok (CPU-station ilişkisi / UNITID eşleşmedi)"
+                why = "CPU bulundu, station bağı yok (CPU-station ilişkisi / UNITID / RELID 1315839 yedek bağı eşleşmedi)"
             else:
                 why = "CPU bulunamadı (HRELATI1 RELID 16 yok; CPU'suz program olabilir)"
             bm.unknown.append(f"blockmap | {pd or '.'} | program {p.program_id}: {why}")

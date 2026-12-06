@@ -53,14 +53,14 @@ def test_ablative_and_fc_callers_text():
 
 
 def test_excel_custom_blocks_caller_column(demo, an):
-    # çağıran bilgisi doğrulanmış değil: Custom_Blocklar'da sütun yok, 'Teyit_Edilecekler' sayfasında aksiyon olarak
+    # çağıran bilgisi doğrulanmış değil: Custom_Blocklar'da sütun yok; aksiyon tipi madde teyit listesinden budanır
     p = write_excel(an, demo[0] / "rapor.xlsx")
     with zipfile.ZipFile(p) as z:
         s = z.read(f"xl/worksheets/sheet{SHEETS.index('Custom_Blocklar') + 1}.xml").decode("utf-8")
         names = re.findall(r'<sheet name="([^"]+)"', z.read("xl/workbook.xml").decode("utf-8"))
         t = z.read(f"xl/worksheets/sheet{names.index('Teyit_Edilecekler') + 1}.xml").decode("utf-8")
     assert "Çağıran" not in s and "ÇIKARIM" not in s
-    assert "FC1 (runtime group, OB35)" in t
+    assert "FC1 (runtime group, OB35)" not in t
 
 
 def test_excel_no_caller_column_without_xutils(an, tmp_path):
@@ -78,5 +78,5 @@ def test_inventory_special_blocks_caller_column(demo):
     sh = inv.sheet("Özel blok detayı")
     # çağıran bilgisi kesin değil: envanterde sütun yok, tek teyit maddesi
     assert not any("Çağıran" in h for h in sh.headers)
-    assert all(len(r) == len(sh.headers) for r in sh.rows)
+    assert all(len(r) == len(sh.headers) for r in sh.rows) and sh.headers[-1] == "Block'lar"
     assert any(c.topic == "Çağıran block'lar" for c in inv.confirm)

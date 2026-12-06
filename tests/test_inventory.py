@@ -31,7 +31,7 @@ def test_current_state(inv_out):
     inv, _ = inv_out
     rows = {(r[0], r[1]): r[2] for r in inv.sheet("Mevcut durum").rows}
     assert rows[("Yazılım", "PCS 7")] == "V8.1"
-    assert "V5.5 SP4" in rows[("Yazılım", "STEP 7")] and "AS01" in rows[("Yazılım", "STEP 7")]
+    assert ("Yazılım", "STEP 7") not in rows                    # STEP 7 satırı yok (yalnız PCS 7 / WinCC)
     # eski kopya (ESKI_BACKUP) özete katılmaz: APL sayıları çift sayılmaz
     # 3 haneli author (AdvLb100): sürüm doğrulanmadığı için ham kod gösterilir, teyit listesine girer
     assert rows[("Library", "APL")].startswith("V8.0: 1 block (AS01)") and "V9.1" in rows[("Library", "APL")] and "ESKI_BACKUP" not in rows[("Library", "APL")]
@@ -81,9 +81,10 @@ def test_diagnostics_field_type_and_length(tmp_path):
 def test_blocks_and_instances(inv_out):
     inv, _ = inv_out
     rows = [r for r in inv.sheet("Özel blok detayı").rows if r[0] == "DEMO_MP/AS01"]
-    b = {r[4]: r for r in rows}
-    assert 1827 not in b                                  # APL (Intlk16) tek tek listelenmez
-    assert b[1990][5] == "SINAMICS_G120" and b[1990][2] == "Custom" and b[1990][8] == 1
+    txt = " · ".join(r[5] for r in rows)
+    assert "FB1827" not in txt                            # APL (Intlk16) tek tek listelenmez
+    assert "FB1990 SINAMICS_G120 (1 inst.)" in txt
+    assert next(r for r in rows if "FB1990" in r[5])[2] == "Custom"
 
 
 def test_symbols_full_list_from_backup(inv_out):
@@ -104,7 +105,7 @@ def test_hw_from_backup_and_export(inv_out):
     hw = inv.sheet("Hardware").rows
     assert any(r[0] == "AS01" and r[1] == "CPU" and r[2] == "6ES7 414-5HM06-0AB0" and r[3] == "CPU 414-5H PN/DP"
                and r[4] == "V6.0" and r[5] == 1 for r in hw)
-    assert "HW Config export (.cfg)" in inv.sheet("Hardware").note        # Kaynak/Dosya sütunu yok: bilgi notta
+    assert inv.sheet("Hardware").note == ""                              # Hardware: not yok
     assert "ham tarama" not in inv.sheet("Hardware").note                # export'u olmayan proje yok
 
 

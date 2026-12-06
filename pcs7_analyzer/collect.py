@@ -71,6 +71,8 @@ def needed(rel: str, size: int) -> bool:
     # PO (performans/lisans) okuma girdileri: Info.LicCount, WinCC TRANSFER.LOG, OS compile TransferLog zip'i
     if in_wincc and name.endswith(".mdf"):
         return size <= 128 * 1024 * 1024              # Tag Management bağlantıları (parsers.wincc_conn)
+    if in_wincc and name == "settings.om" and low.rsplit("/", 2)[-2:-1] == ["winccom"]:
+        return size <= 64 * 1024                      # OS rolü (parsers.wincc_role: [Properties] ProjectType)
     if in_wincc and name in ("info.liccount", "transfer.log"):
         return size <= _MAX_TEXT
     if "/protocols/os_compiling/" in f"/{low}" and name.endswith("_transferlog.zip"):

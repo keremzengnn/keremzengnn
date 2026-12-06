@@ -197,3 +197,27 @@ def test_client_named_project_with_archives_is_server(tmp_path):
     roles = {o.info.name: o.role for o in an.os_projects}
     assert roles == {"OS1": "server", "OSC1": "client"}
     assert "arşiv dosyaları var" in next(o for o in an.os_projects if o.info.name == "OS1").role_note
+
+
+def _settings_om(path, project_type):
+    d = path / "winccom"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "SETTINGS.OM").write_bytes(f"[Properties]\r\nProjectType={project_type}\r\n[SymbolicName]\r\nName=X\r\n".encode("latin1"))
+
+
+def test_os_role_from_settings_om_overrides_name(tmp_path):
+    root = build_demo_project(tmp_path)
+    os_dir = root / "DEMO_MP" / "OS" / "wincproj"
+    _settings_om(os_dir / "OS1000", 3)              # adı tanınmıyor -> client, rol dosyadan: teyit notu yok
+    _settings_om(os_dir / "OSC01", 2)               # adı client, dosya server
+    _settings_om(os_dir / "OS_SRV1_StBy", 2)        # standby yalnız addan
+    _settings_om(os_dir / "OSC90_Ref(1)", 3)        # referans addan
+    a = analyze(root)
+    by = {o.info.name: o for o in a.os_projects if o.info.path.startswith("DEMO_MP/OS/")}
+    assert (by["OS1000"].role, by["OS1000"].role_note) == ("client", "")
+    assert "SETTINGS.OM" in by["OS1000"].role_source
+    assert by["OSC01"].role == "server" and by["OSC01"].role_source
+    assert by["OS_SRV1_StBy"].role == "standby" and by["OSC90_Ref(1)"].role == "reference"
+    assert by["OSC02"].role == "client" and not by["OSC02"].role_source          # dosya yok: addan
+    from pcs7_analyzer.confirm import collect
+    assert not any(i.topic == "OS rolleri" and "OS1000" in i.action for i in collect(a))

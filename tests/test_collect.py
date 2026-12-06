@@ -116,3 +116,9 @@ def test_cli_collect(tmp_path, capsys):
     out = tmp_path / "o"
     assert main([str(bk), "--collect", "-o", str(out)]) == 0
     assert (out / f"{bk.name}_paket.zip").exists()
+
+
+def test_needed_settings_om():
+    assert needed("MP/OS/wincproj/SRV1/winccom/SETTINGS.OM", 300)
+    assert not needed("MP/OS/wincproj/SRV1/winccom/SETTINGS.OM", 200_000)
+    assert not needed("MP/OS/wincproj/SRV1/other/SETTINGS.OM", 300)

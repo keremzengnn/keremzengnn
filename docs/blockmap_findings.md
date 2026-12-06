@@ -9,6 +9,7 @@
 | 1 | Klasör adı = block container nesne ID'si (hex); program → container bağı `hrs/linkhrs.lnk` içinde | **Uygulandı** (sentetik testle); gerçek projede teyit bekliyor |
 | 2 | Program → CPU bağı `hOmSave7/<s7hk41ax/s7hk31ax/s7hkcomx>/HRELATI1.DBF` RELID = 16 | **Uygulandı**; teyit bekliyor |
 | 3 | CPU → station: aynı HRELATI1, TOBJTYP 1314972 / 1315656 (H yedek CPU), TUNITID = station ID; station adı/tipi `hOmSave7/s7hstatx/HOBJECT1.DBF` (OBJTYP) | **Uygulandı**; teyit bekliyor |
+| 3b | H-system ikinci CPU (rack 1): CPU-station ilişkisi (1314972/1315656) ve geçerli UNITID yok; HRELATI1'de `RELID 1315839` + TOBJTYP station tipi (1315650 S7-400H / 1314970 / 1314969 / 1315651), SOBJID = CPU, TOBJID = station ID | **Uygulandı** (yedek bağ, sentetik testle); maskeli tanı çıktılarındaki "station'a bağlanamayan CPU" satırlarından türetildi, ilişki yönü / anlamı Siemens belgesi değil, alan gözlemi. Güven kuralı aynı (symbol / HW export çapraz kontrolü) |
 | 4 | Symbol table: `YDBs/YLNKLIST.DBF` TOI = program ID → SOI; `YDBs/SYMLISTS.DBF` _ID → _DBPATH | **Uygulandı**; teyit bekliyor |
 | 5 | Yedek sinyaller: proje adı, symbol table FB seti (Jaccard ≥ %50), symbol export dosya adı | Zincir yoksa kullanılıyor (ÇIKARIM) |
 
@@ -21,7 +22,9 @@ hrs/S7RESOFF.DBF (ID, NAME, RSRVD4_L) --RSRVD4_L ofset--> hrs/linkhrs.lnk (512 b
    kayıtta 01 60 11 00 + int16 LE  = block container ID  -> ombstx/offline/<ID:08X>
 hOmSave7/s7hk41ax/HRELATI1.DBF  RELID=16: SOBJID=CPU, TOBJID=program
                                 TOBJTYP∈{1314972,1315656}: SOBJID=CPU, TUNITID=station
-hOmSave7/s7hk41ax/HOBJECT1.DBF  ID=CPU -> NAME, SUBSTATN, MODULN
+                                yedek (H ikinci CPU): RELID=1315839, TOBJTYP∈{1314969,1314970,1315650,1315651}:
+                                SOBJID=CPU, TOBJID=station ID (yalnız önceki iki bağ yoksa; TOBJID station listesinde olmalı)
+hOmSave7/s7hk41ax/HOBJECT1.DBF  ID=CPU -> NAME, SUBSTATN, MODULN, UNITID
 hOmSave7/s7hstatx/HOBJECT1.DBF  ID=station -> NAME, OBJTYP (1314969 S7-300, 1314970 S7-400, 1315650 S7-400H, 1315651 RTX)
 hOmSave7/s7hstatx/<station ID hex>.s7h  -> station HW
 YDBs/YLNKLIST.DBF TOI=program -> SOI ; YDBs/SYMLISTS.DBF _ID=SOI -> _DBPATH -> YDBs/<_DBPATH>/SYMLIST.DBF
@@ -38,6 +41,10 @@ YDBs/YLNKLIST.DBF TOI=program -> SOI ; YDBs/SYMLISTS.DBF _ID=SOI -> _DBPATH -> Y
 2. Raporda "S7 program ↔ CPU ↔ station (ID zinciri)" tablosu SIMATIC Manager ağacıyla karşılaştırılır.
 3. Tek AS'li projede tüm dolu klasörler o AS'e gitmeli; çok AS'li projede CPU tipi (HW) ile eşleşen station tutarlı olmalı.
 4. Uyuşursa güven kuralı (KANIT eşiği) güncellenir; uyuşmazsa hangi adımın farklı olduğu tanı dosyasından görülür.
+
+Tanı (`blockmap_tanisi.txt`): "station'a bağlanamayan CPU" satırı yalnız üç bağın hiçbiri çözülmediğinde yazılır; yedek bağ
+çözülen CPU sayısı `CPU-station yedek bağı (RELID 1315839) çözülen CPU` satırında görünür. İkinci H program'ı boş (≈4 kayıt)
+olsa da eşlenir.
 
 ## Bilinen sınırlamalar
 - Silinmiş kayıtlar (DBF deleted flag) okunmaz (dbfread atlar) — doğru davranış.

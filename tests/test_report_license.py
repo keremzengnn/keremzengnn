@@ -30,7 +30,7 @@ def _with(an, fam, manual=None):
 
 
 def _os(name, role, in_es=True, note=""):
-    return SimpleNamespace(role=role, in_es=in_es, role_note=note, sfc={}, info=SimpleNamespace(name=name))
+    return SimpleNamespace(role=role, in_es=in_es, role_note=note, sfc={}, info=SimpleNamespace(name=name, path="", project="-"))
 
 
 def _fake(os_projects, manual=None):
@@ -124,7 +124,7 @@ def test_no_existing_license_says_so_and_confirm(an):
     assert all(r[7] == "girilmedi" for r in v.rows)
     assert any(t == "Mevcut lisanslar" for t, _ in v.confirm)
     assert any("Mevcut lisans girilmedi" in x for x in licenses.section_lines(v))
-    assert all("girdi sayımına göre" in r[8] or "bilinmiyor" in r[8] for r in v.rows)
+    assert all(r[8] == "belirlenmedi" or r[8].isdigit() for r in v.rows)
 
 
 def test_existing_license_drives_required_qty(an):
@@ -175,7 +175,7 @@ def test_unused_packages_not_listed_and_lm_viewer_only_when_used(an):
     a = _with(an, "V8.1")
     a.lm_status = {"AS01": {"status": "kullanılıyor (instance)", "blocks": 1, "instances": 2, "wincc": 1}}
     lm = [r for r in licenses.build_view(a).rows if r[2] == "Logic Matrix Viewer"]
-    assert lm and all(r[8] == "adet bilinmiyor (manuel giriş)" for r in lm)
+    assert lm and all(r[8] == "belirlenmedi" for r in lm)
 
 
 def test_os_po_per_project_not_largest(an):
@@ -238,3 +238,41 @@ def test_v91_prep_list_asks_sp_check(an):
     assert any("servis paketini SIMATIC Manager'dan kontrol et" in x for x in items91)
     items81 = prep_list(_with(an, "V8.1"))
     assert any("V9.1 SP2'den eski" in x for x in items81) and not any("V9.1'den eski" in x for x in items81)
+
+
+# ---------------- OS Server / Client her zaman listelenir ----------------
+
+def _view_with_roles(an, roles, fam="V8.1"):
+    a = _with(an, fam)
+    a.os_projects = [_os(f"P{i}", r) for i, r in enumerate(roles)]
+    return licenses.build_view(a)
+
+
+def test_os_packages_listed_with_belirlenmedi_when_roles_unknown(an):
+    v = _view_with_roles(an, ["client"])            # rol belirsiz -> sayı yok
+    for step in ("V8.x → V9.1", "V9.x → V10.0"):
+        types = {r[2]: r for r in v.rows if r[0] == step}
+        assert "OS Server" in types and "OS Client / SFC Visualization" in types
+        assert types["OS Server"][8] == "belirlenmedi" and types["OS Server"][4]       # MLFB dolu
+    assert sum(1 for t, _ in v.confirm if t == "Lisans adetleri") == 1
+    assert "OS Server" in dict(v.confirm)["Lisans adetleri"]
+    assert not any(r[2] == "OS Single Station" for r in v.rows)
+
+
+def test_os_counts_known_and_single(an):
+    v = _view_with_roles(an, ["server", "standby", "client", "client", "client", "single"])
+    got = {r[2]: r[8] for r in v.rows if r[0] == "V9.x → V10.0"}
+    assert got["OS Server"] == "2" and got["OS Client / SFC Visualization"] == "3" and got["OS Single Station"] == "1"
+
+
+def test_no_method_or_sp2_text_in_section(an):
+    v = _view_with_roles(an, ["server"])
+    blob = " ".join(licenses.section_lines(v))
+    assert "ayrı SP2" not in blob and "aynı lisansları" not in blob and "girdi sayımı" not in blob.lower()
+    assert not any(r[2] == "Logic Matrix Viewer" for r in v.rows)           # LM kullanılmıyor
+
+
+def test_clean_source():
+    assert licenses.clean_source("749 (kaynak: Info.LicCount, 2025-01-02)") == "749 (2025-01-02)"
+    assert licenses.clean_source("12 (kaynak: backup MELDOM instance sayımı, driver hariç)") == "12"
+    assert "kaynak" not in licenses.clean_source("5 (kaynak: x)")

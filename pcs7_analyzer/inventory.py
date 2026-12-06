@@ -44,6 +44,7 @@ class Sheet:
     rows: list[list] = field(default_factory=list)
     note: str = ""
     widths: list[int] = field(default_factory=list)      # sütun genişliği (xlsx); boş = içerikten otomatik
+    wrap_cols: list[int] = field(default_factory=list)   # satır kaydırmalı sütunlar (xlsx)
 
 
 @dataclass
@@ -244,7 +245,6 @@ def _hardware(inv: Inventory) -> None:
     """Tek Hardware tablosu: export'u olan station'lar export'tan; export'u olmayan projeler backup taramasından."""
     stale, _ = _stale_dirs(inv)
     from . import hw_view
-    from .released_modules import accessory_note
     sh = Sheet("Hardware", list(hw_view.HW_HEADERS))
     released = hw_view.load_released()
     exp_files = []
@@ -264,11 +264,6 @@ def _hardware(inv: Inventory) -> None:
     elif not inv.hw_stations and not inv.hw_tree_stations:
         inv.add_confirm("Hardware", "HW Config export'u (.cfg) yok: CPU / CP / modül listesi için SIMATIC Manager'da "
                         "HW Config > Station > Export ile .cfg alın", "HW Config")
-    acc = next((r[2] for r in sh.rows if r[1] == "Aksesuar"), "")
-    sh.note = ((f"Kaynak: HW Config export (.cfg): {_short_list(sorted(set(exp_files)), 8)}. " if exp_files else "")
-               + ("HW backup içindeki hOmSave7 verisinden de okundu. " if tree_sts else "")
-               + (accessory_note(acc) + " " if acc and accessory_note(acc) else "")
-               + "Aynı isimli projenin eski kopyaları hariç.")
     inv.sheets.append(sh)
     for line in hw_view.confirm_lines(tree_sts):
         inv.add_confirm("Hardware", line, "hOmSave7")
@@ -492,7 +487,13 @@ def _short_list(xs: list[str], k: int = 6) -> str:
     return ", ".join(xs[:k]) + (f" … (+{len(xs) - k})" if len(xs) > k else "")
 
 
-def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = None) -> tuple[list[list], Counter, set]:
+def _block_text(kind: str, nr, name: str, n) -> str:
+    """'FB1990 SINAMICS_G120 (1 inst.)' (instance sayısı yoksa / 0 ise eklenmez)."""
+    return f"{kind}{nr}" + (f" {name}" if name else "") + (f" ({n} inst.)" if isinstance(n, int) and n else "")
+
+
+def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = None,
+                  detail: list | None = None) -> tuple[list[list], Counter, set]:
     """Bir block klasörünün 'Özel bloklar' satırları + kategori başına block sayısı + tanınmayan author'lar.
     F-System author başına tek satır (özet). nums verilirse {kategori: ["FB1990", ...]} doldurulur (özet sayfası)."""
     from .checks import STD_COMM_SFB
@@ -511,10 +512,13 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
         if cat == subblk.CAT_UNKNOWN_AUTHOR and b.author:
             unk_authors.add(b.author.strip())
         n = bf.instances_per_fb.get(("FB", b.number), 0) if b.kind == "FB" and bf.memo_available else ""
+        name = b.name or (f"{sym} (symbol)" if sym else "")
+        if detail is not None:        # 'Özel blok detayı': (proje, AS, kategori, author, dil, sıra, metin)
+            detail.append((proj, label, cat, b.author, "" if cat == subblk.CAT_FSYS else b.language,
+                           (b.kind, b.number), _block_text(b.kind, b.number, name, n)))
         if cat == subblk.CAT_FSYS:
             f_groups[b.author or "(header yok, symbol adından)"].append((b, n))
             continue
-        name = b.name or (f"{sym} (symbol)" if sym else "")
         rows.append([proj, label, cat, b.kind, b.number, name, b.author, b.language, n])
     for author, items in sorted(f_groups.items()):
         kinds = "/".join(sorted({b.kind for b, _ in items}))
@@ -525,6 +529,9 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
     for (kind, nr), n in sorted(bf.instances_per_fb.items()):
         if kind == "SFB" and nr in STD_COMM_SFB and n:
             rows.append([proj, label, subblk.CAT_COMM, "SFB", nr, STD_COMM_SFB[nr], "SIMATIC (system)", "", n])
+            if detail is not None:
+                detail.append((proj, label, subblk.CAT_COMM, "SIMATIC (system)", "", ("SFB", nr),
+                               _block_text("SFB", nr, STD_COMM_SFB[nr], n)))
             cats[subblk.CAT_COMM] += 1
             if nums is not None:
                 nums.setdefault(subblk.CAT_COMM, []).append(f"SFB{nr}")
@@ -543,7 +550,6 @@ def _attention_cell(cats: Counter) -> str:
     return " · ".join(f"{lab.get(c, c)} {cats.get(c, 0)}" for c in keys)
 
 
-SPECIAL_DETAIL_LIMIT = 25      # 'Özel blok detayı': kategori başına en çok bu kadar satır, kalanı özet sayfasında
 SPECIAL_SUMMARY_NUMBERS = 15   # özet satırında listelenen block numarası sayısı
 
 
@@ -559,18 +565,19 @@ def _special_summary(cats: Counter, nums: dict) -> list[list]:
     return out
 
 
-def _special_detail_rows(rows: list[list]) -> list[list]:
-    """Kategori başına en çok SPECIAL_DETAIL_LIMIT satır; fazlası tek '+N block (özet sayfasında)' satırı."""
+SPECIAL_DETAIL_HEADERS = ["Proje", "Klasör / AS", "Kategori", "Author", "Dil", "Block'lar"]
+
+
+def _special_detail_rows(detail: list) -> list[list]:
+    """(Proje, AS, Kategori, Author, Dil) başına tek satır; block'lar tek hücrede 'FB1 ad (n inst.) · FB2 ...' (kesme yok)."""
     order = _cat_order()
-    ordered = sorted(enumerate(rows), key=lambda x: (order.get(x[1][2], 99), x[0]))
-    groups: dict[str, list] = {}
-    for _, r in ordered:
-        groups.setdefault(r[2], []).append(r)
+    groups: dict[tuple, list] = {}
+    for proj, lab, cat, author, lang, key, text in detail:
+        groups.setdefault((proj, lab, cat, author or "", lang or ""), []).append((key, text))
     res = []
-    for cat, items in groups.items():
-        res += items[:SPECIAL_DETAIL_LIMIT]
-        if len(items) > SPECIAL_DETAIL_LIMIT:
-            res.append(["", "", cat, "", "", f"+{len(items) - SPECIAL_DETAIL_LIMIT} block (özet sayfasında)", "", "", ""])
+    for g, items in sorted(groups.items(), key=lambda kv: (order.get(kv[0][2], 99), kv[0])):
+        items.sort(key=lambda kt: (kt[0][0], kt[0][1] if isinstance(kt[0][1], int) else -1))
+        res.append(list(g) + [" · ".join(t for _, t in items)])
     return res
 
 
@@ -590,15 +597,14 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
                                      "Instance sayısı"],
                     note="Sadece özel block'lar: custom (integratör), header'sız, know-how protected, Modbus / Siemens "
                          "add-on, haberleşme (PUT/GET/BSEND/TSEND/TCON…), Logic Matrix, PCS 7 Library V7.1, F-System "
-                         "(author başına özet). Standart library'ler (APL, Basis, Industry Library, ELEMENTA, ES_MAP, "
-                         "ES_SFC, SIMATIC/IEC) listelenmez: sayıları 'Block klasörleri' -> Library'ler. Header'sız "
-                         "block adı '(symbol)' = projenin symbol table'ından.")
+                         "(author başına özet). Header'sız block adı '(symbol)' = projenin symbol table'ından.")
     bm = _resolve_blockmap(src, d, inv)
     names = Counter(Path(i.project).name for i in d.block_folders)
     fb_sets: dict[str, set[int]] = {}
     unv_authors: set = set()
     all_cats: Counter = Counter()
     all_nums: dict = {}
+    detail: list = []
     no_as: list[str] = []
     spans = []                                       # [(info, bf, ilk satır, son satır)] -> çağıran sütunu
     for i, info in enumerate(d.block_folders, 1):
@@ -622,7 +628,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             folder_paths.append(info.path)
             continue
         fb_sets[info.path] = {b.number for b in bf.blocks if b.kind == "FB"}
-        rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info), all_nums)
+        rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info), all_nums, detail)
         all_cats.update(cats)
         unknown_auth |= unk
         folders.rows.append([proj, as_lab, _count_cell(bf.counts), _library_cell(bf, unv_authors), _attention_cell(cats)])
@@ -636,10 +642,6 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         if bf.bad_records:
             inv.warnings.append(f"{info.path}: {bf.bad_records} SUBBLK kaydı okunamadı (atlandı)")
         inv.block_data.append((info, bf))
-    folders.note = ("AS / S7 program: yalnız doğrulanmış eşlemeler; '-' = son sayfadaki maddelere bakın. "
-                      "Library'ler: block header author -> library + versiyon (block tipi sayısı); ES_MAP / ELEMENTA / "
-                      "SIMATIC system 'diğer Siemens' sayısında. Dikkat edilecek block: 'Özel bloklar' sayfasındaki "
-                      "kategori sayıları. Klasörler (satır sırasıyla): " + _short_list(folder_paths, 25) + ".")
     _confirm_author_versions(inv, unv_authors)
     if no_as:
         inv.add_confirm("Block klasörü ↔ AS", f"{len(no_as)} block klasörünün (proje: {_short_list(sorted(set(no_as)), 8)}) "
@@ -655,11 +657,9 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     inv.special_blocks = list(special.rows)                      # Mevcut durum sayımı: tam liste
     summary = Sheet("Özel bloklar", ["Kategori", "Adet", "Block numaraları"], _special_summary(all_cats, all_nums),
                     note=special.note)
-    special.name = "Özel blok detayı"
-    special.note = (f"Kategori başına en çok {SPECIAL_DETAIL_LIMIT} block; kalanı 'Özel bloklar' özet sayfasında. "
-                    "Header'sız block adı '(symbol)' = projenin symbol table'ından.")
-    special.rows = _special_detail_rows(special.rows)
-    inv.sheets += [folders, summary, special]
+    det = Sheet("Özel blok detayı", list(SPECIAL_DETAIL_HEADERS), _special_detail_rows(detail),
+                widths=[22, 22, 20, 18, 8, 100], wrap_cols=[5])
+    inv.sheets += [folders, summary, det]
     return fb_sets
 
 
@@ -1084,14 +1084,11 @@ def _installed_rows(inv: Inventory, rows: list[list]) -> None:
         if pv is None:
             inv.add_confirm("PCS 7 versiyonu", "Installed Software export'unda PCS 7 çekirdek paketlerinin sürümü tek değere inmedi: "
                             "PCS 7 sürümünü SIMATIC Manager proje özelliklerinden teyit et", "Installed Software")
-        for cat, title in (("step7", "STEP 7"), ("cfc", "CFC"), ("sfc", "SFC")):
+        for cat, title in (("cfc", "CFC"), ("sfc", "SFC")):          # STEP 7 satırı yok (ekip yalnız PCS 7 projesi yapar)
             by: dict = defaultdict(list)
             for it in sw.of(cat):
                 by[it.label].append(it.host)
             if by:
-                if cat == "step7":        # export'tan kurulu STEP 7 varsa 'tespit edilemedi' satırı kalkar
-                    rows[:] = [r for r in rows if not (r[0] == "Yazılım" and r[1] == "STEP 7"
-                                                       and str(r[2]).startswith("tespit edilemedi"))]
                 rows.append(["Yazılım", f"{title} (kurulu)", "; ".join(f"{lbl} ({', '.join(h)})" if multi else lbl
                                                                  for lbl, h in sorted(by.items()))])
         wv: dict = defaultdict(list)
@@ -1171,8 +1168,6 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         rows.append(["Yazılım", "PCS 7", val])
     else:
         rows.append(["Yazılım", "PCS 7", "tespit edilemedi"])
-    rows.append(["Yazılım", "STEP 7", "; ".join(f"{k} — {', '.join(sorted(v))}" for k, v in sorted(s7.items()))
-                 or ("tespit edilemedi" if inv.hw_tree_stations else "tespit edilemedi (HW Config export yok)")])
     if wincc_vals:
         rows.append(["Yazılım", "WinCC", "; ".join(wincc_vals)])
     _installed_rows(inv, rows)
@@ -1252,10 +1247,9 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     from . import netpro_view
     from .parsers.netpro import read_netpro
     n = read_netpro(src, None, sorted(set(_proj_dirs(d))))
-    rows = netpro_view.rows(n)
+    rows = [[r[0], r[1], r[2] + (" (başka proje)" if r[3] == "Hayır" else "")] for r in netpro_view.rows(n)]
     if rows:
-        inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS), rows, note=netpro_view.SOURCE_NOTE,
-                                widths=[24, 32, 40, 12]))
+        inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS[:3]), rows, widths=[24, 32, 50]))
     for topic, action, where in netpro_view.confirm_items(n):
         inv.add_confirm(topic, action, where)
 
@@ -1372,7 +1366,8 @@ def write_xlsx(inv: Inventory, path: Path, sheets: list[Sheet] | None = None) ->
         if not s.rows:
             continue
         note_lines = textwrap.wrap(s.note, 150) if s.note else []
-        data = [list(s.headers)] + [list(r) for r in s.rows]
+        data = [list(s.headers)] + [[Cell(v, "wrap") if i in s.wrap_cols and v != "" else v for i, v in enumerate(r)]
+                                    for r in s.rows]
         ncol = max(len(r) for r in data)
         if s.widths:
             widths = (list(s.widths) + [12] * ncol)[:ncol]

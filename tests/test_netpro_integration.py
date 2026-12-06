@@ -76,7 +76,8 @@ def test_inventory_sheet(tmp_path):
     inv = build_inventory(_fixture(tmp_path))
     assert inv.has("Bağlantılar") and "Bağlantılar" in SHEET_ORDER
     sh = inv.sheet("Bağlantılar")
-    assert sh.headers == netpro_view.HEADERS and len(sh.rows) == 4
+    assert sh.headers == netpro_view.HEADERS[:3] and len(sh.rows) == 4 and not sh.note     # 'Aynı proje' sütunu yok
+    assert any(r[2].endswith(" (başka proje)") for r in sh.rows)
     assert [c for c in inv.confirm if c.topic == "PC station"]
 
 

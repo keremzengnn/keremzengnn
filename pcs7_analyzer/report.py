@@ -264,7 +264,7 @@ def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
 def confirm_items(an: Analysis) -> list[ConfirmItem]:
     """Teyit bölümü maddeleri: confirm.collect + doğrulanmamış bulguların aksiyonları + rapor katmanı maddeleri (tekrarsız)."""
     items: list[ConfirmItem] = list(confirm.collect(an))       # doğrulanmamış bulgular + açık konular + durum belirsizlikleri
-    items += _extra_confirm(an)
+    items += confirm.prune(an, _extra_confirm(an))
     seen, out = set(), []
     for it in items:
         k = it.action.strip().lower()
@@ -576,10 +576,11 @@ def _version_bullets(an: Analysis) -> list[str]:
     m = an.manual
     from . import licenses
     bk = licenses.po_from_backup(an)
-    lic = [f"AS RT PO {m.as_rt_po}" if m.as_rt_po else f"AS RT PO {bk['as_rt_po']['text']}" if "as_rt_po" in bk else "AS RT PO: eksik",
-           f"OS PO {m.os_po}" if m.os_po else f"OS PO {bk['os_po']['text']}" if "os_po" in bk else "OS PO: eksik",
+    cs = licenses.clean_source
+    lic = [f"AS RT PO {m.as_rt_po}" if m.as_rt_po else f"AS RT PO {cs(bk['as_rt_po']['text'])}" if "as_rt_po" in bk else "AS RT PO: eksik",
+           f"OS PO {m.os_po}" if m.os_po else f"OS PO {cs(bk['os_po']['text'])}" if "os_po" in bk else "OS PO: eksik",
            f"archive tag {m.archive_tags}" if m.archive_tags else "archive tag: eksik"]
-    items.append("**Lisans ihtiyacı (PCS 7 License Information, manuel / backup):** " + "; ".join(lic)
+    items.append("**Lisans ihtiyacı:** " + "; ".join(lic)
                  + ". V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut ALM key'leri ile karşılaştırılmalı.")
     return items
 
@@ -745,7 +746,7 @@ def license_section(an: Analysis, doc: list) -> None:
             doc.append(Table(cols, part[:LICENSE_ROWS_MAX], widths=[24, 11, 5, 12, 12, 14, 8, 14]))
             if len(part) > LICENSE_ROWS_MAX:
                 doc.append(Note(_more(len(part) - LICENSE_ROWS_MAX, "Lisans_Upgrade", "paket")))
-        doc.append(Note("Fiyat yok. ASIA (SN) paketleri bölgesel ürün olduğu için listelenmedi. Excel: 'Lisans_Upgrade'."))
+        doc.append(Note("Excel: 'Lisans_Upgrade'."))
     if v.existing_rows:
         doc.append(Table(licenses.EXISTING_COLUMNS, [[str(c) if c != "" else "-" for c in r] for r in v.existing_rows],
                          widths=[24, 8, 10, 28, 30]))
@@ -931,8 +932,6 @@ def build_document(an: Analysis, full: bool = True) -> list:
                 rows.append([label, _sev_range(fs), _wcap(first, budget) + more, _actions_text(fs, 1, WORD_CELL_MAX)])
         doc.append(Table(["Konu", "Etki", "Açıklama", "Aksiyon (sorumlu)"], rows, cap("Zorluklar ve etkileri"),
                          badge_cols=[1], widths=[16, 10, 50, 24], row_ids=row_ids))
-        if full:
-            doc.append(Note("Açıklama: bulgunun ilk cümlesi. Tam metin ve kaynak: Ek C ve Excel 'Bulgular'."))
     else:
         doc.append(Para("Bulgu yok."))
 
@@ -964,7 +963,7 @@ def _netpro_section(an: Analysis, doc: list) -> None:
         return
     doc.append(Heading(1, "Bağlantılar"))
     doc.append(Table(netpro_view.HEADERS, rows, widths=[22, 28, 38, 12]))       # eksiksiz liste (S7 connection'lar)
-    doc.append(Note(f"{len(rows)} bağlantı. Excel: 'Baglantilar'. {netpro_view.SOURCE_NOTE}"))
+    doc.append(Note(f"{len(rows)} bağlantı. Excel: 'Baglantilar'."))
 
 
 def wincc_conn_rows(an: Analysis) -> list[list[str]]:
@@ -985,7 +984,7 @@ def _wincc_conn_section(an: Analysis, doc: list) -> None:
         return
     doc.append(Heading(1, "WinCC bağlantıları"))
     doc.append(Table(["OS projesi", "Tür dağılımı", "Bağlantı adları"], rows, widths=[20, 30, 50]))
-    doc.append(Note("Kaynak: OS projesi .mdf (MCPTCONNECTION / MCPTCHANNELUNIT). IP / parametre dizesi listelenmez."))
+    doc.append(Note(f"{sum(1 for _ in rows)} OS projesi. IP / parametre dizesi listelenmez."))
 
 
 def _open_section(an: Analysis, doc: list) -> None:
