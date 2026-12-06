@@ -27,6 +27,7 @@ okunmaz, human review, her faz sonunda özet → test + demo QA + sızıntı tar
   tahminle anlam atanmaz.
 
 ## FAZ 2 — Teklif Excel'i doldurma (arka plan)
+Durum (2026-12-06): onaylandı, kod sürüyor (`offer/` paketi, `teklif_taslak.xlsx` + `teklif_dayanak.xlsx`, `119f447`). Kullanıcı kararları: yeni sayfa yok, saat ekipte (Hours boş), PO→paket dönüşümü yok, lisans modu upgrade/tam. Sıradaki: rapor hizalaması + yerel `offer_eval`.
 Backup analizinden teklif Excel şablonunun girdi hücrelerini (kalem, MLFB, adet, açıklama, mühendislik satırı, kapsam metni)
 olabildiğince doldurmak. Şablon yolu ve katsayılar ekip ayar dosyasından gelir, repoda değildir. Fiyat / maliyet hücrelerine
 ve formüllere dokunulmaz. Önce tasarım notu ve analiz verisini teklif girdilerine çeviren ara model; örnek teklifler üzerinde

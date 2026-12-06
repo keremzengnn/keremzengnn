@@ -18,6 +18,11 @@ Güncelleme: 2026-12-06. Durum takibi: `docs/ACIK_ISLER.md`. Kapsam kararları d
 | Mevcut lisans manuel girişi, Lisans_Upgrade sayfası, V9.1 SP2 metin düzeltmesi | Sürüyor |
 | PO hesabı (OS: Info.LicCount, AS: TransferLog/MELDOM) | Okuyucu yapıldı; rapora bağlama sırada |
 | Yeni raporların denetimi (docx/xlsx/html) | Sürüyor |
+| Belgelerden yeni kontroller (adım 5): OS_LIMITS, archive/PDM tag, min PO, CPU props, APL-Basis çifti, OS dili | Yapıldı (`0226afa`); dokümanda olmayanlar (CPU 410 NTP, CM PO ağırlığı, CPU_RT, Türkçe dil, Basis alt sınırı) eklenmedi |
+| Released Modules geçmişi (adım 6) | Kısmen: V9.1 listesi (`HW_RELEASED_DROPPED`); V9.0 SP1 / V9.0 / V9.1 SP2 bekliyor |
+| Doküman sayfa referansları (`docrefs.py`) | Yapıldı (`deb412a`); Basis/APL Readme ve Released V10.0 SP2 eşlemesi açık |
+| Ekip anketi kuralları (COMM_HIDDEN, PROJ_STANDARD, required_setups) | Yapıldı (`119f447`) |
+| FAZ 2 teklif Excel'i (`offer/`) | Sürüyor; rapor hizalaması (lisans bölümü = Ürün listesi, istasyon sayıları satırı) supervisor'da; sonra yerel `offer_eval` |
 
 ## Sıra (her adımdan sonra pcs7-reviewer: tam test + demo QA + gerçek çıktıda yasak kalıp ve sızıntı taraması)
 1. **HW ağacı** → entegrasyon (`inventory.py` Hardware sayfası, "Mevcut durum" station satırı, Released Modules karşılaştırması ağaçtan).

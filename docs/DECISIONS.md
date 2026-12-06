@@ -132,3 +132,14 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 - Dahili model (`Confidence`, findings.json `confidence`, yapi_tanisi, unknown.log) kalır. `qa.forbidden_words` yasak kalıbı denetler
   (`confirm.FORBIDDEN`, teyit bölümü hariç). HANDOFF kural 5'teki KANIT/ÇIKARIM ifadesi yalnız dahili modeli anlatır.
 - LOW + blocking bulgu (örn. sürüm belirsiz) ana karar cümlesinden düşer; teyit maddesi "Olası engelleyici: …" diye başlar.
+
+## 2026-12-06 — Doküman sayfa referansı serbest
+- **Karar:** Kaynak gösteriminde "s. NN" artık serbest (eski yasak kalktı). Sayfa numarası `docrefs.py` + `data/doc_pages.json` bölüm→sayfa eşlemesinden gelir ([1] 106, [7] 31, [8] 174 bölüm); eşlemesi olmayan kaynakta yalnız bölüm yazılır, sayfa uydurulmaz.
+
+## 2026-12-06 — FAZ 2 teklif Excel'i: kullanıcı kararları
+- **Yeni sayfa yok:** teklif Excel'ine sayfa eklenmez. Veri Proje sayfasına (Ürün Listesi B/C formülle bağlıysa) veya formülsüzse doğrudan Ürün Listesi'ne yazılır. Gerekçe: ekip şablonu olduğu gibi kullanıyor, formüller bozulmasın.
+- **Saat ekipte:** mühendislik saatini ekip hesaplar. Hours boş kalır; Description'a parametreler (AS/OS sayısı, sürüm farkı, proje sınıfı, custom/SIS FB, AS RT PO · OS PO) yazılır; E sütununa anketten "Ekip referansı" öneri notu. Araç saat/adam-gün tahmini üretmez.
+- **PO → paket adedi reddedildi:** PO sayısı lisans paketi adedine dönüştürülmez; PO değerleri olduğu gibi gösterilir. Gerekçe: dönüşüm kuralı dokümanda yok, yanlış kalem riski.
+- **Lisans modu:** `upgrade` (varsayılan) / `tam`. Diğer Maliyetler'e yalnız teyitsiz add-on lisansı satırı. v11 şablon düzeni (Teknik Açıklamalar F = Kapsam Dışı; Riskler sayfasında yüzde yazılmaz).
+- **Rapor hizalaması (onaylandı):** lisans bölümü = teklif Ürün listesi satırları (tek kaynak `OfferInputs`); envanter Mevcut durum'a istasyon sayıları satırı; tek opsiyon/add-on tablosu.
+- Değişmeyenler: fiyat yok, halef tahmini yok, FAT/SAT yok.
