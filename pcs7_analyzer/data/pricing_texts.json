@@ -20,6 +20,12 @@
     {"id": "yolculuk", "type": "Travel", "when": "always",
      "desc": "Yolculuk", "basis": []}
   ],
+  "muhendislik_oneri": {
+    "proje_upgrade": "Ekip referansı: standart proje V8.2+ AS/OS başına ~7 adam-gün, V8 ~10; standart dışı ~2 kat.",
+    "blok_degisim": "Şifreli / custom block: efor artar.",
+    "custom_kontrol": "Şifreli / custom block: efor artar.",
+    "sinyal_testi": "Sinyal testi yalnız block/IO değişen AS'lerde."
+  },
   "technical": {
     "siemens": [
       {"when": "always", "text": "Siemens, listedeki cihaz ve lisansları tedarik edecektir."},

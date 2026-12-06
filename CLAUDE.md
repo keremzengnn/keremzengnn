@@ -151,7 +151,7 @@ Müşteri backup'ı ve müşteriye özel beklenen değerler **repoya girmez (rep
 | CAS desteklenmiyor, arşivi PH'ye aktarılamaz, .PCK silinmeli | [1] 4.2, 9.8 | CAS_PH |
 | IM_DRV block'ları update öncesi system chart'tan taşınmalı | [1] 6.1 | IM_DRV |
 | PCS 7 BOX RTX update edilemez | [1] 4.1 | HW_BOX_RTX (blocking) |
-| Basis TCiR sadece CPU 410-5H >= V8.2; APL TCiR ≤V9.1 SP2 -> ≥V10 sadece 410-5H | Basis Readme 5.2, APL Readme 4.4 | HW_CPU410_FW_TCIR (roadmap: "Library update yöntemi (TCiR)") |
+| Basis TCiR sadece CPU 410-5H >= V8.2; APL TCiR ≤V9.1 SP2 -> ≥V10 sadece 410-5H | Basis Readme 5.2, APL Readme 4.4 | HW_CPU410_FW_TCIR (roadmap: "Library update yöntemi (TCiR)"); eşik kararı açık: [1] 4.3 FW ≥ V8.1 der, Readme V8.2 (kullanıcı kararı bekliyor) |
 | V10.0/SP1/SP2'de interface'i değişen block listesi | APL Readme 5.x, Basis Readme 6.x | LIB_INTERFACE (data/block_changes_V10.0SP2.csv) |
 | PCS 7 V8.1 = STEP 7 V5.5 SP4 + WinCC V7.3 | PCS 7 Readme V8.1 SP1, Bölüm 5 | versiyon tespiti (diğer eşlemeler confidence low) |
 | OS limitleri: server / server çifti ≤ 18, OS client ≤ 40, PO: OS server 12.000, single 8.500, AS 2.600 (V9.1 ile aynı) | [7] Licenses V10.0, 7.3 | OS_LIMITS |
@@ -289,6 +289,17 @@ Acik_Konular_Kaynak); Word'e Tablo 4 WinCC yapısı; HTML'e upgrade hazırlık l
 - XUTILS çağrı ağacı (`parsers/xutils.py`, ÇIKARIM): custom FB'yi çağıran FC/OB raporda, Excel ve envanterde.
 - Sağlamlık: `scratchpad/fuzz/stress.py` benzeri 92 bozuk varyant; `cli.UsageError` sadece kullanıcı girdisi hatası,
   diğer hatalar log.txt'ye. Word metninde XML'e uygun olmayan karakterler `word._t`'de temizlenir.
+
+## Teklif Excel'i (`offer/`, FAZ 2, devam ediyor)
+`offer/` paketi: `xlsxread` (şablon okuma), `catalog` (teklif kalemleri), `rules` (`OfferInputs`, tek kaynak), `excel` (yazıcı), `eval` (yerel değerlendirme).
+Çıktı `teklif_taslak.xlsx` + `teklif_dayanak.xlsx` (eski ad `fiyatlama_taslak` kullanılmaz). Kullanıcı kararları:
+- Teklif Excel'ine **yeni sayfa eklenmez**; veri Proje sayfasına (Ürün Listesi B/C formülle bağlıysa) veya formülsüzse doğrudan Ürün Listesi'ne yazılır.
+- Mühendislik **saatini ekip hesaplar**: Hours boş; Description'a parametreler (AS/OS sayısı, sürüm farkı, proje sınıfı, custom/SIS FB, AS RT PO · OS PO); E sütununa anketten "Ekip referansı" öneri notu.
+- PO paket adedine **dönüştürülmez** (reddedildi). Lisans modu `upgrade` (varsayılan) / `tam`. Diğer Maliyetler'e yalnız teyitsiz add-on lisansı satırı.
+- v11 şablon düzeni (Teknik Açıklamalar F = Kapsam Dışı; Riskler sayfasında yüzde yazılmaz). Fiyat yok, halef yok, FAT/SAT yok.
+- Rapor hizalaması: lisans bölümü = teklif Ürün listesi satırları (`OfferInputs`), envanter Mevcut durum'a istasyon sayıları satırı, tek opsiyon/add-on tablosu.
+- Ekip anketi kuralları: `COMM_HIDDEN`, `PROJ_STANDARD` (`an.project_class`), `data/required_setups.json` (Excel `Setup_Addon`); Safety Matrix yalnız Installed Software'den; Drive ES block kalıbı yok.
+- Doküman sayfa referansı: `docrefs.py` + `data/doc_pages.json`; kaynakta "s. NN" serbest.
 
 ## Belirsizlik dili
 Kullanıcı çıktısında (rapor, Excel, HTML, Word) "KANIT / ÇIKARIM / heuristic / belirsiz" etiketi ve belirsizlik dili yok:

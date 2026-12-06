@@ -45,6 +45,14 @@ yazıyor; mesajları dağınık olabilir, niyeti çıkar, belirsizse **tek** net
   Son tur: HW ağacı (hOmSave7), PO (OS: Info.LicCount; AS RT PO: MELDOM driver hariç), lisans upgrade zinciri, NetPro S7
   bağlantı listesi, envanter Hardware özeti + V10.0 SP2 sütunu, rapor temizliği. ~726 test. Ajan kuralı: dosyaları yalnız
   Edit/Write ile yaz (kod tarama hook'u yalnız onları tarar; Bash/Python ile yazma ihlali iki kez görüldü).
+- **Durum eki (2026-12-06, son commit `119f447`):**
+  - **Çok oturumlu geliştirme:** bulut oturumu da geliştiriyor; yerel agent'lar işe başlamadan `git pull` ile senkronize olmalı, commit'i koordinatör yapar. Branch `claude/...` hâlâ ana çalışma dalı.
+  - **Yeni:** `pcs7_analyzer/offer/` paketi (FAZ 2, devam ediyor: `xlsxread`, `catalog`, `rules` = `OfferInputs` tek kaynak, `excel`, `eval`); çıktılar `teklif_taslak.xlsx` + `teklif_dayanak.xlsx`. Ayrıca `docrefs.py`, `licenses._step_rows`, `an.project_class`, `an.net_structure`.
+  - **Yeni veri dosyaları** (`pcs7_analyzer/data/`): `released_modules_V9.1.csv`, `min_po_by_memory.csv`, `doc_pages.json`, `required_setups.json`, `teklif_kalemleri_V10.0.csv`, `pricing_texts.json`, `full_licenses_V10.0.csv`, `license_upgrades_V10.0.csv`.
+  - **Yeni kurallar:** OS_LIMITS, LIC_ARCHIVE_TAGS, LIC_PDM_TAGS, AS_MIN_PO_MEMORY, HW_CPU_PROPS, LIB_APL_BASIS_PAIR, HW_RELEASED_DROPPED, OS_LANGUAGE, COMM_HIDDEN, PROJ_STANDARD (CLAUDE.md tablosunda kaynaklarıyla).
+  - **Kullanıcı kararları (teklif):** teklif Excel'ine yeni sayfa eklenmez; mühendislik saatini ekip hesaplar (Hours boş, Description'a parametreler); PO paket adedine dönüştürülmez; lisans modu upgrade/tam; fiyat/halef/FAT-SAT yok. Ayrıntı CLAUDE.md "Teklif Excel'i" ve DECISIONS.md.
+  - **Çalışma ağacında commit'siz iş olabilir** (`pricing.py`, `offer/rules.py`, `settings.py`, `tests/test_pricing.py`): `git status` bak, başka agent'ın dosyasına dokunma.
+  - Açık işler: `docs/ACIK_ISLER.md` (Senden / Bende bekleyen).
 - Eski durum notu: tüm testler geçiyor (~444), Windows CI (`.github/workflows/windows.yml`) yeşil, CI `PCS7Analyzer.exe`
   artifact'ı üretiyor (Actions → son run → Artifacts → `PCS7Analyzer-windows`).
 - Python 3.11+, **sadece stdlib** (dbfread `_vendor/`). Dağıtım: exe (PyInstaller, CI) veya `Baslat.bat`.
@@ -237,7 +245,7 @@ Teklif gelince:
    prob'ları ekle, kullanıcıdan iste.
 5. COVERAGE'daki YAPILAMADI maddeleri: haberleşme DB parametreleri (R_ID, IP, port) / NetPro, OS area ↔ User Admin,
    kullanılmayan semboller, evtx okuma, `--mask` (müşteri profili maskeleme).
-6. Teklif modülü (bölüm 9).
+6. Teklif modülü (bölüm 9) — başladı: `offer/` paketi, bkz. bölüm 3 durum eki ve FAZ 2 notları.
 7. Git geçmişindeki eski proje adlarının temizliği (kullanıcı onayıyla).
 
 ---

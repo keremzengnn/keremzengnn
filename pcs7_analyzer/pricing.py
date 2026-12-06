@@ -44,9 +44,20 @@ class Product:
     reason: str
     finding_ids: list[str] = field(default_factory=list)
     group: str = ""
+    kind: str = ""            # kalem tipi (offer.eval.TYPES): upgrade lisans paketi / tam lisans / opsiyon yazılım / ...
 
     def __post_init__(self):
         self.mlfb = (self.mlfb or "").strip()
+        if not self.kind:
+            if self.mlfb:
+                from .offer.eval import classify
+                self.kind = classify(self.mlfb)
+            else:
+                self.kind = "HW değişimi" if self.group == GROUP_HW else "opsiyon yazılım"
+
+    @property
+    def item_group(self) -> str:
+        return self.group
 
 
 @dataclass
@@ -57,7 +68,8 @@ class EngRow:
     desc: str
     basis: str
     finding_ids: list[str] = field(default_factory=list)
-    note: str = ""            # Dayanak: saatin hesabı (formül) / saate dahil notu
+    note: str = ""            # Dayanak: analiz parametrelerinin tam listesi (saat hesaplanmaz)
+    tip: str = ""             # Mühendislik E sütunu: kısa öneri notu (ayar teklif_oneri_notlari ile kapatılır)
 
 
 @dataclass
@@ -78,7 +90,12 @@ class PricingDraft:
     risk_inputs: list[tuple[str, str, str, str, str]] = field(default_factory=list)
     # 'Diğer Maliyetler': (Type, Provider, Text, Qty|None, neden). Maliyet / fiyat yok.
     other_costs: list[tuple[str, str, str, int | None, str]] = field(default_factory=list)
-    po_notes: list[str] = field(default_factory=list)       # Dayanak: PO ihtiyacı (ceil(n/100) paket)
+    po_notes: list[str] = field(default_factory=list)       # Dayanak: PO sayıları (bilgi; paket adedi hesaplanmaz)
+
+    @property
+    def items(self) -> list[Product]:
+        """Kalem listesi (tek kaynak): her öğe mlfb, qty (None = bilinmiyor), desc, item_group, kind, reason, finding_ids."""
+        return self.products
 
     @property
     def work_steps(self) -> list[tuple[str, str, str]]:
@@ -255,12 +272,9 @@ def _full_license_rows(an, lic_fids: list[str], confirm: list) -> list[Product]:
             add(key, c[ck], why)
     if c.get("os_server"):
         confirm.append(("Tam lisans: OS Server", "OS Server tam lisans MLFB'si repoda yok; katalogdan seç."))
-    if "as" in po:
-        add("rt_as_po100", -(-po["as"][0] // 100), f"AS RT PO {po['as'][0]}")
-    if "os" in po:
-        add("rt_os_po100", sum(-(-n // 100) for n in po["os"]), f"OS PO {', '.join(map(str, po['os']))} (OS projesi başına)")
-    confirm.append(("Tam lisans: paket içi PO", "ES Single Station gibi paketlerin içindeki PO düşülmedi; PO ihtiyacı Dayanak'ta. "
-                                               "OS PO için 1000'lik paket alternatifi de değerlendirilmeli."))
+    if po:        # PO paket adedi hesaplanmaz: PO satırı yazılmaz, sayılar yalnız Dayanak'ta
+        confirm.append(("Tam lisans: PO paketleri", "PO paket satırları yazılmadı; AS RT PO / OS PO sayıları Dayanak dosyasında, "
+                                                    "paket seçimini ve adedini ekip yapar."))
     return rows
 
 
@@ -322,42 +336,40 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
 
 
 def _engineering(an, facts: dict, st: dict, confirm: list) -> list[EngRow]:
-    coef = st.get("fiyatlama_saat") if isinstance(st.get("fiyatlama_saat"), dict) else {}
-    keys = {"AS_basina": "as_n", "OS_basina": "os_n", "custom_block_basina": "custom_n", "klasor_basina": "klasor_n"}
-    labels = {"as": f"AS {facts['as_n']}", "os": f"OS {facts['os_n']}", "custom": f"custom block {facts['custom_n']}",
-              "klasor": f"block değişecek klasör {facts['klasor_n']}"}
+    """Mühendislik satırları. SAAT HESAPLANMAZ (Hours boş; ekip girer): analiz parametreleri Description'a kısa eklenir
+    ('PCS 7 projesi upgrade (ofis çalışması) — 3 AS (1 H), 4 OS istasyonu (ES 1, Single 2, Client 1), V8.2 → V10.0 SP2, ...');
+    tam parametre listesi Dayanak dosyasında (EngRow.note)."""
+    p = _params(an, facts)
+    full = "; ".join(f"{k}: {v}" for k, v in p.items() if v)
     rows: list[EngRow] = []
+    po = _po_needs(an)
+    po_txt = (f"AS RT PO {po['as'][0] if 'as' in po else 'belirlenmedi'} · "
+              f"OS PO {sum(po['os']) if po.get('os') else 'belirlenmedi'}")
+    p["po"] = po_txt
+    full = "; ".join(f"{k}: {v}" for k, v in p.items() if v)
+    tips = _texts().get("muhendislik_oneri", {}) if str(st.get("teklif_oneri_notlari", True)).lower() not in ("false", "0", "hayır") else {}
     for a in _texts().get("activities", []):
         if not facts.get(a.get("when", "always")):
             continue
-        hours = None
-        c = coef.get(a["id"])
-        if isinstance(c, dict) and c:
-            try:
-                total = float(c.get("sabit", 0)) + sum(float(c.get(k, 0)) * facts[f] for k, f in keys.items())
-                hours = int(total) if total == int(total) else round(total, 2)
-            except (TypeError, ValueError):
-                hours = None
-        basis = " · ".join(labels[b] for b in a.get("basis", []) if b in labels)
+        desc = a["desc"].format(**facts)
+        keys = list(_ROW_PARAMS.get(a["id"], ()))
+        if not rows and a["type"] == "Engineering":        # ilk Engineering satırı: PO sayıları (yalnız sayı; paket adedi yok)
+            keys.append("po")
+        extra = ", ".join(p[k] for k in keys if p.get(k))
+        if extra:
+            desc += " — " + extra
         fids = _fids(an, "LIB_STD_LIB", "LIB_APL_V8", "LIB_INTERFACE") if a["id"] in ("blok_degisim", "sinyal_testi") else (
             _fids(an, "OS_OPC", "OPC_3RD_PARTY") if a["id"] == "opc_konfig" else [])
-        note = "ayar 'fiyatlama_saat' katsayısı" if hours is not None else ""
         if a["id"] == "custom_kontrol":
-            note = f"efor modelinden ayrı (saat mühendis girer); block listesi: {facts['custom_all']}"
             fids = _fids(an, "BLK_CUSTOM", "BLK_KNOW_HOW")
-        rows.append(EngRow(a["id"], a["type"], hours, a["desc"].format(**facts), basis, fids, note))
-    _apply_effort(an, rows, st, confirm)
+        note = f"saat boş (ekip hesaplar); analiz parametreleri: {full}" + (
+            f"; block listesi: {facts['custom_all']}" if a["id"] == "custom_kontrol" else "")
+        rows.append(EngRow(a["id"], a["type"], None, desc, "", fids, note, tips.get(a["id"], "")))
+    if not p["sinif"]:
+        confirm.append(("Proje sınıfı", "Proje standart / standart dışı sınıfı belirlenemedi; mühendislik satırında yazılmadı."))
+    if any(r.type == "Travel" for r in rows):
+        confirm.append(("Yolculuk", "Yolculuk satırı lokasyona bağlı: müşteri lokasyonu ve kişi sayısı ile ekip doldurur."))
     return rows
-
-
-EFFORT_DEFAULT = {"adam_gun_saat": 8, "as_basina_gun": 7, "os_basina_gun": 7,
-                  "eski_surum_carpani": {"<V8.2": 10 / 7, ">=V8.2": 1.0}, "standart_disi_carpani": 2.0,
-                  "ofis_saha_orani": [0.6, 0.4]}
-EFFORT_SRC = "ekip varsayılanı (tecrübeye dayalı efor modeli)"
-
-
-def _g(x) -> str:
-    return f"{x:.2f}".rstrip("0").rstrip(".") if isinstance(x, float) else str(x)
 
 
 def _project_class(an) -> tuple[bool, list[str], bool]:
@@ -380,72 +392,34 @@ def _project_class(an) -> tuple[bool, list[str], bool]:
     return "dışı" in label.casefold(), [str(r) for r in reasons], True
 
 
-def _version_multiplier(fam: str | None, table: dict) -> tuple[float, str]:
-    m = re.match(r"V(\d+)\.(\d+)", fam or "")
-    if not m:
-        return 1.0, ""
-    old = (int(m.group(1)), int(m.group(2))) < (8, 2)
-    key = "<V8.2" if old else ">=V8.2"
-    try:
-        return float(table.get(key, EFFORT_DEFAULT["eski_surum_carpani"][key])), key
-    except (TypeError, ValueError):
-        return 1.0, key
-
-
-def _apply_effort(an, rows: list[EngRow], st: dict, confirm: list) -> None:
-    """Varsayılan efor modeli: (AS × gün + OS istasyonu × gün) × sürüm çarpanı × standart dışı çarpanı × 8 saat; ofis / saha oranıyla
-    'PCS 7 projesi upgrade' (Engineering) ve 'Upgrade devreye alma' (Commissioning) satırlarına bölünür. Koşullu satırlar
-    ayrı satırdır, saati temel saate dahildir. Hesaplanan saat öneridir; Dayanak'ta formül yazılır."""
-    cfg = {**EFFORT_DEFAULT, **(st.get("fiyatlama_efor") if isinstance(st.get("fiyatlama_efor"), dict) else {})}
-    by_id = {r.id: r for r in rows}
-    office, field_ = by_id.get("proje_upgrade"), by_id.get("devreye_alma")
-    inp = licenses.counts_from_analysis(an)
-    c = inp.counts
-    as_n = len(an.stations) or len([b for b in an.as_folders if b.counts])
-    os_full = sum(c.get(k) or 0 for k in ("es", "os_server", "os_single"))
-    os_cli = c.get("os_client") or 0
-    os_n = os_full + 0.5 * os_cli
-    if inp.os_present and (c.get("os_server") is None or c.get("os_client") is None):
-        confirm.append(("OS istasyon sayısı", "OS server / client sayısı rol belirsizliği nedeniyle kesinleşmedi; efor hesabına "
-                                              "yalnız bilinenler girdi, sayıyı teyit et."))
-    try:
-        hr = float(cfg["adam_gun_saat"])
-        d_as, d_os = float(cfg["as_basina_gun"]), float(cfg["os_basina_gun"])
-        ratio = [float(x) for x in cfg["ofis_saha_orani"]][:2]
-        nonstd_mult = float(cfg["standart_disi_carpani"])
-    except (TypeError, ValueError, KeyError):
-        confirm.append(("Efor ayarı", "'fiyatlama_efor' ayarı okunamadı; saatler hesaplanmadı."))
-        return
-    if office is None or field_ is None or len(ratio) != 2 or not (as_n or os_n):
-        if not (as_n or os_n):
-            confirm.append(("Efor", "AS / OS sayısı okunamadığı için mühendislik saatleri hesaplanmadı."))
-        return
-    vmul, vkey = _version_multiplier(an.pcs7_family, cfg.get("eski_surum_carpani") or {})
-    if not vkey:
-        confirm.append(("Efor: sürüm çarpanı", "PCS 7 sürümü tespit edilemedi; sürüm çarpanı 1.0 alındı."))
+def _params(an, facts: dict) -> dict:
+    """Analiz parametreleri (mühendislik satırı Description'ına kısa, Dayanak'a tam liste). Saat HESAPLANMAZ: ekip girer."""
+    c = licenses.counts_from_analysis(an).counts
+    h = sum(1 for s in an.stations if any(re.search(r"-\dH", (o or "").replace(" ", "")) for o, _, _ in s.cpus))
+    parts = [(n, c[k]) for k, n in (("es", "ES"), ("os_server", "Server"), ("os_single", "Single"), ("os_client", "Client"))
+             if c.get(k)]
+    os_total = sum(q for _n, q in parts)
     nonstd, reasons, known = _project_class(an)
-    if not known:
-        confirm.append(("Efor: proje sınıfı", "Proje standart / standart dışı sınıfı belirlenemedi; standart kabul edildi "
-                                              "(standart dışıysa çarpan uygulanır). Müşteri ve proje yapısından teyit et."))
-    pmul = nonstd_mult if nonstd else 1.0
-    days = as_n * d_as + os_n * d_os
-    total = days * vmul * pmul * hr
-    o_h, f_h = round(total * ratio[0] / sum(ratio)), round(total * ratio[1] / sum(ratio))
-    formula = (f"{_g(as_n)} AS × {_g(d_as)} + {_g(os_n)} OS × {_g(d_os)} = {_g(days)} adam-gün × {_g(round(vmul, 2))} "
-               f"(sürüm{' ' + vkey if vkey else ''}) × {_g(pmul)} ({'standart dışı' if nonstd else 'standart'}) × {_g(hr)} saat "
-               f"= {_g(round(total))} saat; ofis / saha {_g(ratio[0])} / {_g(ratio[1])}")
-    if nonstd and reasons:
-        formula += "; standart dışı nedenleri: " + "; ".join(reasons[:4])
-    if office.hours is None:
-        office.hours, office.note = o_h, f"{formula}; ofis {o_h} saat (öneri; {EFFORT_SRC})"
-    if field_.hours is None:
-        field_.hours, field_.note = f_h, f"{formula}; saha {f_h} saat (öneri; {EFFORT_SRC})"
-    for r in rows:
-        if r.hours is None and r.type == "Travel":
-            r.note = "boş: mesafeye bağlı"
-            confirm.append(("Yolculuk saati", "Yolculuk saati lokasyona bağlı: müşteri lokasyonu ve kişi sayısı ile hesapla."))
-        elif r.hours is None and r.id not in ("proje_upgrade", "devreye_alma") and not r.note:
-            r.note = "saati ofis / saha toplamına dahil (ayrı dağıtılmadı)"
+    sis = sum(1 for b in an.as_folders if "F-System" in b.features for x in b.custom_blocks)
+    n_fb = facts["custom_n"] - sis
+    return {
+        "as": f"{facts['as_n']} AS" + (f" ({h} H)" if h else "") if facts["as_n"] else "",
+        "os": (f"{os_total} OS istasyonu (" + ", ".join(f"{n} {q}" for n, q in parts) + ")") if os_total else "",
+        "ver": f"{an.pcs7_family} → V10.0 SP2" if an.pcs7_family else "",
+        "sinif": ("proje sınıfı: " + ("Standart dışı" if nonstd else "Standart")
+                  + (f" ({'; '.join(reasons[:3])})" if nonstd and reasons else "")) if known else "",
+        "custom": ", ".join(x for x in ((f"custom FB {n_fb}" if n_fb > 0 else ""), (f"SIS FB {sis}" if sis else "")) if x),
+        "klasor": f"değişecek klasör {facts['klasor_n']}" if facts["klasor_n"] else "",
+        "etk_as": f"etkilenen AS {facts['klasor_n']}" if facts["klasor_n"] else "",
+        "opc_os": f"OPC: {sum(1 for o in an.os_projects if o.opc)} OS" if any(o.opc for o in an.os_projects) else "",
+        "os_n": f"{facts['os_n']} OS" if facts["os_n"] else "",
+    }
+
+
+# satır bazında Description'a eklenecek parametre anahtarları (kısa tut: tek hücre)
+_ROW_PARAMS = {"pc_kurulum": ("os",), "proje_upgrade": ("as", "os", "ver", "sinif", "custom"),
+               "blok_degisim": ("klasor", "custom"), "opc_konfig": ("opc_os",), "sinyal_testi": ("etk_as",),
+               "devreye_alma": ("as", "os"), "user_management": ("os_n",)}
 
 
 def _technical(an, facts: dict, customer: str) -> Technical:
@@ -469,12 +443,12 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None) -
     po_notes = []
     po = _po_needs(an)
     if "as" in po:
-        po_notes.append(f"AS RT PO {po['as'][0]} -> 100'lük paket {-(-po['as'][0] // 100)} adet")
+        po_notes.append(f"AS RT PO: {po['as'][0]}")
     for n in po.get("os", []):
-        po_notes.append(f"OS PO {n} -> 100'lük paket {-(-n // 100)} adet (alternatif: 1000'lik paketler)")
+        po_notes.append(f"OS PO: {n}")
     if po_notes:
-        confirm.append(("PO ihtiyacı", "PO paketleri yalnız tam lisans alternatifinde (ayar fiyatlama_lisans_modu = tam) ürün satırı "
-                                       "olur; paket içi dahil PO (ör. ES Single Station) düşülmedi, teyit et."))
+        confirm.append(("PO paketleri", "PO sayıları Dayanak'ta (bilgi); PO paket satırı yazılmadı, paket seçimi ve adedi ekip "
+                                        "tarafından yapılır. Paket içi dahil PO (ör. ES Single Station) ayrıca değerlendirilmeli."))
     eng =_engineering(an, facts, st, confirm)
     tech = _technical(an, facts, cust)
     for p in products:
@@ -510,7 +484,7 @@ def _basis_rows(d: PricingDraft) -> list[list]:
     rows += [["Mühendislik", f"{e.type}: {e.desc}", "; ".join(x for x in (e.basis, e.note) if x) or "-",
               ", ".join(e.finding_ids)] for e in d.engineering]
     rows += [["Diğer Maliyetler", f"{t} / {p}: {x}", why, ""] for t, p, x, _q, why in d.other_costs]
-    rows += [["PO ihtiyacı", n, "backup'tan okunan PO sayımı (License Information ile teyit)", ""] for n in d.po_notes]
+    rows += [["PO sayısı", n, "backup'tan okunan sayı (bilgi; PO paket adedi hesaplanmadı)", ""] for n in d.po_notes]
     return rows
 
 
@@ -535,9 +509,14 @@ def _write_workbook(wb, path: Path) -> Path:
 
 
 def write_draft(d: PricingDraft, out_path: Path, extra_confirm: list[tuple[str, str]] | None = None) -> Path:
+    """Şablonsuz taslak: YALNIZ şablondaki sayfa adları / başlıklarıyla (Ürün Listesi - Fiyatlama, Mühendislik, Diğer Maliyetler,
+    Teknik Açıklamalar, Proje). Dayanak / Teyit sayfası YOK: `write_basis` ile ayrı dosya (teklif_dayanak.xlsx).
+    `extra_confirm` yalnız imza uyumu için; taslağa yazılmaz."""
     from .xlsx import Workbook
     wb = Workbook()
-    wb.add_sheet("Proje", _project_rows(d), header_rows={3}, freeze=4, widths=[10, 28, 70, 22, 8, 10, 10, 14, 12, 10, 10, 10])
+    wb.add("Ürün Listesi - Fiyatlama", ["Poz.", "MLFB", "Adet", "Ürün Açıklaması"],
+           [[f"{(i + 1) * 10:04d}", p.mlfb, p.qty if p.qty is not None else "", p.desc] for i, p in enumerate(d.products)],
+           widths=[8, 24, 8, 80])
     wb.add("Mühendislik", ["Position", "Type", "Hours", "Description"],
            [[f"{(i + 1) * 10:04d}", e.type, e.hours if e.hours is not None else "", e.desc] for i, e in enumerate(d.engineering)],
            widths=[10, 16, 8, 60])
@@ -549,14 +528,10 @@ def write_draft(d: PricingDraft, out_path: Path, extra_confirm: list[tuple[str, 
                                  "Kapsam Dışı Faaliyetler"],
            [[i + 1, g(d.technical.siemens, i), g(d.technical.customer, i), g(d.technical.out_of_scope, i)] for i in range(n)],
            widths=[8, 70, 70, 70])
-    if d.other_costs:
-        wb.add("Diğer Maliyetler", ["Position", "Type", "Provider", "Text", "Qty", "Unit Cost", "Cost"],
-               [[f"{(i + 1) * 10:04d}", t, p, x, q if q is not None else "", "", ""] for i, (t, p, x, q, _w) in enumerate(d.other_costs)],
-               widths=[10, 10, 20, 70, 6, 10, 10])
-    wb.add("Proje Teknik Çalışma", ["İş Adımları", "Müşteri İsteri", "Proje Ekibi - Yapılacak İşler", "Sorumlu Ekipler",
-                                   "Proje Ekibi Planlanan Saat"],
-           [[a, "", c, dd, ""] for a, c, dd in d.work_steps], widths=[44, 20, 50, 16, 14])
-    _basis_sheets(wb, d, extra_confirm)
+    wb.add("Diğer Maliyetler", ["Position", "Type", "Provider", "Text", "Qty", "Unit Cost", "Cost"],
+           [[f"{(i + 1) * 10:04d}", t, p, x, q if q is not None else "", "", ""] for i, (t, p, x, q, _w) in enumerate(d.other_costs)],
+           widths=[10, 10, 20, 70, 6, 10, 10])
+    wb.add_sheet("Proje", _project_rows(d), header_rows={3}, freeze=4, widths=[10, 28, 70, 22, 8, 10, 10, 14, 12, 10, 10, 10])
     return _write_workbook(wb, Path(out_path))
 
 
@@ -957,6 +932,8 @@ class _Fill:
             sh.put(ct, n, e.type)
             sh.put(ch, n, e.hours)           # None = boş (şablon varsayılanı 0 temizlenir)
             sh.put(cd, n, e.desc)
+            if e.tip and sh.is_empty("E", n):               # serbest not sütunu: yalnız boş / formülsüz ise
+                sh.put("E", n, e.tip)
             used += 1
         for n in rows[used:]:               # kullanılmayan varsayılan satırlar: örnek metin / kişi adı temizlenir
             if not sh.is_empty(cd, n) or not sh.is_empty(ct, n) or sh.text(sh.cell(ch, n)).strip():

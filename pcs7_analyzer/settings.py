@@ -14,9 +14,10 @@ import sys
 from pathlib import Path
 
 KEYS = ("author", "department", "template", "released", "out_root", "target", "kb_db", "last_source_dir",
-        "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_saat",
-        "fiyatlama_efor", "fiyatlama_lisans_modu")
-DICT_KEYS = ("fiyatlama_saat", "fiyatlama_efor")         # değeri nesne olan ayarlar ({aktivite_id: {"sabit": x, "AS_basina": y, ...}})
+        "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_lisans_modu",
+        "teklif_oneri_notlari")
+BOOL_KEYS = ("teklif_oneri_notlari",)     # true / false (varsayılan true: Mühendislik E sütununa kısa öneri notu)
+DICT_KEYS: tuple = ()     # değeri nesne olan ayarlar (şu an yok; mühendislik saati ekip tarafından girilir, hesaplanmaz)
 TEAM_FILE = "pcs7_analyzer_ayarlar.json"
 _PATH_KEYS = ("template", "released", "out_root", "kb_db", "fiyatlama_sablon")
 
@@ -47,7 +48,7 @@ def _read(p: Path) -> dict:
         d = json.loads(p.read_text(encoding="utf-8-sig"))
         if not isinstance(d, dict):
             return {}
-        return {k: v for k, v in d.items() if k in KEYS and isinstance(v, dict if k in DICT_KEYS else str)}
+        return {k: v for k, v in d.items() if k in KEYS and isinstance(v, dict if k in DICT_KEYS else bool if k in BOOL_KEYS else str)}
     except (OSError, ValueError):
         return {}
 
@@ -70,7 +71,7 @@ def load_user() -> dict:
 def load() -> dict:
     """Ekip varsayılanları + kullanıcı ayarları (boş kullanıcı değeri ekip değerini ezmez)."""
     d = load_team()
-    d.update({k: v for k, v in load_user().items() if v})
+    d.update({k: v for k, v in load_user().items() if v or isinstance(v, bool)})
     return d
 
 

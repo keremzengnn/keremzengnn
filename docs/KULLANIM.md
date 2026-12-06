@@ -31,6 +31,22 @@ Pencerede **Sorun bildir** düğmesi veya komut satırında `--support-bundle <�
 - **Ne gönderilir:** göndermeden önce zip'i açıp içeriği kontrol edin; müşteri adı veya gizli bilgi görürseniz
   metni silin ya da paketi göndermeyin. Paketi yalnızca kurumun onaylı kanalıyla iletin.
 
+## 5b. Teklif Excel'i (fiyatlama şablonu)
+Analiz çıktısına `teklif_taslak.xlsx` ve `teklif_dayanak.xlsx` eklenir. **Fiyat, maliyet, saatlik ücret ve mühendislik saati yoktur**;
+araç yalnız kalem listesini (MLFB / adet / açıklama), mühendislik aktivitelerini (Hours boş, analiz parametreleri Description'da) ve
+teknik açıklamaları doldurur.
+- **Kendi şablonunuz:** pencerede **Teklif Excel'ini doldur…** veya `python -m pcs7_analyzer teklif <backup|zip> --template <şablon.xlsx> [-o klasör] [--customer ad]`
+  (`fiyatlama` aynı komutun takma adı). Şablon kopyalanır; yalnız girdi hücreleri yazılır (Proje sayfası MLFB / adet / açıklama, Ürün Listesi D,
+  Mühendislik B-C-D-E, Teknik Açıklamalar B-D-F veya Teklif Kapsamı B, Diğer Maliyetler B-E, Proje Teknik Çalışma). Formüller, fiyat sütunları ve
+  gizli sayfalar olduğu gibi kalır, **yeni sayfa eklenmez**, açılışta yeniden hesaplanır. Yolu `pcs7_analyzer_ayarlar.json` içinde `fiyatlama_sablon`
+  olarak verirseniz her analizde otomatik doldurulur (`teklif_taslak.xlsx`).
+- **Şablon yoksa:** `teklif_taslak.xlsx` şablondaki sayfa adlarıyla (Proje, Ürün Listesi - Fiyatlama, Mühendislik, Diğer Maliyetler, Teknik Açıklamalar) yazılır.
+- **teklif_dayanak.xlsx:** her kalemin nedeni + Finding ID, risk girdileri (Riskler sayfasına yüzde yazılmaz), PO sayıları (yalnız sayı), teyit edilecek noktalar.
+- **Ayarlar:** `fiyatlama_teslim` (`online` varsayılan | `goods`), `fiyatlama_lisans_modu` (`upgrade` varsayılan | `tam`), `teklif_oneri_notlari` (`true` | `false`).
+- Adedi bilinmeyen kalemde Adet boş kalır; Released Modules listesinde olmayan donanım için MLFB yazılmaz ("halef belirlenemedi").
+- Şablonda yer kalmayan satırlar uyarı olarak dayanak dosyasında listelenir. Şablonun kendi `#REF!` hataları düzeltilmez, uyarılır.
+- Gerçek teklif ile karşılaştırma (geliştirici): `python tools/offer_eval.py <gerçek_teklif.xlsx> [--backup <klasör|zip>]` -> `offer_eval.md` (repoya girmez).
+
 ## 6. Uyarı: müşteri verisi
 Müşteri backup'ı, rapor çıktıları ve destek paketleri müşteri verisi içerebilir. Bunları **repoya commit etmeyin,
 e-postayla göndermeyin**; yalnızca kurumun onaylı kanallarıyla paylaşın.
