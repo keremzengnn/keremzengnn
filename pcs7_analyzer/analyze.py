@@ -113,7 +113,7 @@ class Station:
     name: str
     source: str
     project: str = "-"
-    kind: str = "cfg"                     # cfg / s7h
+    kind: str = "cfg"                     # cfg / hwtree / s7h
     cpus: list[tuple[str, str, str]] = field(default_factory=list)      # (order, fw, name)
     cps: list[tuple[str, str, str]] = field(default_factory=list)
     slaves: Counter = field(default_factory=Counter)                     # {"ET 200iSP (6ES7 152-...)": n}
@@ -125,6 +125,9 @@ class Station:
     used_s7_versions: str = ""
     station_text: str = ""                                               # STATION satırı + modül isimleri
     inventory: Counter = field(default_factory=Counter)                  # {(order, fw): n}
+    tree_sure: bool = False                                              # hwtree: PN dışındaki tüm düğümler doğrulanmış
+    field_io: str = ""                                                   # hwtree: 'ET 200M ×5 (IM 153-2) · GSD ×2 · PN ×1'
+    low_nodes: int = 0                                                   # hwtree: doğrulanamayan düğüm sayısı
 
 
 @dataclass
@@ -278,6 +281,9 @@ class ManualInputs:
     pc_stations: list[str] = field(default_factory=list)
     notes: str = ""
     per_mp: dict = field(default_factory=dict)      # {MP: {"as_rt_po": .., "os_po": .., "archive_tags": ..}}
+    existing_licenses: dict = field(default_factory=dict)   # mevcut lisanslar (licenses.parse_existing şeması)
+    load_warnings: list[str] = field(default_factory=list)  # manuel JSON doğrulama uyarıları (analize eklenir)
+    alm_existing: dict = field(default_factory=dict)        # ALM export'undan okunan lisanslar ({anahtar: ExistingLicense}); manuel öncelikli
 
     @classmethod
     def load(cls, path: Path | None) -> "ManualInputs":
@@ -288,9 +294,14 @@ class ManualInputs:
         st = d.get("pc_stations", [])
         if isinstance(st, str):
             st = [x.strip() for x in re.split(r"[,;\n]", st) if x.strip()]
+        from .licenses import KNOWN_MANUAL_KEYS, parse_existing
+        warns = [f"Manuel giriş: tanınmayan alan '{k}' yok sayıldı (geçerli: {', '.join(sorted(KNOWN_MANUAL_KEYS))})."
+                 for k in d if not str(k).startswith("_") and k not in KNOWN_MANUAL_KEYS]
+        _, w2 = parse_existing(d.get("existing_licenses"))
         return cls(str(d.get("as_rt_po", "")), str(d.get("os_po", "")), str(d.get("archive_tags", "")),
                    str(d.get("license_keys", "")), st, str(d.get("notes", "")),
-                   {k: {kk: str(vv) for kk, vv in v.items()} for k, v in (d.get("per_mp") or {}).items()})
+                   {k: {kk: str(vv) for kk, vv in v.items()} for k, v in (d.get("per_mp") or {}).items()},
+                   d.get("existing_licenses") or {}, warns + w2)
 
 
 @dataclass
@@ -336,6 +347,10 @@ class Analysis:
     blockmap: object = None                                          # blockmap.BlockMap (ID zinciri)
     diag: object = None                                              # parsers.diag.DiagResult (DIAGNOSTICS arşivi varsa)
     xutils: list = field(default_factory=list)                       # parsers.xutils.XutilsSet.summary() (çağrı ağacı setleri)
+    installed_software: object = None                                # parsers.installed_sw.InstalledSoftware (export yoksa None)
+    alm_licenses: object = None                                      # parsers.alm_keys.AlmKeys (list[LicenseKey]; export yoksa None)
+    hw_tree: list = field(default_factory=list)                      # parsers.hwtree.HwNode (station'ın HW kaynağı olarak kabul edilenler)
+    po: object = None                                                # parsers.po_count.PoEstimate (backup'tan PO; kesin değil)
 
     @property
     def as_folders(self) -> list:
@@ -459,7 +474,13 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
         an.stations.append(st)
         log(f"HW: {st.name} ({rel})")
 
-    # .cfg yoksa .s7h fallback (proje bazında)
+    # .cfg yoksa: hOmSave7 donanım ağacı (hwtree) -> yetersizse .s7h ham tarama (proje bazında)
+    tree_stations: set[tuple[str, str]] = set()               # (proje, station adı): ağaçtan alındı, .s7h'ye bakılmaz
+    tree_projects: set[str] = set()
+    rest_dirs = sorted({pd for pd in project_dirs if pd not in projects_with_cfg})
+    if rest_dirs:
+        _stations_from_tree(src, an, rest_dirs, tree_stations, tree_projects, log)
+
     by_project: dict[str, list[str]] = defaultdict(list)
     for rel in d.s7h_files:
         by_project[owner_project(rel.rsplit("/", 1)[0], project_dirs)].append(rel)
@@ -469,19 +490,40 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
             continue
         for rel in rels:
             hit = an.blockmap.station_for_s7h(pd, rel) if an.blockmap is not None else None
+            if (pd, hit[0] if hit else "") in tree_stations or (not hit and pd in tree_projects):
+                continue       # ağaçtaki station'ın .s7h'si (veya eşlenemeyen kopyası): aynı modüller ikinci kez sayılmaz
             groups[(pd, hit[0] if hit else "", hit[1] if hit else "")].append(rel)
+    built: list[Station] = []
     for (pd, sname, stype), rels in sorted(groups.items()):
         pname = pd.rsplit("/", 1)[-1] or "-"
         st = Station(name=sname or pname, source=", ".join(rels), project=pd, kind="s7h",
                      station_text=stype)
+        seen_content: list[Counter] = []
         for rel in rels:
             try:
-                for (order, fw), n in scan_s7h(src.materialize(rel)).items():
-                    st.inventory[(order, fw)] += n
+                one = scan_s7h(src.materialize(rel))
             except Exception as e:  # noqa: BLE001
                 _unk(an, "hwconfig", rel, f".s7h okunamadı ({type(e).__name__}: {e})")
+                continue
+            if any(one == c for c in seen_content):
+                _unk(an, "hwconfig", rel, "aynı station'ın özdeş .s7h kaydı: modüller bir kez sayıldı")
+                continue
+            seen_content.append(one)
+            for (order, fw), n in one.items():
+                st.inventory[(order, fw)] += n
         if not st.inventory:
             continue
+        built.append(st)
+    # Eşlenemeyen (proje bazlı) grup, aynı projedeki bir station grubunun alt kümesiyse onun kopyasıdır: ayrı AS sayılmaz
+    for st in list(built):
+        if sname_empty(st, groups):
+            twins = [o for o in built if o is not st and o.project == st.project
+                     and all(o.inventory.get(k, 0) >= n for k, n in st.inventory.items())]
+            if twins:
+                _unk(an, "hwconfig", st.source.split(", ")[0],
+                     f"{twins[0].name} station'ının .s7h kaydının kopyası: ayrı station sayılmadı")
+                built.remove(st)
+    for st in built:
         for (order, fw), n in st.inventory.items():
             if _CPU.match(order):
                 st.cpus += [(order, fw, "")] * n
@@ -492,7 +534,50 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
             if _F_ORDER.match(order):
                 st.f_modules += n
         an.stations.append(st)
-        log(f"HW (.s7h fallback): {st.name}" + (f" ({stype}, ID zinciri)" if sname else " (proje bazında)"))
+        log(f"HW (.s7h fallback): {st.name}" + (f" ({st.station_text}, ID zinciri)" if st.station_text else " (proje bazında)"))
+
+
+def sname_empty(st: Station, groups: dict) -> bool:
+    """Station adı blockmap'ten gelmediyse (proje adı kullanıldı) True."""
+    return not any(k[1] and k[0] == st.project and k[1] == st.name for k in groups)
+
+
+def _stations_from_tree(src: Source, an: Analysis, project_dirs: list[str], tree_stations: set, tree_projects: set, log) -> None:
+    """hOmSave7 ağacından station'lar (HW export yokken); yeterince doğrulanmayan / .s7h ile çelişen station .s7h'ye düşer."""
+    from . import hw_view
+    from .parsers.hwtree import build_hw_tree
+    try:
+        nodes = build_hw_tree(src, an.unknown, project_dirs)
+    except Exception as e:  # noqa: BLE001 - ağaç hatası .s7h fallback'ini durdurmaz
+        _unk(an, "hwtree", "-", f"donanım ağacı kurulamadı ({type(e).__name__}: {e})")
+        return
+    used: list = []
+    stations = hw_view.tree_stations(nodes)
+    for ts in stations:
+        if not hw_view.accepted(ts):
+            an.unknown.add("hwtree", ts.project or "-", "donanım ağacı yetersiz doğrulandı: .s7h taramasına düşüldü",
+                           "confidence", f"{ts.ratio:.2f}")
+            continue
+        base = f"{ts.project}/" if ts.project else ""
+        st = Station(name=ts.name, source=f"{base}hOmSave7/s7hstatx/HOBJECT1.DBF", project=ts.project, kind="hwtree",
+                     station_text=ts.station_type + " " + " ".join(n.family for n in ts.nodes if n.family),
+                     cpus=list(ts.cpus), cps=list(ts.cps), h_sync=ts.h_sync, f_modules=ts.f_modules,
+                     inventory=Counter(ts.inventory), tree_sure=ts.sure, field_io=ts.distributed_text,
+                     low_nodes=ts.low_nodes)
+        for n in ts.nodes:
+            if n.role == "head" and n.subsys == "DP":
+                if n.gsd:
+                    st.gsd[f"{n.family or n.gsd} ({n.gsd})"] += 1
+                elif n.mlfb:
+                    st.slaves[f"{n.family or n.mlfb} ({n.mlfb})"] += 1
+        an.stations.append(st)
+        used += ts.nodes
+        tree_stations.add((ts.project, ts.name))
+        tree_projects.add(ts.project)
+        log(f"HW (hOmSave7 ağacı): {st.name}")
+    an.hw_tree += used
+    lines = hw_view.confirm_lines([t for t in stations if hw_view.accepted(t)])
+    an.open_items += lines
 
 
 def _analyze_released(an: Analysis, released_csv: Path | None) -> None:
@@ -1005,6 +1090,59 @@ def _without_stale_copies(d: DiscoveryResult, an: Analysis) -> DiscoveryResult:
     return out
 
 
+def _analyze_software(src: Source, d: DiscoveryResult, an: Analysis) -> None:
+    """Installed Software + ALM license keys export'ları (backup içinde bulunduysa). Yoksa alanlar None kalır.
+    Lisans anahtarı / seri değerleri okunmaz; host adı yok ('PC-1', 'PC-2')."""
+    from dataclasses import replace
+    from .parsers import alm_keys, installed_sw
+    files = []
+    for rel in d.installed_sw_files:
+        try:
+            files.append((rel, src.read_bytes(rel)))
+        except Exception as e:  # noqa: BLE001
+            _unk(an, "installed_sw", rel, f"okunamadı ({type(e).__name__}: {e})")
+    if files:
+        sw = installed_sw.parse_many(files)
+        an.installed_software = sw
+        an.warnings += sw.warnings
+        for w in sw.warnings:
+            an.unknown.add("installed_sw", sw.source_file, w)
+    keys = None
+    for rel in d.alm_key_files:
+        try:
+            one = alm_keys.parse(src.read_bytes(rel), rel)
+        except Exception as e:  # noqa: BLE001
+            _unk(an, "alm_keys", rel, f"okunamadı ({type(e).__name__}: {e})")
+            continue
+        if keys is None:
+            keys = one
+        else:
+            keys.extend(one)
+            keys.unknown = sorted(set(keys.unknown) | set(one.unknown))
+            keys.warnings += one.warnings
+            keys.source_file += ", " + rel
+    if keys is not None:
+        an.alm_licenses = keys
+        an.warnings += keys.warnings
+        for w in keys.warnings:
+            an.unknown.add("alm_keys", keys.source_file, w)
+        an.manual = replace(an.manual, alm_existing=alm_keys.to_existing(keys))
+
+
+def _analyze_po(src: Source, an: Analysis) -> None:
+    """Backup'tan PO okuması (OS: Info.LicCount, AS: TransferLog / MELDOM). Değerler kesin değil: kaynak + tarihle yazılır.
+    Library projesi (.s7l) / eski kopya hariç sürücü bilgisi block klasörlerinden okunur."""
+    from .parsers.po_count import po_estimate
+    an.po = po_estimate(src, unknown=an.unknown)
+
+
+def author_version_confirmed(author: str) -> str:
+    """PCS 7 sürümü için kullanılabilir author sürümü: yalnız 2 haneli ('AdvLib91' -> 'V9.1'). 3 haneli kod
+    ('AdvLb100' = APL V10.0 author kodu) teyitsizdir: PCS 7 sürümü olarak kullanılmaz."""
+    m = _VERSIONED_AUTHOR.match(author.strip())
+    return author_version(author) if m and len(m.group(2)) == 2 else ""
+
+
 def _versions(an: Analysis) -> None:
     """Versiyon kaynakları: WinCC build (en güvenilir), APL author çoğunluğu, STEP 7 USED_S7_VERSIONS."""
     cands: list[tuple[str, str, bool]] = []      # (aile, kaynak türü, doğrulanmış)
@@ -1047,9 +1185,12 @@ def _versions(an: Analysis) -> None:
     for bfr in an.block_folders:
         for lib in ("APL", "Basis Library", "S7 F Systems Failsafe Blocks"):
             for a, n in bfr.libraries.get(lib, {}).items():
-                libs[(lib, author_version(a) or a, bfr.as_label)] += n
-                if lib == "APL" and author_version(a):
-                    apl_fams[author_version(a)] += n
+                av = author_version(a)
+                # 3 haneli author (AdvLb100 / DRIVR100) PCS 7 sürümü değil: ham kod, 'author kodu' biçiminde
+                label = av if not av or author_version_confirmed(a) else f"{a} ({lib} {av} author kodu)"
+                libs[(lib, label or a, bfr.as_label)] += n
+                if lib == "APL" and author_version_confirmed(a):
+                    apl_fams[author_version_confirmed(a)] += n
     per_lib = defaultdict(lambda: defaultdict(list))
     for (lib, v, asl), n in libs.items():
         per_lib[lib][v].append(asl)
@@ -1064,12 +1205,46 @@ def _versions(an: Analysis) -> None:
     order = sorted(cands, key=lambda c: (0 if c[1] == "WinCC" and c[2] else 1 if c[1] == "APL" else 2 if c[1] == "WinCC" else 3))
     an.pcs7_family = order[0][0] if order else None
     fams = {c[0] for c in cands}
+    sw_fam = _installed_versions(an)
     if len(fams) > 1:
         an.open_items.append("Versiyon kaynakları çelişiyor: " + ", ".join(f"{k}: {f}" for f, k, _ in cands)
                              + f" -> '{an.pcs7_family}' esas alındı; gerçek sürümü SIMATIC Manager'dan kontrol et")
     an.pcs7_family_confidence = (Confidence.HIGH.value if order and (order[0][1] == "WinCC" and order[0][2]
                                                                    or len(fams) == 1 and len(cands) > 1)
                                  else Confidence.LOW.value)
+    if sw_fam:
+        # Installed Software export'u KESİN kaynak: diğer kaynaklarla çelişirse açık konu, sürüm export'tan
+        if fams and fams != {sw_fam[0]}:
+            an.open_items.append("Installed Software export'undaki PCS 7 sürümü (" + sw_fam[1] + ") backup'tan çıkan sürüm "
+                                 "işaretleriyle (" + ", ".join(sorted(fams)) + ") çelişiyor; export esas alındı.")
+        an.pcs7_family, an.pcs7_family_confidence = sw_fam[0], Confidence.HIGH.value
+
+
+def _installed_versions(an: Analysis) -> tuple[str, str] | None:
+    """Installed Software export'undan STEP 7 / CFC / SFC / WinCC / PCS 7 sürüm satırları (KESİN kaynak); PCS 7 aile + etiket."""
+    sw = an.installed_software
+    if sw is None or not sw.items:
+        return None
+    src = sw.source_file
+    multi = len(sw.hosts) > 1
+    for cat, title in (("step7", "STEP 7"), ("cfc", "CFC"), ("sfc", "SFC")):
+        by_label: dict[str, list[str]] = defaultdict(list)
+        for i in sw.of(cat):
+            by_label[i.label].append(i.host)
+        for lbl, hosts in sorted(by_label.items()):
+            an.versions.append(VersionInfo(f"{title} (kurulu)", lbl + (f" ({', '.join(hosts)})" if multi else ""), src))
+    wv: dict[str, list[str]] = defaultdict(list)
+    for h, lbl in sw.wincc_versions().items():
+        wv[lbl].append(h)
+    for lbl, hosts in sorted(wv.items()):
+        an.versions.append(VersionInfo("WinCC (kurulu)", lbl + (f" ({', '.join(hosts)})" if multi else ""), src))
+    pv = sw.pcs7_version()
+    if pv:
+        an.versions.append(VersionInfo("PCS 7 (kurulu)", pv[1], src))
+    elif sw.pcs7_conflict():
+        an.warnings.append("Installed Software: PCS 7 çekirdek paketleri farklı sürümlerde (" + sw.pcs7_conflict()
+                           + "); PCS 7 sürümü belirlenmedi.")
+    return pv
 
 
 # ---------------------------------------------------------------------------
@@ -1095,6 +1270,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     an = Analysis(source=src.label, target=target, tool_version=__version__,
                   created=datetime.now().isoformat(timespec="minutes"), discovery=d, manual=manual or ManualInputs())
     an.warnings += d.warnings
+    an.warnings += an.manual.load_warnings
     _stage(an, "Farklı tarihli backup'lar", log, _analyze_backups, src, d, an)
     try:
         d = _without_stale_copies(d, an)
@@ -1145,6 +1321,8 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "WinCC export", log, _analyze_wincc_exports, src, d, an, list(extra_exports or []), log)
     _stage(an, "Logic Matrix kullanımı", log, _lm_status, an)
     _stage(an, "Diagnostics (SQL / WinCC / event log)", log, _analyze_diag, src, an, log)
+    _stage(an, "Kurulu yazılım / lisans export'ları", log, _analyze_software, src, d, an)
+    _stage(an, "PO sayımı", log, _analyze_po, src, an)
     _stage(an, "Versiyon tespiti", log, _versions, an)
 
     log("Kontroller...")
@@ -1161,6 +1339,11 @@ def _open_items(an: Analysis) -> None:
         items.append("PC station listesinde olup wincproj klasörü bulunmayan OS: " + ", ".join(an.missing_os_projects))
     if an.extra_os_projects:
         items.append("wincproj'u olup PC station listesinde olmayan OS projesi: " + ", ".join(an.extra_os_projects))
+    missing_x = [n for n, v in (("Installed Software export'u", an.installed_software), ("ALM export'u", an.alm_licenses))
+                 if v is None or (n.startswith("Installed") and not getattr(v, "items", True))]
+    if missing_x:
+        items.append(" / ".join(f"{n} verilmedi" for n in missing_x) + ": kurulu STEP 7 / CFC / SFC / WinCC / PCS 7 sürümü ve "
+                     "mevcut lisanslar müşteriden istenmeli (SIMATIC Installed Software Information, ALM License keys)")
     nomap = [s.name for s in an.stations if s.project == "-"]
     if nomap:
         items.append("Projeye eşlenemeyen HW Config export'ları: " + ", ".join(nomap))

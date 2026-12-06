@@ -19,7 +19,8 @@ def compute(an) -> dict:
     filled = [b for b in folders if is_filled(b)]
     ob_only = [b for b in filled if is_ob_only(b)]
     counted = [b for b in filled if not is_ob_only(b)]
-    return {"hw_sure": sum(1 for s in stations if s.kind == "cfg"), "hw_total": len(stations),
+    return {"hw_sure": sum(1 for s in stations if s.kind == "cfg" or (s.kind == "hwtree" and getattr(s, "tree_sure", False))),
+            "hw_total": len(stations),
             "folders_sure": sum(1 for b in counted if b.mapping_confidence == Confidence.HIGH.value),
             "folders_total": len(counted), "folders_empty": len(folders) - len(filled),
             "folders_ob_only": len(ob_only), "confirm": n_confirm,

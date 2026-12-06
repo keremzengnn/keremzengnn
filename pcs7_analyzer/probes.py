@@ -87,7 +87,6 @@ _IPV4 = re.compile(r"(?<!\d)\d{1,3}(\.\d{1,3}){3}(?!\d)")
 _GSD = re.compile(r"\.gs[a-z]\b|^gsd", re.I)
 _CPU_MLFB = re.compile(r"^6ES7 ?(41\d|31[2-9])-")
 _NUM = re.compile(r"^-?\d+([.,]\d+)?$")
-CPU_TOBJTYP = 1327361          # HRELATI1: RELID 16 + bu TOBJTYP = CPU (diğer TOBJTYP'ler: IM153 / CP / GSD head vb.)
 _MLFB_ANY = re.compile(r"(?<![0-9A-Z])[0-9][A-Z]{2}[0-9] ?[0-9A-Z]{3}-[0-9A-Z]{3}", re.I)
 _FW_ANY = re.compile(r"(?<![\w.])V\d+\.\d+")
 _CAT_OK = re.compile(r"^[A-Za-z0-9_.]{1,20}$")
@@ -181,7 +180,8 @@ def _hw_dirs(entries) -> tuple[dict, Counter]:
 def _hw_probe(src) -> list[str]:
     entries = list(src.entries)
     dirs, counts = _hw_dirs(entries)
-    out = ["- Not: alan anlamları gerçek veriden kanıtlı değil; NAME / STRINGVAL ham yazılmaz, ID'ler oran olarak."]
+    out = ["- Not: NAME / STRINGVAL ham yazılmaz (station adı yok), ID'ler oran olarak. MLFB / FW nesne alanlarında değil, "
+           "Global/S7hMetaData.umf kataloğunda (ObjType -> MLFB, FW_VERSION)."]
     if not dirs:
         return out + ["- hOmSave7 klasörü yok"]
     labels: dict[str, str] = {}
@@ -241,7 +241,8 @@ def _hw_probe(src) -> list[str]:
             fam = Counter(str(r.get(n)).strip()[:7] for r in rs if _hw_class(r.get(n)) == "MLFB")
             cpu = sum(1 for r in rs if _CPU_MLFB.match(str(r.get(n) or "").strip()))
             out.append(f"  - alan {n}: sınıf {_hist(cl)}; CPU regex eşleşmesi {cpu}; aile (ilk 7) ilk 15: {_hist(fam, 15)}")
-    for title, fn in (("memo (HATTRME1/HATTARY1)", lambda: _x_memo(data)),
+    for title, fn in (("katalog (S7hMetaData.umf)", lambda: _x_umf(src, entries, data)),
+                      ("memo (HATTRME1/HATTARY1)", lambda: _x_memo(data)),
                       ("proje geneli join", lambda: _x_join(data, project_of)),
                       ("konum tekilliği", lambda: _x_position(data, project_of, labels)),
                       ("station / .s7h karşılaştırma", lambda: _x_stations(src, entries, data, project_of, labels)),
@@ -278,28 +279,14 @@ def _hw_label(lab, keys, data, station_ids, project_of) -> list[str]:
         out.append(f"  - OBJTYP {ot} (n={len(sub)}): " + "; ".join(seg))
     out.append("  - CEXTTYPE sınıfı: " + _hist(Counter(_hw_class(r.get("CEXTTYPE")) for r in rows)))
 
-    cpu_pos: Counter = Counter()
-    n_cpu = 0
-    other_head: Counter = Counter()
-    for k, (_, hrows) in ho:
-        if "HRELATI1.DBF" not in data[k]:
-            continue
-        cpu_ids = set()
-        for r in data[k]["HRELATI1.DBF"][1]:
-            if _int(r.get("RELID")) != 16:
-                continue
-            if _int(r.get("TOBJTYP")) == CPU_TOBJTYP:
-                cpu_ids.add(_int(r.get("SOBJID")))
-            else:
-                other_head[_int(r.get("TOBJTYP"))] += 1
-        for r in hrows:
-            if _int(r.get("ID")) in cpu_ids:
-                n_cpu += 1
-                cpu_pos[(_int(r.get("SUBSTATN")), _int(r.get("MODULN")))] += 1
-    out.append(f"  - RELID=16 ve TOBJTYP={CPU_TOBJTYP} SOBJID nesneleri (CPU varsayımı, n={n_cpu}) "
-               f"(SUBSTATN, MODULN): " + _hist(cpu_pos))
-    if other_head:
-        out.append("  - RELID=16, TOBJTYP CPU değil (IM153 / CP / GSD head vb.) TOBJTYP×adet: " + _hist(other_head))
+    rel16: Counter = Counter()
+    for k, _ in ho:
+        if "HRELATI1.DBF" in data[k]:
+            for r in data[k]["HRELATI1.DBF"][1]:
+                if _int(r.get("RELID")) == 16:
+                    rel16[_int(r.get("TOBJTYP"))] += 1
+    if rel16:
+        out.append("  - RELID=16 TOBJTYP×adet: " + _hist(rel16))
 
     rel_rows = [r for k in keys if "HRELATI1.DBF" in data[k] for r in data[k]["HRELATI1.DBF"][1]]
     if rel_rows:
@@ -375,6 +362,23 @@ def _by_project(data, project_of) -> dict:
         for fn, (fl, rs) in files.items():
             out.setdefault(project_of(key), {}).setdefault(fn, []).append((fl, rs, key))
     return out
+
+
+def _x_umf(src, entries, data) -> list[str]:
+    """Global/S7hMetaData.umf: var mı, bölüm sayısı, ObjType -> MLFB çözülme ORANI (MLFB / ObjType değeri yazılmaz)."""
+    umfs = [e.rel for e in entries if e.rel.lower().replace("\\", "/").endswith("global/s7hmetadata.umf")]
+    if not umfs:
+        return ["- S7hMetaData.umf: yok (MLFB / firmware katalogdan çözülemez)"]
+    from .parsers.hwtree import parse_umf
+    text = src.materialize(umfs[0]).read_bytes().decode("latin1")
+    sections = sum(1 for ln in text.splitlines() if ln.strip().startswith("[") and ln.strip().endswith("]"))
+    cat = parse_umf(text)
+    with_mlfb = {t for t, cs in cat.items() if any(c["mlfb"] for c in cs)}
+    rows = [r for files in data.values() for fn, v in files.items() if fn == "HOBJECT1.DBF" for r in v[1]
+            if _int(r.get("OBJLEVEL")) in (1, 2, 3)]
+    hit = sum(1 for r in rows if _int(r.get("OBJTYP")) in with_mlfb)
+    return [f"- S7hMetaData.umf: var ({len(umfs)} dosya), {sections} bölüm, ObjType'lı {len(cat)}; "
+            f"ObjType -> MLFB çözülme oranı {_pct(hit, len(rows))}"]
 
 
 def _x_memo(data) -> list[str]:

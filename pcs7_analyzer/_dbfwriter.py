@@ -188,7 +188,7 @@ def write_xutils(proj: Path, set_no: int, calls: list[tuple], blocks: list[tuple
 # ---------------------------------------------------------------------------------------------------------------
 HW_OBJ_STATION, HW_OBJ_RACK, HW_OBJ_PS, HW_OBJ_CPU = 1315650, 1327104, 1327105, 1327361
 HW_OBJ_IF, HW_OBJ_DPSYS, HW_OBJ_HEAD, HW_OBJ_SM, HW_OBJ_PN = 1327362, 1327106, 1327367, 1327108, 1327368
-HW_FW_ATTR = 111577
+HW_CT_ATTR = 4098        # HATTRIB ATTRIID: katalog anahtarı (gerçek şema; eski 111577 FW varsayımı yanlıştı)
 HW_HOBJECT_FIELDS = [("ID", "N", 10), ("OBJTYP", "N", 10), ("UNITID", "N", 10), ("UNITTYP", "N", 10), ("NAME", "C", 80),
                      ("EXTOBJT", "N", 10), ("CEXTTYPE", "C", 100), ("DPSUBSN", "N", 5), ("SUBSTATN", "N", 5),
                      ("MODULN", "N", 5), ("SUBMODN", "N", 5), ("OBJLEVEL", "N", 5)]
@@ -205,8 +205,10 @@ def write_hw_station(proj: Path, *, station_id: int = 1, station_name: str = "ST
                      gsd: str = "SIEM8047.GSD", memo: str | None = "db4", with_memo_files: bool = True) -> dict:
     """
     <proj>/hOmSave7/{s7hstatx,s7hk41ax}: H station için 2 rack, PS@1, CPU@3 (OBJTYP/RELID 1327361), IF submodule,
-    DP master system, ET 200M slave (IM@2, SM@4..11, FW attribute 111577), GSD slave (CEXTTYPE), PN device.
-    HATTRME1 / HATTARY1 memo'larında MLFB + FW metni gerçek .DBT olarak yazılır (with_memo_files=False -> DBT yok).
+    DP master system, ET 200M slave (IM@2, SM@4..11), GSD slave (CEXTTYPE = GSD dosya adı), PN device.
+    Gerçek şema: CEXTTYPE MLFB TAŞIMAZ (MLFB / FW Global/S7hMetaData.umf kataloğundan, bkz. write_hw_tree_project); nesne başına
+    FW alanı yoktur. HATTRME1 (MEMOARRAYM) / HATTARY1 (MEMOAARRAY) memo'ları parametre verisi gibi metin içerir (MLFB / FW değil;
+    gerçek .DBT, with_memo_files=False -> DBT yok). mlfb / fw parametreleri yalnız memo metnine girer (test sızıntı kontrolü).
     Döner: {"cpu_id", "im_id", "sm_ids", "gsd_id", "pn_id", "station_id", "cpu_dir", "memo_texts"}.
     """
     proj = Path(proj)
@@ -224,14 +226,14 @@ def write_hw_station(proj: Path, *, station_id: int = 1, station_name: str = "ST
            "im": base + 10, "gsd": base + 30, "pn": base + 40}
     sm_ids = [base + 11 + k for k in range(8)]
     rows = [ho(ids["rack0"], HW_OBJ_RACK, "RACK_0", sub=0), ho(ids["rack1"], HW_OBJ_RACK, "RACK_1", sub=1),
-            ho(ids["ps"], HW_OBJ_PS, "PS", ct="6ES7 407-0KA02-0AA0", mod=1),
-            ho(ids["cpu"], HW_OBJ_CPU, "CPU", ct=cpu_mlfb, mod=3),
+            ho(ids["ps"], HW_OBJ_PS, "PS", mod=1),
+            ho(ids["cpu"], HW_OBJ_CPU, "CPU", mod=3),
             ho(ids["if"], HW_OBJ_IF, "IF", mod=3, smod=1, lvl=3),
             ho(ids["dpsys"], HW_OBJ_DPSYS, "DP_MASTER_SYSTEM", dp=1),
-            ho(ids["im"], HW_OBJ_HEAD, "IM", ct=im_mlfb, dp=1, sub=3, mod=2)]
-    rows += [ho(i, HW_OBJ_SM, f"SM{k + 4}", ct=sm_mlfb, dp=1, sub=3, mod=4 + k) for k, i in enumerate(sm_ids)]
+            ho(ids["im"], HW_OBJ_HEAD, "IM", dp=1, sub=3, mod=2)]
+    rows += [ho(i, HW_OBJ_SM, f"SM{k + 4}", dp=1, sub=3, mod=4 + k) for k, i in enumerate(sm_ids)]
     rows += [ho(ids["gsd"], HW_OBJ_HEAD, "GSD_SLAVE", ct=gsd, dp=1, sub=5),
-             ho(ids["pn"], HW_OBJ_PN, "PN_DEVICE", ct=pn_mlfb, dp=100, sub=1)]
+             ho(ids["pn"], HW_OBJ_PN, "PN_DEVICE", dp=100, sub=1)]
     write_dbf(stx / "HOBJECT1.DBF", HW_HOBJECT_FIELDS,
               [{"ID": station_id, "OBJTYP": HW_OBJ_STATION, "UNITID": station_id, "UNITTYP": 5, "NAME": station_name,
                 "EXTOBJT": 0, "CEXTTYPE": "", "DPSUBSN": 0, "SUBSTATN": 0, "MODULN": 0, "SUBMODN": 0, "OBJLEVEL": 1}],
@@ -250,28 +252,38 @@ def write_hw_station(proj: Path, *, station_id: int = 1, station_name: str = "ST
     write_dbf(cd / "HRELATI1.DBF", HW_HRELATI_FIELDS, rels, memo=None)
 
     write_dbf(cd / "HATTRIB1.DBF", HW_HATTRIB_FIELDS,
-              [{"IDA": ids["cpu"], "ATTRIID": HW_FW_ATTR, "ATTFORMAT": 1, "LONGVALUE": 0, "STRINGVAL": cpu_fw, "CATNAME": "FW"},
-               {"IDA": ids["im"], "ATTRIID": HW_FW_ATTR, "ATTFORMAT": 1, "LONGVALUE": 0, "STRINGVAL": im_fw, "CATNAME": "FW"}],
+              [{"IDA": ids["cpu"], "ATTRIID": HW_CT_ATTR, "ATTFORMAT": 3, "LONGVALUE": 0, "STRINGVAL": "_S7H_CPU_CT~", "CATNAME": ""},
+               {"IDA": ids["im"], "ATTRIID": HW_CT_ATTR, "ATTFORMAT": 3, "LONGVALUE": 0, "STRINGVAL": "_S7H_IM_CT~", "CATNAME": ""}],
               memo=None)
 
-    texts = {"cpu": f"{cpu_mlfb}\r\n{cpu_fw}", "im": f"{im_mlfb}\r\n{im_fw}", "sm": f"{sm_mlfb}\r\n"}
+    texts = {"cpu": f"PARAMDATA CPU\r\n{cpu_fw}", "im": f"PARAMDATA IM\r\n{im_fw}", "sm": "PARAMDATA SM\r\n"}
     mm = memo if with_memo_files else None
-    write_dbf(cd / "HATTRME1.DBF", [("IDM", "N", 10), ("ATTRIIDM", "N", 10), ("MEMOVAL", "M", 10)],
-              [{"IDM": ids["cpu"], "ATTRIIDM": 7, "MEMOVAL": texts["cpu"].encode("latin1")},
-               {"IDM": ids["im"], "ATTRIIDM": 7, "MEMOVAL": texts["im"].encode("latin1")}], memo=mm)
-    write_dbf(cd / "HATTARY1.DBF", [("IDY", "N", 10), ("ATTRIIDY", "N", 10), ("ARRAYVAL", "M", 10)],
-              [{"IDY": i, "ATTRIIDY": 9, "ARRAYVAL": texts["sm"].encode("latin1")} for i in sm_ids], memo=mm)
+    write_dbf(cd / "HATTRME1.DBF", [("IDM", "N", 10), ("ATTRIIDM", "N", 10), ("MEMOARRAYM", "M", 10)],
+              [{"IDM": ids["cpu"], "ATTRIIDM": 7, "MEMOARRAYM": texts["cpu"].encode("latin1")},
+               {"IDM": ids["im"], "ATTRIIDM": 7, "MEMOARRAYM": texts["im"].encode("latin1")}], memo=mm)
+    write_dbf(cd / "HATTARY1.DBF", [("IDY", "N", 10), ("ATTRIIDY", "N", 10), ("MEMOAARRAY", "M", 10)],
+              [{"IDY": i, "ATTRIIDY": 9, "MEMOAARRAY": texts["sm"].encode("latin1")} for i in sm_ids], memo=mm)
     return {"cpu_id": ids["cpu"], "im_id": ids["im"], "sm_ids": sm_ids, "gsd_id": ids["gsd"], "pn_id": ids["pn"],
             "station_id": station_id, "cpu_dir": cd, "memo_texts": texts}
 
 
-def write_meldom(proj: Path, rows: list[tuple] | None = None) -> Path:
-    """Test: <proj>/wincproj-dışı basit MELDOM.DBF (kayıt: (ID, SUBCOUNT, ATYPE))."""
+def write_meldom(proj: Path, rows: list[tuple] | None = None, records: list[dict] | None = None) -> Path:
+    """
+    Test: <proj>/MELDOM.DBF. Gerçek şemanın çekirdek alanları: OBJTYPE (17960961 instance / 17960962 mesaj),
+    OBJID, PAROI (mesajın bağlı olduğu instance OBJID), PARTYPN ('FB1806' / 'SFB35'), ATYPE, SUBCOUNT.
+    rows: eski basit biçim (ID, SUBCOUNT, ATYPE). records: gerçek şemada dict listesi (eksik alan 0 / '').
+    """
     proj = Path(proj)
     proj.mkdir(parents=True, exist_ok=True)
-    rows = rows if rows is not None else [(1, 40, "1"), (2, 25, "1"), (3, 5, "2")]
-    write_dbf(proj / "MELDOM.DBF", [("ID", "N", 10), ("SUBCOUNT", "N", 10), ("ATYPE", "C", 10)],
-              [{"ID": a, "SUBCOUNT": b, "ATYPE": c} for a, b, c in rows], memo=None)
+    if records is None:
+        rows = rows if rows is not None else [(1, 40, "1"), (2, 25, "1"), (3, 5, "2")]
+        records = [{"ID": a, "OBJID": a, "SUBCOUNT": b, "ATYPE": c} for a, b, c in rows]
+    fields = [("ID", "N", 10), ("OBJTYPE", "N", 11), ("OBJID", "N", 11), ("PAROI", "N", 11),
+              ("SUBCOUNT", "N", 10), ("ATYPE", "C", 33), ("PARTYPN", "C", 9)]
+    full = [{"ID": r.get("ID", r.get("OBJID", 0)), "OBJTYPE": r.get("OBJTYPE", 0), "OBJID": r.get("OBJID", 0),
+             "PAROI": r.get("PAROI", 0), "SUBCOUNT": r.get("SUBCOUNT", 0), "ATYPE": r.get("ATYPE", ""),
+             "PARTYPN": r.get("PARTYPN", "")} for r in records]
+    write_dbf(proj / "MELDOM.DBF", fields, full, memo=None)
     return proj / "MELDOM.DBF"
 
 
@@ -283,3 +295,96 @@ def write_textom(proj: Path, s7vers: list[str] | None = None) -> Path:
     write_dbf(proj / "TEXTOM.DBF", [("ID", "N", 10), ("S7VERS", "C", 24)],
               [{"ID": i, "S7VERS": v} for i, v in enumerate(vals, 1)], memo=None)
     return proj / "TEXTOM.DBF"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Gerçek hOmSave7 şemasına uygun sentetik donanım ağacı (parsers/hwtree.py testleri). Şema + kodlar H-system test projesinin
+# cfg export'u ile doğrulanmıştır (data/hw_codes.json); MLFB'ler Siemens kataloğundandır, müşteri verisi yok.
+# ---------------------------------------------------------------------------------------------------------------
+HWT_HOBJECT = [("ID", "N", 10), ("OBJTYP", "N", 10), ("UNITID", "N", 10), ("UNITTYP", "N", 10), ("NAME", "C", 24),
+               ("EXTOBJT", "N", 10), ("CEXTTYPE", "C", 40), ("LASTID", "N", 10), ("RSLOCK", "N", 10), ("USLOCK", "N", 10),
+               ("UXLOCK", "N", 10), ("DPSUBSN", "N", 10), ("SUBSTATN", "N", 10), ("MODULN", "N", 10), ("SUBMODN", "N", 10),
+               ("OBJLEVEL", "N", 10)]
+
+
+def write_hw_tree_project(proj: Path, *, station_name: str = "STATION_A", with_catalog: bool = True,
+                          catalog_mlfb_ambiguous: bool = False, garbage_unitid: bool = True) -> dict:
+    """
+    <proj>/hOmSave7/<dir>/{HOBJECT1,HRELATI1,HATTRIB1}.DBF + <proj>/Global/S7hMetaData.umf.
+    H station (ID 7): 2 rack, PS@1, CPU@2 (+H-Sync subslot 3), DP master system, ET 200M slave (IM@2, DI32@4),
+    GSD slave (arayüz@2, modül@4 -> cfg slot 1, devam modülü@5 -> slot 2). garbage_unitid: UNITID/UNITTYP mevcut olmayan nesneyi
+    gösterir (gerçek projede de görüldü), üst nesne HRELATI'den çözülmeli. catalog_mlfb_ambiguous: DI32 için aynı ObjType'ta iki
+    MLFB (CT kısaltması yok -> MLFB boş kalmalı). Döner: beklenen {(station, subsys, rack, slave, slot, subslot): mlfb/gsd/ct}.
+    """
+    proj = Path(proj)
+    hs = proj / "hOmSave7"
+    objs: dict[str, list[dict]] = {}
+    rels: dict[str, list[dict]] = {}
+    attrs: dict[str, list[dict]] = {}
+
+    def ho(d, i, typ, name, lvl, *, u=(0, 0), cext="", dp=0, sub=0, mod=0, smod=0, ct=None):
+        if garbage_unitid and d not in ("s7hstatx", "s7hss30x", "s7hdpssx"):
+            u = (99, 99999)
+        objs.setdefault(d, []).append({"ID": i, "OBJTYP": typ, "UNITID": u[0], "UNITTYP": u[1], "NAME": name, "EXTOBJT": 0,
+                                       "CEXTTYPE": cext, "DPSUBSN": dp, "SUBSTATN": sub, "MODULN": mod, "SUBMODN": smod,
+                                       "OBJLEVEL": lvl})
+        if ct:
+            attrs.setdefault(d, []).append({"IDA": i, "ATTRIID": 4098, "ATTFORMAT": 3, "LONGVALUE": None,
+                                            "STRINGVAL": ct + "\x00", "CATNAME": ""})
+
+    def rel(d, s, st, rid, t, tt):
+        rels.setdefault(d, []).append({"SOBJID": s, "SOBJTYP": st, "RELID": rid, "TOBJID": t, "TOBJTYP": tt,
+                                       "TUNITID": 0, "TUNITTYP": 0})
+
+    ho("s7hstatx", 7, 1315650, station_name, 5, u=(1326, 1122305), dp=-1, sub=-1, mod=-1, smod=-1)
+    for rid, n in ((12, 0), (14, 1)):
+        ho("s7hss30x", rid, 1315656, "UR2-H", 3, u=(7, 1315650), sub=n)
+        rel("s7hss30x", rid, 1315656, 1315819, 7, 1315650)
+        ho("s7hk40ax", n + 1, 2363915, "PS 407 4A", 2, u=(rid, 1315656), sub=n, mod=1)
+        rel("s7hk40ax", n + 1, 2363915, 1315827, rid, 1315656)
+        ho("s7hk41ax", rid + 2, 2366220, "CPU 410-5H", 2, u=(rid, 1315656), sub=n, mod=2)
+        rel("s7hk41ax", rid + 2, 2366220, 1315827, rid, 1315656)
+        ho("s7hk96ax", n * 2 + 1, 2364989, "H Sync module", 1, u=(12 + n, 2364955), sub=n, mod=2, smod=3)
+        rel("s7hk41ax", rid + 2, 2366220, 1315830, n * 2 + 1, 2364989)
+    ho("s7hdpssx", 3, 1314971, "DP master system", 4, u=(7, 1315650), dp=22)
+    rel("s7hdpssx", 3, 1314971, 1315825, 7, 1315650)
+    ho("s7hsl7ax", 1, 2365085, "IM 153-2", 3, u=(3, 1314971), dp=22, sub=1)
+    rel("s7hsl7ax", 1, 2365085, 1315833, 3, 1314971)
+    ho("s7hk15ax", 1, 2365086, "IM 153-2", 2, u=(1, 2365085), dp=22, sub=1, mod=2)
+    rel("s7hk15ax", 1, 2365086, 1315827, 1, 2365085)
+    ho("s7hk32ax", 1, 1314826, "DI32", 2, u=(1, 2365085), dp=22, sub=1, mod=4,
+       ct=None if catalog_mlfb_ambiguous else "_S7H_6ES7_321_1BL00_0AA~")
+    rel("s7hk32ax", 1, 1314826, 1315827, 1, 2365085)
+    ho("s7hslntx", 5, 1314988, "GSD Slave", 3, u=(3, 1314971), cext="ABC_0001.GSD", dp=22, sub=2)
+    rel("s7hslntx", 5, 1314988, 1315833, 3, 1314971)
+    for i, mod, cext in ((6, 2, "ABC_0001.GSD"), (7, 4, "ABC_0001.GSD\\Module X"), (8, 5, "ABC_0001.GSD")):
+        ho("s7hslntx", i, 1315030 if mod == 2 else 1314995, "M", 2, u=(5, 1314988), cext=cext, dp=22, sub=2, mod=mod)
+        rel("s7hslntx", i, 1315030 if mod == 2 else 1314995, 1315827, 5, 1314988)
+    for d, rows in objs.items():
+        (hs / d).mkdir(parents=True, exist_ok=True)
+        write_dbf(hs / d / "HOBJECT1.DBF", HWT_HOBJECT, rows, memo=None)
+    for d, rows in rels.items():
+        write_dbf(hs / d / "HRELATI1.DBF", HW_HRELATI_FIELDS, rows, memo=None)
+    for d, rows in attrs.items():
+        write_dbf(hs / d / "HATTRIB1.DBF", HW_HATTRIB_FIELDS, rows, memo=None)
+    if with_catalog:
+        secs = [("_S7H_RACK400_H_CT", 1315656, "6ES7 400-2JA00-0AA0", "", "UR2-H"),
+                ("_S7H_HSP_6ES7_407_0DA02_0AA0_CT", 2363915, "6ES7 407-0DA02-0AA0", "", "PS 407 4A"),
+                ("S7H_HSP_6ES7_410_5HX08_0AB0_FW830_CT", 2366220, "6ES7 410-5HX08-0AB0", "V8.3", "CPU 410-5H"),
+                ("_S7H_HSP_6ES7_960_1AA06_0XA0_CT", 2364989, "6ES7 960-1AA06-0XA0", "", "H-Sync-Modul"),
+                ("_S7H_HSP_ET200M_153_2BA10_R6_CT", 2365085, "6ES7 153-2BA10-0XB0", "", "IM 153-2 R6"),
+                ("_S7H_HSP_ET200M_153_2BA10_R6_ETER_CT", 2365086, "6ES7 153-2BA10-0XB0", "", ""),
+                ("_S7H_6ES7_321_1BL00_0AA0_CT", 1314826, "6ES7 321-1BL00-0AA0", "", "DI32xDC24V")]
+        if catalog_mlfb_ambiguous:
+            secs.append(("_S7H_6ES7_321_1BL01_0AA0_CT", 1314826, "6ES7 321-1BL01-0AA0", "", "DI32xDC24V"))
+        lines = []
+        for name, t, mlfb, fw, short in secs:
+            lines += [f"[{name}]", f"ObjType={t}", "CLASS_PROPERTIES=0"]
+            if fw:
+                lines.append(f"FW_VERSION={fw}")
+            lines += [f"MLFB={mlfb}"] + ([f"SHORTNAME={short}"] if short else []) + ["server=X.DLL"]
+        g = proj / "Global"
+        g.mkdir(parents=True, exist_ok=True)
+        (g / "S7hMetaData.umf").write_bytes(("\r\n".join(lines) + "\r\n").encode("latin1"))
+    return {"station": station_name, "cpu_mlfb": "6ES7 410-5HX08-0AB0", "cpu_fw": "V8.3", "im_mlfb": "6ES7 153-2BA10-0XB0",
+            "di_mlfb": "6ES7 321-1BL00-0AA0", "gsd": "ABC_0001.GSD", "gsd_module": "Module X"}

@@ -26,7 +26,7 @@ def _build(root: Path, **kw) -> dict:
 
 def _memo_values(src, rel):
     _, rows = _hw_rows(src, rel)
-    return sorted(str(r["MEMOVAL"]) for r in rows)
+    return sorted(str(r["MEMOARRAYM"]) for r in rows)
 
 
 REL_ME = "Proj/hOmSave7/s7hk41ax/HATTRME1.DBF"
@@ -46,7 +46,7 @@ def test_zip_and_folder_return_same_memo(tmp_path):
     z = _zip_dir(src_dir, tmp_path / "b.zip")
     with FolderSource(src_dir) as fs, open_source(z) as zs:
         a, b = _memo_values(fs, REL_ME), _memo_values(zs, REL_ME)
-    assert a == b and a and all("6ES7" in v for v in a)
+    assert a == b and a and all("PARAMDATA" in v for v in a)
 
 
 def test_zip_lowercase_memo_extension(tmp_path):
@@ -54,14 +54,14 @@ def test_zip_lowercase_memo_extension(tmp_path):
     _build(src_dir)
     z = _zip_dir(src_dir, tmp_path / "b.zip", lower_memo_ext=True)
     with open_source(z) as zs:
-        assert all("6ES7" in v for v in _memo_values(zs, REL_ME))
+        assert all("PARAMDATA" in v for v in _memo_values(zs, REL_ME))
 
 
 def test_memo_missing_is_not_an_error(tmp_path):
     _build(tmp_path, with_memo_files=False)
     with FolderSource(tmp_path) as src:
         _, rows = _hw_rows(src, REL_ME)
-        assert len(rows) == 2 and all(r["MEMOVAL"] is None for r in rows)
+        assert len(rows) == 2 and all(r["MEMOARRAYM"] is None for r in rows)
         assert src.materialize_with_memo(REL_ME).name == "HATTRME1.DBF"
 
 
@@ -71,8 +71,7 @@ def test_probe_zip_reads_memo_and_masks(tmp_path):
     z = _zip_dir(src_dir, tmp_path / "b.zip")
     with open_source(z) as zs:
         text = "\n".join(hw_probe(zs))
-    assert "MLFB içeren 2" in text                       # memo zip girdide okunuyor
-    assert "6ES7 41" in text
+    assert "memo biçim sınıfı" in text                   # memo zip girdide okunuyor (MLFB / FW memo'da değil, katalogda)
     for leak in ("GIZLI_PROJE", "GIZLI_IP", "10.1.2.3", "414-5HM06", "153-2BA02", "321-1BH02"):
         assert leak not in text
     assert "okunamadı" not in text
@@ -82,7 +81,7 @@ def test_probe_cpu_by_tobjtyp_and_sections(tmp_path):
     _build(tmp_path)
     with FolderSource(tmp_path) as src:
         text = "\n".join(hw_probe(src))
-    assert "TOBJTYP=1327361" in text and "(CPU varsayımı, n=1)" in text
+    assert "RELID=16 TOBJTYP×adet" in text and "1327361" in text
     assert "TUNITID" not in text
     assert "1327367" in text                              # IM / GSD head ayrı sayılır
     assert "Proje geneli" in text and "Konum tekilliği" in text and "S7VERS" in text
@@ -93,8 +92,8 @@ def test_probe_cpu_by_tobjtyp_and_sections(tmp_path):
 def test_probe_broken_memo_no_crash(tmp_path):
     d = tmp_path / "P" / "hOmSave7" / "s7hk41ax"
     d.mkdir(parents=True)
-    write_dbf(d / "HATTRME1.DBF", [("IDM", "N", 10), ("ATTRIIDM", "N", 10), ("MEMOVAL", "M", 10)],
-              [{"IDM": 1, "ATTRIIDM": 7, "MEMOVAL": b"6ES7 414-5HM06-0AB0"}])
+    write_dbf(d / "HATTRME1.DBF", [("IDM", "N", 10), ("ATTRIIDM", "N", 10), ("MEMOARRAYM", "M", 10)],
+              [{"IDM": 1, "ATTRIIDM": 7, "MEMOARRAYM": b"PARAMDATA"}])
     (d / "HATTRME1.DBT").write_bytes(b"\xff" * 7)          # kesik / bozuk DBT
     (d / "HATTARY1.DBF").write_bytes(b"")                  # boş DBF
     (d / "HOBJECT1.DBF").write_bytes(b"\x03garbage")

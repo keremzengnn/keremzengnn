@@ -42,7 +42,7 @@ def test_hw_probe_masks_and_measures(tmp_path):
         text = "\n".join(hw_probe(src))
     assert "s7hk31ax=" in text and "MyPlant" not in text
     assert "GIZLI" not in text and "10.1.2.3" not in text
-    assert "(0, 2)" in text
+    assert "RELID=16 TOBJTYP×adet" in text            # CPU varsayımı yok: ilişki yalnız sayılır
     assert "IPv4" in text and "FW" in text and "MLFB" in text and "GSD" in text
     assert "6ES7 414-4HJ" not in text
 

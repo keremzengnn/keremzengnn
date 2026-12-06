@@ -290,6 +290,17 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     ar += 1
     ttk.Label(adv, text="PC station listesi (virgülle)").grid(row=ar, column=0, sticky="w", pady=2)
     ttk.Entry(adv, textvariable=pcs_var).grid(row=ar, column=1, columnspan=2, sticky="ew", padx=(8, 0))
+    ar += 1
+    man_var = tk.StringVar()
+    ttk.Label(adv, text="Mevcut lisanslar (JSON)").grid(row=ar, column=0, sticky="w", pady=2)
+    ttk.Entry(adv, textvariable=man_var).grid(row=ar, column=1, sticky="ew", padx=8)
+
+    def pick_manual():
+        p = filedialog.askopenfilename(title="Manuel giriş JSON (şablon: data/manuel_giris_ornek.json)",
+                                       filetypes=[("JSON", "*.json"), ("Tümü", "*.*")])
+        if p:
+            man_var.set(p)
+    ttk.Button(adv, text="Seç…", command=pick_manual).grid(row=ar, column=2, sticky="e")
 
     def on_adv(*_):
         adv.pack(fill="x", pady=(6, 0)) if adv_var.get() else adv.pack_forget()
@@ -309,8 +320,18 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
         q.put(("log", str(msg)))
 
     def manual_inputs() -> ManualInputs:
-        return ManualInputs(as_rt_po=po_as.get().strip(), os_po=po_os.get().strip(), archive_tags=po_arc.get().strip(),
-                            pc_stations=[x.strip() for x in pcs_var.get().replace(";", ",").split(",") if x.strip()])
+        m = ManualInputs()
+        if man_var.get().strip():
+            try:
+                m = ManualInputs.load(Path(man_var.get().strip()))
+            except (OSError, ValueError) as e:
+                log(f"Manuel giriş JSON okunamadı, yok sayıldı: {e}")
+        m.as_rt_po = po_as.get().strip() or m.as_rt_po
+        m.os_po = po_os.get().strip() or m.os_po
+        m.archive_tags = po_arc.get().strip() or m.archive_tags
+        gui_pcs = [x.strip() for x in pcs_var.get().replace(";", ",").split(",") if x.strip()]
+        m.pc_stations = gui_pcs or m.pc_stations
+        return m
 
     def out_root() -> Path | None:
         v = out_root_var.get().strip()

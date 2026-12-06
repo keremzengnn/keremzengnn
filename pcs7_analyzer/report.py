@@ -247,6 +247,9 @@ def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
                 out.append(ConfirmItem(f"S7 program {lk.program_name or lk.program_id}",
                                        f"CPU / station eşlemesini ({lk.cpu_name or '-'} / {lk.station_name or '-'}) HW Config'te doğrula.",
                                        lk.block_folder or ""))
+    from . import licenses
+    for topic, action in licenses.build_view(an).confirm:
+        out.append(ConfirmItem(topic, action))
     return out
 
 
@@ -402,6 +405,13 @@ def decision(an: Analysis) -> tuple[str, str]:
     return ("Sonuç: Proje upgrade edilebilir", "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı.")
 
 
+# PCS 7 Readme 4.4.1.3: V9.1 SP2 ve V10.0 doğrudan V10.0 SP2'ye güncellenebilir; V9.1 SP2'den eski kurulum güncellenemez.
+DIRECT_UPDATE_RULE = ("V9.1 SP2'den eski PCS 7 software'i V10.0 SP2'ye doğrudan güncellenemez; V9.1 SP2 ve V10.0 "
+                      "doğrudan güncellenebilir [PCS 7 Readme, 4.4.1.3].")
+SP_CHECK_ACTION = ("V9.1 için servis paketini SIMATIC Manager'dan kontrol et: V9.1 SP2 ise doğrudan güncellenebilir; "
+                   "V9.1 ve V9.1 SP1 doğrudan güncellenemez, PC'ler sıfırdan kurulur [PCS 7 Readme, 4.4.1.3].")
+
+
 def version_note(fam: str) -> str:
     """Mevcut versiyona göre [1, 4.3] ve dokümantasyon tablosundaki kurallar."""
     m = re.match(r"V(\d+)\.(\d+)", fam or "")
@@ -410,7 +420,9 @@ def version_note(fam: str) -> str:
     major, minor = int(m.group(1)), int(m.group(2))
     notes = []
     if (major, minor) < (9, 1):
-        notes.append("V9.1'den eski PCS 7 software'i doğrudan güncellenemez; PC'ler desteklenen OS ile sıfırdan kurulur [1, Bölüm 4.3].")
+        notes.append(f"{DIRECT_UPDATE_RULE} PC'ler desteklenen OS ile sıfırdan kurulur.")
+    elif (major, minor) == (9, 1):
+        notes.append(SP_CHECK_ACTION)
     if (major, minor) >= (9, 0):
         notes.append("Proje V9.0 SP3 ve üzeriyse AS library update'siz (AS STOP'suz) update mümkün [1].")
     return " ".join(notes)
@@ -521,22 +533,33 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
 
 def _version_bullets(an: Analysis) -> list[str]:
     fam = an.pcs7_family
-    step7 = sorted({re.sub(r" ->.*| \(.*", "", v.value) for v in an.versions if v.item.startswith("STEP 7")})
+    step7 = sorted({re.sub(r" ->.*| \(.*", "", v.value) for v in an.versions
+                    if v.item.startswith("STEP 7") and not v.item.endswith("(kurulu)")})
     wincc = sorted({re.sub(r" \(build.*", "", v.value) for v in an.versions if v.item == "WinCC"})
     inner = ", ".join([f"STEP 7 {s}" for s in step7] + wincc)
     libs = [v for v in an.versions if v.item in ("APL", "Basis Library", "S7 F Systems Failsafe Blocks")]
     lib_txt = "; ".join(f"{v.item} {v.value}" for v in libs)
     items = []
-    head = f"PCS 7 {fam}" if fam else "PCS 7 versiyonu tespit edilemedi"
+    # Tüm çıktılarda aynı kaynak: an.pcs7_family + güven. Doğrulanmamış sürüm kesin yazılmaz (teyit listesinde).
+    sure = fam and an.pcs7_family_confidence == Confidence.HIGH.value
+    head = f"PCS 7 {fam}" if sure else "PCS 7 sürümü belirlenemedi"
     items.append(f"**Versiyon:** {head}" + (f" ({inner})" if inner else "") + "."
                  + (f" Block klasörlerindeki library'ler: {lib_txt}." if lib_txt else ""))
+    kurulu = [v for v in an.versions if v.item.endswith("(kurulu)")]
+    if kurulu:
+        items.append("**Kurulu yazılım (Installed Software export'u):** "
+                     + "; ".join(f"{v.item.replace(' (kurulu)', '')} {v.value}" for v in kurulu) + ".")
     mps = defaultdict(set)
     for b in an.block_folders:
         if b.counts:
             mps[an.mp_of(b.info.project)].add(b.as_label)
+    st_by_mp: dict[str, int] = defaultdict(int)       # AS sayısı = HW station sayısı (block klasörü sayısı değil)
+    for s in an.stations:
+        st_by_mp[an.mp_of(s.project) if s.project != "-" else "-"] += 1
     if an.discovery.multiprojects:
         items.append("**Multiproject'ler:** " + ", ".join(
-            f"{tr_upper(mp) if mp != '-' else '-'} ({len(a)} AS)" for mp, a in sorted(mps.items())) or
+            f"{tr_upper(mp) if mp != '-' else '-'} ({st_by_mp.get(mp) or len(mps[mp])} AS)"
+            for mp in sorted(set(mps) | set(st_by_mp))) or
                      "**Multiproject'ler:** " + _fmt_list([Path(m).stem for m in an.discovery.multiprojects]))
     if an.backups:
         items.append("**Farklı tarihli backup'lar:** " + "; ".join(
@@ -546,16 +569,20 @@ def _version_bullets(an: Analysis) -> list[str]:
         items.append("**PDM:** " + ("kullanılmıyor (tüm HW export'larında PDM_PARAM 0)." if not any(pdm) else
                                     "PDM ile parametrelenmiş cihaz var: " + ", ".join(s.name for s in an.stations if s.pdm_used) + "."))
     m = an.manual
-    lic = [f"AS RT PO {m.as_rt_po}" if m.as_rt_po else "AS RT PO: eksik", f"OS PO {m.os_po}" if m.os_po else "OS PO: eksik",
+    from . import licenses
+    bk = licenses.po_from_backup(an)
+    lic = [f"AS RT PO {m.as_rt_po}" if m.as_rt_po else f"AS RT PO {bk['as_rt_po']['text']}" if "as_rt_po" in bk else "AS RT PO: eksik",
+           f"OS PO {m.os_po}" if m.os_po else f"OS PO {bk['os_po']['text']}" if "os_po" in bk else "OS PO: eksik",
            f"archive tag {m.archive_tags}" if m.archive_tags else "archive tag: eksik"]
-    items.append("**Lisans ihtiyacı (PCS 7 License Information, manuel):** " + ", ".join(lic)
+    items.append("**Lisans ihtiyacı (PCS 7 License Information, manuel / backup):** " + "; ".join(lic)
                  + ". V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut ALM key'leri ile karşılaştırılmalı.")
     if an.stations:
         h = [s for s in an.stations if any("-5H" in o.upper() or "5H" in n.upper() for o, _, n in s.cpus)]
         n_cpu = sum(len(s.cpus) for s in an.stations)
         if h and len(h) == len(an.stations):
-            src_txt = "HW Config export" if all(s.kind == "cfg" for s in an.stations) else \
-                "backup içi .s7h" if all(s.kind == "s7h" for s in an.stations) else "HW export + .s7h"
+            kinds = {s.kind for s in an.stations}
+            src_txt = "HW Config export" if kinds == {"cfg"} else "backup içi .s7h" if kinds == {"s7h"} else \
+                "backup içi hOmSave7" if kinds == {"hwtree"} else "HW export + backup içi HW"
             items.append(f"**Tüm AS'ler S7-400H** (redundant). Toplam {len(h)} H-system, {n_cpu} CPU ({src_txt}).")
         else:
             items.append(f"**AS:** {len(an.stations)} station ({len(h)} H-system), {n_cpu} CPU.")
@@ -587,6 +614,8 @@ def _as_rows(an: Analysis) -> list[list[str]]:
             gsd[(m.group(1), m.group(2)) if m else (k, "")] += n
         for (nm, g), n in gsd.items():
             lines.append(f"{nm} ×{n} ({'GSD' if g.upper().endswith(('.GSD', '.GSE', '.GSG')) else g})")
+        if s.field_io:                       # hOmSave7 ağacı: ET 200M (IM modeli) / GSD / PN tek satırda
+            lines = [s.field_io]
         b = next((x for x in an.block_folders if x.info.project == s.project and x.counts), None)
         if b and "F-System" in b.features:
             lines.append("F-System")
@@ -674,10 +703,13 @@ def prep_list(an: Analysis) -> list[str]:
     if any(o.sfc.get("filled") for o in an.os_projects):
         items.append("OS compile'da 'SFC visualization' işaretlenmeli (SFC görselleştirme verisi var).")
     m = re.match(r"V(\d+)\.(\d+)", fam or "")
+    _os_txt = ("Desteklenen OS: Windows 10 Enterprise LTSC 2019/2021, Windows 11 Enterprise LTSC 2024, Windows Server "
+               "2019/2022/2025; SQL Server 2019 [1, Bölüm 4.3]. OS server, BATCH, Route Control, Web server, PH ve "
+               "central ES için server OS.")
     if not m or (int(m.group(1)), int(m.group(2))) < (9, 1):
-        items.append("PC'ler: V9.1'den eski PCS 7 software'i update edilemez -> temiz kurulum. Desteklenen OS: Windows 10 "
-                     "Enterprise LTSC 2019/2021, Windows 11 Enterprise LTSC 2024, Windows Server 2019/2022/2025; SQL Server "
-                     "2019 [1, Bölüm 4.3]. OS server, BATCH, Route Control, Web server, PH ve central ES için server OS.")
+        items.append(f"PC'ler: {DIRECT_UPDATE_RULE} Bu durumda temiz kurulum. {_os_txt}")
+    elif (int(m.group(1)), int(m.group(2))) == (9, 1):
+        items.append(f"PC'ler: {SP_CHECK_ACTION} {_os_txt}")
     items.append("License key'ler update öncesi yedeklenmeli; upgrade key'leri kademeli (V8.x → V9.x, V9.x → V10.0.x) "
                  "[1, Bölüm 4.3]. Software update konfigürasyon değişikliğinden önce tamamlanmalı.")
     if an.os_projects:
@@ -693,17 +725,57 @@ def prep_list(an: Analysis) -> list[str]:
     return items
 
 
+def _existing_summary(an: Analysis) -> str:
+    from . import licenses
+    ex = licenses.effective_existing(an.manual)
+    ex = {k: e for k, e in ex.items() if k not in licenses.PO_LABELS}       # PO / archive tag ayrı satırlarda
+    return "; ".join(f"{licenses.EXISTING_KEYS[k]} {e.text}" for k, e in ex.items()) or "eksik"
+
+
+LICENSE_ROWS_MAX = 15       # kademe başına tablo satırı (kalanı Excel 'Lisans_Upgrade')
+
+
+def license_section(an: Analysis, doc: list) -> None:
+    """HTML / MD (full): 'Gerekli upgrade lisansları' — kaynak sürüm → V10.0 SP2 kademe zinciri, paketler (fiyatsız)."""
+    from . import licenses
+    v = licenses.build_view(an)
+    doc.append(Heading(1, "Gerekli upgrade lisansları"))
+    doc.append(Bullets(licenses.section_lines(v)))
+    if v.rows:
+        cols = ["Paket", "İstasyon tipi", "Adet", "MLFB goods", "MLFB online", "Sayfa", "Mevcut lisans", "Gereken"]
+        for step in dict.fromkeys(r[0] for r in v.rows):                      # kademe başına tablo (uzun liste bölünür)
+            part = [[str(c) if c != "" else "-" for c in r[1:]] for r in v.rows if r[0] == step]
+            doc.append(Para(f"**Kademe {step}**"))
+            doc.append(Table(cols, part[:LICENSE_ROWS_MAX], widths=[28, 12, 5, 13, 13, 5, 9, 15]))
+            if len(part) > LICENSE_ROWS_MAX:
+                doc.append(Note(_more(len(part) - LICENSE_ROWS_MAX, "Lisans_Upgrade", "paket")))
+        doc.append(Note(f"Kaynak: {licenses.CATALOG_SOURCE}; fiyat yok. ASIA (SN) paketleri bölgesel ürün olduğu için listelenmedi. "
+                        "Excel: 'Lisans_Upgrade'."))
+    if v.existing_rows:
+        doc.append(Table(licenses.EXISTING_COLUMNS, [[str(c) if c != "" else "-" for c in r] for r in v.existing_rows],
+                         widths=[24, 8, 10, 28, 30]))
+    alm = an.alm_licenses
+    if alm:
+        fc = "; ".join(f"{h} ({c})" for h, c in alm.field_classes())
+        doc.append(Note(f"ALM export'u ({alm.source_file}): {len(alm)} kayıt. Alanlar: {fc}. License key ve seri değeri okunmadı."))
+
+
 def manual_items(an: Analysis) -> list[list[str]]:
     """[konu, durum/değer] — backup'tan okunamayan, kullanıcıdan istenen bilgiler (ek prompt bölüm 11)."""
+    from . import licenses
     m = an.manual
+    bk = licenses.po_from_backup(an)
+    alm, sw = an.alm_licenses, an.installed_software
     rows = [
-        ["AS RT PO (PCS 7 License Information)", m.as_rt_po or "eksik"],
-        ["OS PO", m.os_po or "eksik"],
+        ["AS RT PO (PCS 7 License Information)", m.as_rt_po or (bk["as_rt_po"]["text"] if "as_rt_po" in bk else "eksik")],
+        ["OS PO", m.os_po or (bk["os_po"]["text"] if "os_po" in bk else "eksik")],
         ["Archive tag", m.archive_tags or "eksik"],
-        ["Tesisteki lisans key'leri (ALM)", m.license_keys or "eksik"],
+        ["Mevcut lisanslar (existing_licenses: kalem, adet, sürüm)", _existing_summary(an)],
+        ["Tesisteki lisans key'leri (ALM)", m.license_keys or (f"ALM export'u backup'ta ({len(alm)} kayıt)" if alm else "eksik")],
         ["PC station listesi (wincproj karşılaştırması)", ", ".join(m.pc_stations) if m.pc_stations else "eksik"],
         ["Compile OS wizard ekranları (area→OS ataması, SFC visualization işareti)", "eksik (backup'tan okunamıyor)"],
-        ["Tesis PC'lerinin 'Installed SIMATIC software' listesi (opsiyonel)", "eksik"],
+        ["Tesis PC'lerinin 'Installed SIMATIC software' listesi (opsiyonel)",
+         f"Installed Software export'u backup'ta ({', '.join(sw.hosts)})" if sw is not None and sw.items else "eksik"],
     ]
     q = ["ENG ve SRV OS projelerinden hangisinin (veya ikisinin) taşınacağını müşteriyle belirle."
          if any(d.kind == "os_pair" for d in an.os_diffs) else "",
@@ -806,6 +878,9 @@ def build_document(an: Analysis, full: bool = True) -> list:
         doc.append(Para(f"{_mp_phrase(an)} **PCS 7 {fam}** ailesinde. Software Update manual'ı [1] V7.1 SP4 ve üzeri "
                         f"projelerin doğrudan {tgt}'ye taşınmasına izin veriyor; iç prosedürümüz gereği geçiş "
                         f"**{fam} → {' → '.join(path)}** olacak şekilde kademeli yapılacak. {last}"))
+    elif an.stations or an.hw_tree:
+        doc.append(Para(f"PCS 7 versiyonu backup'tan otomatik tespit edilemedi (WinCC projesinde build bilgisi "
+                        f"bulunamadı veya tanınmadı). {last}"))
     else:
         doc.append(Para(f"PCS 7 versiyonu backup'tan otomatik tespit edilemedi (HW Config export ve WinCC projesi "
                         f"bulunamadı veya tanınmadı). {last}"))
@@ -871,6 +946,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
     if full:
         doc.append(Heading(1, "Upgrade hazırlık listesi"))
         doc.append(Bullets(prep_list(an)))
+        license_section(an, doc)
         _open_section(an, doc)
         _readiness_section(an, doc)
         if an.diag is not None:
@@ -959,7 +1035,7 @@ def _appendix(an: Analysis, doc: list) -> None:
                          "; ".join(f"{o} {fw}".strip() for o, fw, _ in s.cps) or "-",
                          str(s.h_sync or "-"), "-" if s.f_capable is None else ("Evet" if s.f_capable else "Hayır"),
                          "-" if s.pdm_used is None else ("Evet" if s.pdm_used else "Hayır"), (f"s7h: {len(s.source.split(', '))} dosya ({s.source.split(', ')[0].rsplit('/', 1)[0]})" if s.kind == "s7h"
-                          else f"{s.kind}: {s.source}")])
+                          else f"hOmSave7: {s.source}" if s.kind == "hwtree" else f"{s.kind}: {s.source}")])
         doc.append(Table(["AS", "CPU", "CP", "H-Sync", "F-capable", "PDM", "Kaynak"], rows))
         doc.append(Note("Slave / GSD cihazları: Tablo 2; MLFB bazında tam liste: Excel 'HW_Moduller'."))
     doc.append(Heading(2, "Hardware uyumluluk"))
@@ -1374,5 +1450,11 @@ def _clean_json(o):
     return o
 
 
+_TREE_JSON_DROP = {"confirm", "confidence", "mlfb_src", "fw_src", "ct", "obj_id", "objtyp"}
+
+
 def render_json(an: Analysis) -> str:
-    return json.dumps(_clean_json(_jsonable(an)), ensure_ascii=False, indent=2, default=str)
+    d = _jsonable(an)
+    if isinstance(d, dict) and d.get("hw_tree"):      # dahili güven / katalog alanları kullanıcı JSON'unda yok
+        d["hw_tree"] = [{k: v for k, v in n.items() if k not in _TREE_JSON_DROP} for n in d["hw_tree"]]
+    return json.dumps(_clean_json(d), ensure_ascii=False, indent=2, default=str)

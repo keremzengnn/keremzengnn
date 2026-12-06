@@ -1,0 +1,12 @@
+{
+  "_source": "SIMATIC 'Installed Software Information' export'unun kendi yapisi (Name, Version, Release, Release number). Belge eslemesi degil: asagidaki PCS 7 cekirdek paketleri PCS 7 surumunu ADIYLA tasir.",
+  "_note": "STEP 7 / WinCC surumunden PCS 7 surumune eslestirme tablosu BILEREK yok (belge yok, tahmin yok). Cekirdek paket adlari: normalize edilmis (kucuk harf, alt cizgiler atilmis).",
+  "pcs7_core_products": [
+    "simatic pcs 7 tools",
+    "simatic pcs 7 tools 64",
+    "simatic pcs 7 hsp",
+    "simatic pcs 7 eu"
+  ],
+  "wincc_core_products": ["wincc runtime", "wincc configuration"],
+  "version_mappings": []
+}

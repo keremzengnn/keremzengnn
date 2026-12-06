@@ -31,7 +31,7 @@ from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
 SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "Custom_Blocklar", "Instance_Sayilari", "OS_WinCC",
-          "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Bulgular",
+          "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular",
           "Analiz_Edilemeyenler"]
 # DIAGNOSTICS arşivi varsa ayrıca "Diagnostics" sayfası eklenir.
 DIFF_CATEGORIES = ["Picture / script", "Connection", "Tag", "Tag adres", "Alarm", "Alarm metni", "Alarm class"]
@@ -225,8 +225,8 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                      "; ".join(f"{(n or o).strip()} {fw}".strip() for o, fw, n in st.cpus) if st else "",
                      "; ".join(f"{(n or o).strip()} {fw}".strip() for o, fw, n in st.cps) if st else "",
                      ("F-capable" if st and st.f_capable else "") + (" / F-System" if "F-System" in b.features else ""),
-                     ", ".join(f"{k} ×{v}" for k, v in st.slaves.items()) if st else "",
-                     ", ".join(f"{k} ×{v}" for k, v in st.gsd.items()) if st else "",
+                     (st.field_io or ", ".join(f"{k} ×{v}" for k, v in st.slaves.items())) if st else "",
+                     ("" if st.field_io else ", ".join(f"{k} ×{v}" for k, v in st.gsd.items())) if st else "",
                      b.counts.get("FB", 0), b.counts.get("FC", 0), b.counts.get("DB", 0), b.counts.get("OB", 0),
                      apl, ", ".join(x for x in b.features if x not in ("APL", "Basis")),
                      b.info.path + (f" ({b.mapping})" if b.mapping_confidence == Confidence.HIGH.value and b.mapping != "-" else "")])
@@ -245,6 +245,10 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     _no_data(rows, "backup'ta HW Config (.cfg / .s7h) bulunamadı veya modül okunamadı")
     wb.add_sheet("HW_Moduller", rows, header_rows={0}, filter_row=0, freeze=1,
                  widths=[10, 26, 30, 10, 6, 30, 24, 12, 12, 14, 50])
+    if an.hw_tree:           # HW export yokken hOmSave7'den: station | rack | slot | modül | MLFB | FW | DP/PN | not
+        from .hw_view import HW_TREE_HEADERS, hw_tree_rows
+        rows = [list(HW_TREE_HEADERS)] + hw_tree_rows(an.hw_tree)
+        wb.add_sheet("HW_Agaci", rows, header_rows={0}, filter_row=0, freeze=1, widths=[14, 6, 8, 28, 24, 10, 44, 10, 26])
 
     # ---------------- 4 Custom_Blocklar ----------------
     # Çağıran FC/OB bilgisi (XUTILS çağrı ağacı) doğrulanmış değil: bu sayfada yok, 'Teyit_Edilecekler' sayfasında.
@@ -367,6 +371,27 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows += [[Cell(r[0]), Cell(r[1], "red" if r[1] == "VERİ YOK" else ""), Cell(r[2])] for r in quote_rows(an)[0]]
     _no_data(rows, "teklif girdisi üretilemedi")
     wb.add_sheet("Teklif_Girdileri", rows, header_rows={0}, freeze=1, widths=[36, 70, 40])
+    # Lisans_Upgrade: kademe zinciri x paket (fiyatsız), mevcut lisans girildiyse karşılığı + gereken
+    from . import licenses as _lic
+    lv = _lic.build_view(an)
+    rows = [list(_lic.COLUMNS)]
+    hdr_rows = {0}
+    rows += [[Cell(c) if c != "" else "" for c in r] for r in lv.rows]
+    if not lv.rows:
+        rows.append([Cell(f"Veri yok: {lv.family or 'sürüm bilinmiyor'}: {lv.note or 'upgrade paketi yok'}", "gray")])
+    rows.append([])
+    rows.append([Cell("Mevcut lisans girilmedi: adetler girdi sayımına göre (backup)." if not lv.existing_given
+                      else "Mevcut lisans: manuel girişten (existing_licenses).", "bold")])
+    if lv.existing_rows:
+        rows.append([])
+        hdr_rows.add(len(rows))
+        rows.append(list(_lic.EXISTING_COLUMNS))
+        rows += [list(r) for r in lv.existing_rows]
+    rows.append([])
+    rows += [[n] for n in _lic.section_lines(lv)[2:]]
+    rows.append([f"Kaynak: {_lic.CATALOG_SOURCE}; fiyat yok; ASIA (SN) paketleri listelenmedi."])
+    wb.add_sheet("Lisans_Upgrade", rows, header_rows=hdr_rows, freeze=1,
+                 widths=[14, 62, 26, 7, 22, 22, 10, 18, 30])
     from .readiness import FINDINGS_COLUMNS
     keep = [i for i, c in enumerate(FINDINGS_COLUMNS) if c != "Güven"]       # güven etiketi kullanıcı sayfasında yok
     rows = [[FINDINGS_COLUMNS[i] for i in keep]]

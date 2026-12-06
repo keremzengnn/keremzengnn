@@ -31,6 +31,34 @@ def test_needed_rules():
     assert needed("exports/AS01.cfg", 10)
 
 
+def test_needed_netze_inputs():
+    # NetPro nesne deposu (DP adresi): yalnız S7Netze altındaki S7NONFGX.tab / .lnk / .id, makul boyut
+    for ext in ("tab", "lnk", "id"):
+        assert needed(f"MP/Proj/S7Netze/S7NONFGX.{ext}", 2_000_000)
+    assert not needed("MP/Proj/S7Netze/S7NONFGX.tab", 100_000_000)
+    assert not needed("MP/Proj/Other/S7NONFGX.tab", 1000)
+
+
+def test_needed_po_inputs():
+    # PO okuma girdileri: Info.LicCount, WinCC TRANSFER.LOG (büyük/küçük harf duyarsız)
+    assert needed("MP/OS/wincproj/SRV1/Info.LicCount", 100)
+    assert needed("MP/OS/WINCPROJ/SRV1/info.liccount", 100)
+    assert needed("MP/OS/wincproj/SRV1/TRANSFER.LOG", 100)
+    assert not needed("MP/OS/wincproj/SRV1/Info.LicCount", 60_000_000_000)
+    assert not needed("MP/Info.LicCount", 100)            # wincproj dışı: kural yok
+    # OS compile TransferLog zip'i (≤ 50 MB) ve içindeki üyeler
+    tl = "MP/OS/protocols/OS_Compiling/SRV1_TransferLog.zip"
+    assert needed(tl, 10_000_000)
+    assert needed(tl.replace("OS_Compiling", "os_compiling").upper(), 10_000_000)
+    assert not needed(tl, 60_000_000)
+    assert needed(f"{tl}!/TRANSFER.LOG", 1000)
+    assert needed(f"{tl}!/Info.LicCount", 100)
+    assert not needed("MP/OS/protocols/OS_Compiling/SRV1.log", 100)  # başka protokol dosyası: kural yok
+    # MELDOM.DBF: genel DBF kuralı (≤ 50 MB) ile girer
+    assert needed("MP/OS/MELDOM.DBF", 10_000)
+    assert not needed("MP/OS/MELDOM.DBF", 60_000_000)
+
+
 def test_package_gives_same_analysis(tmp_path):
     bk = build_demo_project(tmp_path / "d")
     # iç içe zip de olsun
@@ -51,6 +79,35 @@ def test_package_gives_same_analysis(tmp_path):
     sa = {s.name: rows(s) for s in inv_a.sheets if s.name not in ("Özet", "Uyarılar")}
     sb = {s.name: rows(s) for s in inv_b.sheets if s.name not in ("Özet", "Uyarılar")}
     assert sa == sb
+
+
+def test_package_po_inputs_parity(tmp_path):
+    """PO girdileri (LicCount, TRANSFER.LOG, TransferLog zip) pakete içerikle girer; analiz parity bozulmaz."""
+    bk = build_demo_project(tmp_path / "d")
+    wc = bk / "DEMO_MP" / "OS" / "wincproj" / "OS_SRV1"
+    (wc / "Info.LicCount").write_bytes(b"LicCount=1\r\n")
+    (wc / "TRANSFER.LOG").write_bytes(b"transfer ok\r\n" * 10)
+    (wc / "Huge.bin").write_bytes(b"\0" * 200_000)                 # ilgisiz: pakete içerik girmez
+    po = bk / "DEMO_MP" / "OS" / "protocols" / "OS_Compiling"
+    po.mkdir(parents=True)
+    inner = tmp_path / "po_inner"
+    inner.mkdir()
+    (inner / "TRANSFER.LOG").write_bytes(b"compile transfer\r\n")
+    (inner / "Info.LicCount").write_bytes(b"LicCount=2\r\n")
+    shutil.make_archive(str(po / "OS_SRV1_TransferLog"), "zip", inner)
+    z = tmp_path / "po_paket.zip"
+    st = collect(bk, z, log=lambda m: None)
+    assert not st["errors"]
+    with zipfile.ZipFile(z) as zf:
+        names = set(zf.namelist())
+        manifest = zf.read(MANIFEST).decode("utf-8")
+    assert "DEMO_MP/OS/wincproj/OS_SRV1/Info.LicCount" in names
+    assert "DEMO_MP/OS/wincproj/OS_SRV1/TRANSFER.LOG" in names
+    assert "DEMO_MP/OS/protocols/OS_Compiling/OS_SRV1_TransferLog.zip" in names
+    assert "DEMO_MP/OS/protocols/OS_Compiling/OS_SRV1_TransferLog.zip!/TRANSFER.LOG" in names
+    assert "DEMO_MP/OS/wincproj/OS_SRV1/Huge.bin" not in names
+    assert "Huge.bin,200000" in manifest.replace("\r", "")
+    assert _comparable(analyze(bk)) == _comparable(analyze(z))
 
 
 def test_cli_collect(tmp_path, capsys):

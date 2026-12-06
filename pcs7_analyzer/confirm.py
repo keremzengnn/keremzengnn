@@ -77,10 +77,10 @@ def _situation_items(an) -> list[ConfirmItem]:
     from .model import Confidence
     out = []
     if an.pcs7_family is None and (an.discovery.projects or an.os_projects):
-        out.append(ConfirmItem("PCS 7 sürümü", "Mevcut PCS 7 sürümünü SIMATIC Manager proje özelliklerinden teyit et.",
+        out.append(ConfirmItem("PCS 7 sürümü", "Mevcut PCS 7 sürümünü SIMATIC Manager proje özelliklerinden veya Installed Software export'undan teyit et.",
                                "proje dosyaları"))
     elif an.pcs7_family and an.pcs7_family_confidence != Confidence.HIGH.value:
-        out.append(ConfirmItem("PCS 7 sürümü", f"PCS 7 sürümünü ({an.pcs7_family}) SIMATIC Manager proje özelliklerinden teyit et.",
+        out.append(ConfirmItem("PCS 7 sürümü", f"PCS 7 sürümünü ({an.pcs7_family}) SIMATIC Manager proje özelliklerinden veya Installed Software export'undan teyit et.",
                                "proje dosyaları"))
     from .quality import is_filled, is_ob_only
     unsure = [b for b in an.as_folders if is_filled(b) and b.mapping_confidence != Confidence.HIGH.value]

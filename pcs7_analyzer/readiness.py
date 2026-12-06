@@ -105,6 +105,11 @@ def backup_coverage(an) -> list[list[str]]:
     lic = [x for x in (m.as_rt_po, m.os_po, m.archive_tags) if x]
     rows.append(["Lisans (PO, archive tag, ALM key)", VAR if len(lic) == 3 else VERI_YOK, "manuel giriş" if lic else "-",
                  "Backup'tan okunamaz: PCS 7 License Information ve ALM key listesi müşteriden istenmeli"])
+    from .licenses import effective_existing
+    has_ex = bool(effective_existing(m))
+    rows.append(["Mevcut lisanslar (upgrade paketi adetleri)", VAR if has_ex else VERI_YOK, "manuel giriş" if has_ex else "-",
+                 "-" if has_ex else "Mevcut lisans girilmedi: ALM erişimi yok, manuel giriş (existing_licenses) gerekli; "
+                 "paket adetleri girdi sayımına göre"])
     rows.append(["Compatibility Tool çıktısı", VERI_YOK, "-",
                  "3rd party / add-on yazılım uyumu teyit edilemez; tesis PC'lerinde çalıştırılmalı"])
     rows.append(["CPU local data / F program şifresi", VERI_YOK, "-",
@@ -163,9 +168,27 @@ def quote_inputs(an) -> list[list[str]]:
                  ", ".join(f"{r}: {n}" for r, n in sorted(roles.items())) or "-",
                  "wincproj"])
     m = an.manual
-    rows.append(["AS RT PO / OS PO / archive tag",
-                 " / ".join(x or "eksik" for x in (m.as_rt_po, m.os_po, m.archive_tags)),
-                 "manuel giriş" if any((m.as_rt_po, m.os_po, m.archive_tags)) else VERI_YOK])
+    from .licenses import po_from_backup
+    bk = po_from_backup(an)
+    parts, srcs = [], set()
+    for label, key, man in (("AS RT PO", "as_rt_po", m.as_rt_po), ("OS PO", "os_po", m.os_po), ("archive tag", "archive_tags", m.archive_tags)):
+        if man:
+            parts.append(f"{label}: {man}")
+            srcs.add("manuel giriş")
+        elif key in bk:
+            parts.append(f"{label}: {bk[key]['text']}")
+            srcs.add("backup (PCS 7 License Information ile doğrula)")
+        else:
+            parts.append(f"{label}: veri yok, manuel giriş")
+    rows.append(["AS RT PO / OS PO / archive tag", " / ".join(parts), ", ".join(sorted(srcs)) if srcs else VERI_YOK])
+    from .licenses import build_view
+    lv = build_view(an)
+    ex_txt = "; ".join(f"{r[0]} {r[1]}" + (f" ({r[2]})" if r[2] else "") for r in lv.existing_rows if r[1] != "" or r[2])
+    rows.append(["Mevcut lisanslar", ex_txt or VERI_YOK, "manuel giriş (existing_licenses)" if ex_txt else "Mevcut lisans girilmedi"])
+    cnt = lv.inputs.counts
+    rows.append(["Lisans upgrade istasyon sayıları (ES / OS server / OS client)",
+                 " / ".join(str(cnt[k]) if cnt.get(k) is not None else "-" for k in ("es", "os_server", "os_client")),
+                 "wincproj rolleri; '-' = manuel giriş"])
     fb300 = sum(b.fb_instances.get(300, 0) for b in an.as_folders if "SFC" in b.features)
     charts = sum(o.sfc.get("charts", 0) for o in os_pool if o.role in ("server", "es"))
     rows.append(["SFC", f"FB300 instance {fb300}; OS'te görselleştirilen chart {charts}" if fb300 or charts else "yok",

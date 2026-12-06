@@ -1,0 +1,53 @@
+{
+  "_comment": "hOmSave7 HOBJECT1/HRELATI kodları. confirmed=true: HW Config export'u (.cfg) ile karşılaştırılıp tuttuğu görüldü (evidence). confirmed=false: yalnız tahmin / başka kaynak; hwtree bu kodlara güvenmez (güven low). cfg'siz kod buraya confirmed=true girmez.",
+  "station_types": [
+    {"code": 1315650, "name": "S7-400H", "confirmed": true, "evidence": "3 H station: cfg 'STATION S7400H' + merkezi modül (rack/slot/subslot/MLFB/FW) birebir"},
+    {"code": 1314969, "name": "S7-300", "confirmed": true, "evidence": "gerçek proje A 'SIMATIC 300': cfg 'STATION S7300', merkezi 9/9 + slave 2/2 tuttu"},
+    {"code": 1314970, "name": "S7-400", "confirmed": false, "evidence": "blockmap.py STATION_TYPES; elde S7-400 (H olmayan) cfg yok"},
+    {"code": 1315651, "name": "PC station", "confirmed": false, "evidence": "HATTRIB 4098 'SIMATIC PC Station'; cfg yok"}
+  ],
+  "structure": {
+    "dp_master_system": {"code": 1314971, "confirmed": true, "evidence": "cfg DPSUBSYSTEM; OBJLEVEL 4; DPSUBSN-21 = cfg DP sistem no (22->1, 23->2, 6001->5980 ... 6005->5984)"},
+    "profinet_io_system": {"code": 1316787, "confirmed": false, "evidence": "OBJLEVEL 4, DPSUBSN 54/55 <-> cfg IOSUBSYSTEM 100/101 görüldü ama hiçbir cfg'de PN device yok; device ağacı doğrulanmadı"}
+  },
+  "objlevel": [
+    {"code": 5, "name": "station", "confirmed": true},
+    {"code": 4, "name": "subsystem (DP master system / PROFINET IO system)", "confirmed": true},
+    {"code": 3, "name": "rack veya DP slave head", "confirmed": true},
+    {"code": 2, "name": "modül", "confirmed": true},
+    {"code": 1, "name": "submodule (CPU DP/PN arayüzü, port, H-Sync)", "confirmed": true},
+    {"code": 0, "name": "dahili (PSEG, bus, container)", "confirmed": false}
+  ],
+  "relations": [
+    {"code": 1315827, "name": "modül/slave IM -> rack / slave head (çocuk -> üst)", "confirmed": true},
+    {"code": 1315826, "name": "rack / slave head -> modül (üst -> çocuk)", "confirmed": true},
+    {"code": 1315819, "name": "rack -> station", "confirmed": true},
+    {"code": 1315833, "name": "slave head -> DP master system", "confirmed": true},
+    {"code": 1315832, "name": "DP master system -> slave head", "confirmed": true},
+    {"code": 1315825, "name": "DP master system -> station", "confirmed": true},
+    {"code": 1315830, "name": "CPU -> submodule (H-Sync dahil); UNITID zinciri çözülmeyince yedek üst", "confirmed": true},
+    {"code": 1315831, "name": "submodule -> CPU", "confirmed": true},
+    {"code": 1315834, "name": "DP master system -> CPU DP arayüzü submodule'ü", "confirmed": false},
+    {"code": 1315839, "name": "CPU/CP -> station", "confirmed": false}
+  ],
+  "slave_objtypes": [
+    {"code": 1314988, "name": "GSD DP slave head (CEXTTYPE = GSD dosyası)", "confirmed": true, "evidence": "gerçek proje A + B: GSD dosya adı + slot/modül adı cfg ile birebir"},
+    {"code": 1315030, "name": "GSD slave arayüz nesnesi (MODULN 2), cfg'de satırı yok", "confirmed": true, "evidence": "cfg'de karşılığı yok (atlanır)"},
+    {"code": 1314995, "name": "GSD slave modülü (MODULN 4.. = cfg SLOT 1..; CEXTTYPE 'dosya\\\\modül adı', devam modülünde adsız)", "confirmed": true, "evidence": "cfg SLOT = MODULN-3, modül adı 1051/1058 tuttu"}
+  ],
+  "address_rules": {
+    "ts_adr": {"confirmed": true, "evidence": "207/207 slave, 4 cfg: S7Netze/S7NONFGX.tab node TS_ADR (adı + 01 00'dan 8 byte sonraki byte) == cfg DP adresi; node -> linkref -> lnk sayfası (rol 65) -> slave head, arayüz MODULN 2",
+               "scope": "yalnız STEP 7 V5.5 / V5.7 ailesi; ofset tutmazsa adres boş"},
+    "profinet_io_system_rel": {"codes": [1315881, 1315929, 1315876, 1315878], "confirmed": false,
+                               "evidence": "head -> PN IO system ilişkileri; cfg'de PN device yok, doğrulanmadı"}
+  },
+  "fields": {
+    "SUBSTATN": "merkezi: rack no; DP slave: slave oluşturma sırası (DP adresi DEĞİL; adres DBF'lerde bulunamadı)",
+    "MODULN": "slot (GSD slave modülünde cfg slot + 3)",
+    "SUBMODN": "subslot",
+    "DPSUBSN": "DP master system no + 21",
+    "OBJTYP": "Global/S7hMetaData.umf ObjType= -> MLFB, FW_VERSION (MLFB / FW nesne bazında DBF'te yok; CEXTTYPE sadece GSD için dolu)",
+    "HATTRIB ATTRIID 4098": "24 karaktere kısaltılmış katalog anahtarı ('~' ile biter); aynı ObjType'ta birden çok MLFB varsa eleme için",
+    "UNITID/UNITTYP": "güvenilmez: bazı projelerde mevcut nesneye işaret etmez; üst nesne HRELATI'den"
+  }
+}

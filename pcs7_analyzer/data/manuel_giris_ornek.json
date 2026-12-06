@@ -1,5 +1,5 @@
 {
-  "_aciklama": "Backup'tan okunamayan bilgiler. SIMATIC Manager -> multiproject seç -> Options -> PCS 7 License Information. Boş bırakılan alan raporda 'eksik' yazar.",
+  "_aciklama": "Backup'tan okunamayan bilgiler. SIMATIC Manager -> multiproject seç -> Options -> PCS 7 License Information; lisans key listesi ALM'den. Boş bırakılan alan raporda 'eksik' yazar. '_' ile başlayan alanlar yok sayılır; tanınmayan alan uyarı verir.",
   "per_mp": {
     "MP_ADI_1": {"as_rt_po": "", "os_po": "", "archive_tags": ""}
   },
@@ -8,5 +8,21 @@
   "archive_tags": "",
   "license_keys": "Tesisteki lisans key'leri (ALM listesi)",
   "pc_stations": ["OSC01", "OSC02"],
-  "notes": ""
+  "notes": "",
+  "existing_licenses": {
+    "_aciklama": "Mevcut lisanslar: her kalem {qty: adet, version: sürüm} veya sadece adet. Sürüm örnekleri: V8.1, V9.1, V10.0. Boş kalem yok sayılır. Kalemler: es (veya engineering), os_single, os_server, os_client, web, ph_is, maintenance, batch_server, batch_client, route_control, route_control_center, logic_matrix, logon, openpcs, as_rt_po, os_po, archive_tags, pdm_tags.",
+    "es": {"qty": "", "version": ""},
+    "os_server": {"qty": "", "version": ""},
+    "os_client": {"qty": "", "version": ""},
+    "os_single": {"qty": "", "version": ""},
+    "web": {"qty": "", "version": ""},
+    "batch_server": {"qty": "", "version": ""},
+    "batch_client": {"qty": "", "version": ""},
+    "route_control": {"qty": "", "version": ""},
+    "ph_is": {"qty": "", "version": ""},
+    "as_rt_po": {"qty": "", "version": ""},
+    "os_po": {"qty": "", "version": ""},
+    "archive_tags": {"qty": "", "version": ""},
+    "pdm_tags": {"qty": "", "version": ""}
+  }
 }

@@ -30,6 +30,9 @@ _ALWAYS_EXT = (".s7f", ".s7p", ".s7h", ".mcp", ".asc", ".sdf")
 _SCRIPT_EXT = (".bmo", ".bac", ".pas", ".act")
 _MAX_DBF = 50_000_000          # hOmSave7 / global DBF'leri küçüktür; büyük olanlar sadece SUBBLK / SYMLIST
 _MAX_TEXT = 50_000_000
+_MAX_NETZE = 64_000_000        # S7Netze/S7NONFGX.tab / .lnk / .id
+_MAX_UMF = 16_000_000         # Global/S7hMetaData.umf (HW katalog)
+_MAX_TRANSFERLOG = 50_000_000  # OS compile TransferLog zip'i (PO okuma)
 
 
 def needed(rel: str, size: int) -> bool:
@@ -47,16 +50,31 @@ def needed(rel: str, size: int) -> bool:
         if re.match(r"^xr\d+\.(dbf|dbt)$", name):
             return False
         return bool(re.match(r"^(ct|bs)\d+\.dbf$|^(ct|bs|xr)l\d+\.dbf$", name)) or size <= _MAX_DBF
+    if "/s7netze/" in f"/{low}" and name in ("s7nonfgx.tab", "s7nonfgx.lnk", "s7nonfgx.id"):
+        return size <= _MAX_NETZE                     # NetPro nesne deposu (DP adresi): parsers.netze
+    if name == "s7hmetadata.umf" and "/global/" in f"/{low}":
+        return size <= _MAX_UMF                       # HW katalog (ObjType -> MLFB / FW): parsers.hwtree
     if name.endswith(".dbf"):
         return size <= _MAX_DBF
     if name.endswith(".dbt") and "/homsave7/" in f"/{low}":
         return size <= _MAX_DBF
     if name.endswith(".cfg") and not in_wincc:
         return size <= _MAX_TEXT                      # HW Config export (discovery başlığa bakar)
+    if name.endswith((".csv", ".txt")) and not in_wincc:
+        from .parsers import alm_keys, installed_sw
+        if installed_sw.is_name(low) or alm_keys.is_name(low):
+            return size <= _MAX_TEXT                  # Installed Software / ALM license keys export'u (içerik okunur)
     if name.endswith(".txt") and not in_wincc:
         return size <= _MAX_TEXT                      # Configuration Studio export olabilir
     if name == "chartlst" and "/sfcrtbase/" in f"/{low}":
         return True
+    # PO (performans/lisans) okuma girdileri: Info.LicCount, WinCC TRANSFER.LOG, OS compile TransferLog zip'i
+    if in_wincc and name in ("info.liccount", "transfer.log"):
+        return size <= _MAX_TEXT
+    if "/protocols/os_compiling/" in f"/{low}" and name.endswith("_transferlog.zip"):
+        return size <= _MAX_TRANSFERLOG               # iç zip: analiz içini açar; paket düz liste olduğu için üyeleri de ayrıca girer
+    if "_transferlog.zip/" in low and name in ("transfer.log", "info.liccount"):
+        return size <= _MAX_TEXT                      # TransferLog zip'inin içi (paketten sonra iç zip açılmaz)
     from .parsers.diag import is_diag_file
     kind = is_diag_file(rel.replace(NESTED_SEP, "/"))
     if kind in ("sql_errorlog", "wincc_log") or (kind == "eventlog_csv" and not in_wincc):

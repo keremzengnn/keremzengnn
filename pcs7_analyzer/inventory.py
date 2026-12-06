@@ -63,6 +63,10 @@ class Inventory:
     projects_meta: list = field(default_factory=list)    # [(ad, proje klasörü, en yeni dosya tarihi)]
     hw_stations: list = field(default_factory=list)      # HW export: [dict(name, rel, f_capable, pdm, used_s7, items)]
     hw_scan: list = field(default_factory=list)          # ham tarama: [(proje klasörü, rel, yöntem, mlfb, fw, adet)]
+    hw_tree: list = field(default_factory=list)          # hOmSave7 ağacı düğümleri (HW export yok, doğrulanmış station'lar)
+    hw_tree_stations: list = field(default_factory=list)  # hw_view.TreeStation (kabul edilenler)
+    sw_installed: object = None                          # parsers.installed_sw.InstalledSoftware (export backup'ta varsa)
+    alm_keys: object = None                              # parsers.alm_keys.AlmKeys (export backup'ta varsa)
     os_rows: list = field(default_factory=list)          # [(OsProjectInfo, rol, yer)]
     symbol_sheets: list = field(default_factory=list)    # semboller.xlsx (envantere girmez)
     os_sigs: dict = field(default_factory=dict)          # {OS proje path: client_signature} (sadece client)
@@ -173,18 +177,50 @@ def _hw_exports(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
                                 "used_s7": cfg["used_s7_versions"], "items": items})
 
 
+def _hw_tree(src: Source, pdirs: list[str], inv: Inventory) -> None:
+    """HW export'u olmayan projeler için hOmSave7 ağacı (parsers.hwtree); yeterince doğrulanan station'lar inv.hw_tree'ye girer."""
+    from . import hw_view
+    from .parsers.hwtree import build_hw_tree
+    from .unknown import UnknownRecorder
+    exported = {_norm_name(s["name"]) for s in inv.hw_stations}
+    rest = sorted({p for p in pdirs if _norm_name(Path(p).name) not in exported})
+    if not rest:
+        return
+    try:
+        nodes = build_hw_tree(src, UnknownRecorder(), rest)
+    except Exception as e:  # noqa: BLE001 - ağaç hatası ham taramayı durdurmaz
+        inv.warnings.append(f"HW ağacı kurulamadı: {type(e).__name__}: {e}")
+        return
+    for ts in hw_view.tree_stations(nodes):
+        if hw_view.accepted(ts):
+            inv.hw_tree_stations.append(ts)
+            inv.hw_tree += ts.nodes
+
+
 def _hw_internal(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     """Export olmadan backup içinden HW: .s7h (MLFB + ardışık FW) ve hOmSave7 DBF'lerindeki MLFB'ler (ham tarama)."""
     pdirs = _proj_dirs(d)
+    _hw_tree(src, pdirs, inv)
+    tree_proj = {t.project for t in inv.hw_tree_stations}
+    seen: dict = defaultdict(list)             # proje -> okunan .s7h içerikleri (özdeş kopya ikinci kez sayılmaz)
     for rel in d.s7h_files:
+        proj = owner_project(rel.rsplit("/", 1)[0], pdirs)
+        if proj in tree_proj:
+            continue                           # station ağaçtan okundu: aynı modüller ikinci kez sayılmaz
         try:
-            for (mlfb, fw), n in sorted(scan_s7h(src.materialize(rel)).items()):
-                inv.hw_scan.append((owner_project(rel.rsplit("/", 1)[0], pdirs), rel, SRC_S7H, mlfb, fw, n))
+            one = scan_s7h(src.materialize(rel))
+            if any(one == c for c in seen[proj]):
+                continue
+            seen[proj].append(one)
+            for (mlfb, fw), n in sorted(one.items()):
+                inv.hw_scan.append((proj, rel, SRC_S7H, mlfb, fw, n))
         except Exception as e:  # noqa: BLE001
             inv.warnings.append(f"{rel}: okunamadı ({e})")
     for e in src.entries:
         low = e.rel.lower()
         if "/homsave7/" not in "/" + low or not low.endswith(".dbf"):
+            continue
+        if owner_project(e.parent, pdirs) in tree_proj:
             continue
         try:
             table = dbfread.DBF(str(src.materialize_with_memo(e.rel)), encoding="latin1", char_decode_errors="ignore",
@@ -233,12 +269,24 @@ def _hardware(inv: Inventory) -> None:
     if missing:
         inv.add_confirm("Hardware", f"{len(missing)} projede HW Config export'u (.cfg) yok ({_short_list(sorted(missing), 8)}): "
                         "CPU / CP / modül listesi için SIMATIC Manager'da HW Config > Station > Export ile .cfg alın", "HW Config")
-    elif not inv.hw_stations:
+    elif not inv.hw_stations and not inv.hw_tree_stations:
         inv.add_confirm("Hardware", "HW Config export'u (.cfg) yok: CPU / CP / modül listesi için SIMATIC Manager'da "
                         "HW Config > Station > Export ile .cfg alın", "HW Config")
     sh.note = ((f"Kaynak: HW Config export (.cfg): {_short_list(sorted(set(exp_files)), 8)}. " if exp_files else "")
                + "Aynı isimli projenin eski kopyaları hariç.")
     inv.sheets.append(sh)
+    tree_sts = [t for t in inv.hw_tree_stations if t.project not in stale]
+    if tree_sts:
+        from . import hw_view
+        tsh = Sheet("Hardware" if not sh.rows else "HW ağacı", list(hw_view.HW_TREE_HEADERS),
+                    hw_view.hw_tree_rows([n for t in tree_sts for n in t.nodes]),
+                    note="HW backup içindeki hOmSave7 verisinden okundu (station | rack | slot sırası; ET 200M = IM 153-x head + "
+                         "altındaki modüller 'Dağıtık I/O' grubunda). Aynı isimli projenin eski kopyaları hariç.")
+        if not sh.rows:
+            inv.sheets.remove(sh)
+        inv.sheets.append(tsh)
+        for line in hw_view.confirm_lines(tree_sts):
+            inv.add_confirm("Hardware", line, "hOmSave7")
 
 
 def _scan_by_project(inv: Inventory, stale: set) -> dict:
@@ -958,6 +1006,83 @@ def _os_state_rows(inv: Inventory, stale: set) -> list[list]:
     return rows
 
 
+def _software(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
+    """Installed Software + ALM license keys export'ları (backup içinde varsa). Anahtar / seri değerleri okunmaz."""
+    from .parsers import alm_keys, installed_sw
+    files = []
+    for rel in getattr(d, "installed_sw_files", []):
+        try:
+            files.append((rel, src.read_bytes(rel)))
+        except Exception as e:  # noqa: BLE001
+            inv.warnings.append(f"{rel}: okunamadı ({type(e).__name__})")
+    if files:
+        sw = installed_sw.parse_many(files)
+        if sw.items:
+            inv.sw_installed = sw
+    keys = None
+    for rel in getattr(d, "alm_key_files", []):
+        try:
+            one = alm_keys.parse(src.read_bytes(rel), rel)
+        except Exception as e:  # noqa: BLE001
+            inv.warnings.append(f"{rel}: okunamadı ({type(e).__name__})")
+            continue
+        if keys is None:
+            keys = one
+        else:
+            keys.extend(one)
+    if keys is not None:
+        inv.alm_keys = keys
+
+
+def _installed_rows(inv: Inventory, rows: list[list]) -> None:
+    """'Mevcut durum' yazılım satırları: kurulu STEP 7 / CFC / SFC / WinCC / PCS 7 (Installed Software export'u, PC-1 / PC-2
+    etiketli), ALM lisans özeti (alan sınıfları; anahtar / seri değeri yok). Export yoksa tek teyit maddesi."""
+    sw, alm = inv.sw_installed, inv.alm_keys
+    if sw is not None:
+        src_txt = "Installed Software export'u"
+        multi = len(sw.hosts) > 1
+        pv = sw.pcs7_version()
+        for i, r in enumerate(rows):
+            if r[0] == "Yazılım" and r[1] == "PCS 7":
+                if pv:
+                    rows[i] = ["Yazılım", "PCS 7", pv[1], src_txt]
+                break
+        else:
+            if pv:
+                rows.append(["Yazılım", "PCS 7", pv[1], src_txt])
+        if pv is None:
+            inv.add_confirm("PCS 7 versiyonu", "Installed Software export'unda PCS 7 çekirdek paketlerinin sürümü tek değere inmedi: "
+                            "PCS 7 sürümünü SIMATIC Manager proje özelliklerinden teyit et", "Installed Software")
+        for cat, title in (("step7", "STEP 7"), ("cfc", "CFC"), ("sfc", "SFC")):
+            by: dict = defaultdict(list)
+            for it in sw.of(cat):
+                by[it.label].append(it.host)
+            if by:
+                if cat == "step7":        # export'tan kurulu STEP 7 varsa 'tespit edilemedi' satırı kalkar
+                    rows[:] = [r for r in rows if not (r[0] == "Yazılım" and r[1] == "STEP 7"
+                                                       and str(r[2]).startswith("tespit edilemedi"))]
+                rows.append(["Yazılım", f"{title} (kurulu)", "; ".join(f"{lbl} ({', '.join(h)})" if multi else lbl
+                                                                 for lbl, h in sorted(by.items())), src_txt])
+        wv: dict = defaultdict(list)
+        for h, lbl in sw.wincc_versions().items():
+            wv[lbl].append(h)
+        if wv:
+            rows.append(["Yazılım", "WinCC (kurulu)", "; ".join(f"{lbl} ({', '.join(h)})" if multi else lbl
+                                                               for lbl, h in sorted(wv.items())), src_txt])
+        if multi:
+            rows.append(["Yazılım", "Kurulu yazılım PC'leri",
+                         ", ".join(f"{h}: {r}" for h, r in sw.roles().items()), src_txt])
+    if alm is not None:
+        n_map = sum(1 for k in alm if k.key)
+        rows.append(["Lisans", "ALM License keys", f"{len(alm)} kayıt, {n_map} kalem eşlendi; anahtar / seri değeri okunmadı "
+                     f"(alanlar: {', '.join(c for _, c in alm.field_classes() if not c.startswith('GİZLİ'))})",
+                     "ALM License keys export'u"])
+    missing = [n for n, v in (("Installed Software export'u", sw), ("ALM License keys export'u", alm)) if v is None]
+    if missing:
+        inv.add_confirm("Yazılım / lisans", " / ".join(f"{n} verilmedi" for n in missing)
+                        + ": kurulu STEP 7 / CFC / SFC / WinCC / PCS 7 sürümü ve mevcut lisanslar müşteriden istenmeli", "Mevcut durum")
+
+
 def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     """Tek bakışta mevcut durum (≤ ~30 satır): genel, yazılım, library, hardware (station başına 1 satır), OS, not."""
     from .analyze import STEP7_TO_PCS7, WINCC_TO_PCS7, author_version
@@ -976,7 +1101,8 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     rows.append(["Genel", "Proje yapısı",
                  f"Multiproject: {', '.join(Path(m).stem for m in d.multiprojects) or '-'}; {len(d.projects)} proje, "
                  f"{len(d.block_folders)} block klasörü ({n_empty} boş), {len(d.os_projects)} OS projesi, "
-                 f"{len(d.cfg_exports)} HW Config export", "*.s7f / *.s7p"])
+                 + (f"{len(d.cfg_exports)} HW Config export" if d.cfg_exports or not inv.hw_tree_stations
+                    else f"HW backup'tan okundu ({len(inv.hw_tree_stations)} station)"), "*.s7f / *.s7p"])
 
     # 1) Yazılım: PCS 7 / STEP 7 / WinCC — her biri tek satır
     s7: dict = defaultdict(list)
@@ -1016,9 +1142,10 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     else:
         rows.append(["Yazılım", "PCS 7", "tespit edilemedi", "-"])
     rows.append(["Yazılım", "STEP 7", "; ".join(f"{k} — {', '.join(sorted(v))}" for k, v in sorted(s7.items()))
-                 or "tespit edilemedi (HW Config export yok)", "HW Config export (USED_S7_VERSIONS)" if s7 else "-"])
+                 or ("tespit edilemedi" if inv.hw_tree_stations else "tespit edilemedi (HW Config export yok)"), "HW Config export (USED_S7_VERSIONS)" if s7 else "-"])
     if wincc_vals:
         rows.append(["Yazılım", "WinCC", "; ".join(wincc_vals), wincc_src])
+    _installed_rows(inv, rows)
 
     # 2) Library'ler (block header author'larından), eski kopyalar hariç
     libs: dict = defaultdict(lambda: defaultdict(lambda: [0, set()]))
@@ -1065,7 +1192,9 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     for st in sorted(inv.hw_stations, key=lambda s: s["name"].lower()):
         extra = (["F-capable"] if st["f_capable"] else []) + (["PDM kullanımı var"] if st["pdm"] else [])
         rows.append(["Hardware", st["name"], _hw_line(st["items"], extra), f"HW export ({Path(st['rel']).name})"])
-    if not inv.hw_stations:      # export'u olmayan proje: backup içi HW dosyaları tablo yapılmaz (teyit: _hardware)
+    for ts in sorted((t for t in inv.hw_tree_stations if t.project not in stale), key=lambda t: t.name.lower()):
+        rows.append(["Hardware", ts.name, ts.line, "backup içi hOmSave7 (HOBJECT1 / HRELATI1, S7hMetaData.umf)"])
+    if not inv.hw_stations and not inv.hw_tree_stations:   # export'u olmayan proje: ham HW dosyaları tablo yapılmaz (teyit: _hardware)
         rows.append(["Hardware", "-", "HW Config export yok", "-"])
 
     # 4) OS: proje başına tek satır
@@ -1117,6 +1246,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     stage("Symbol table", _symbols, src, d, inv, fb_sets)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
+    stage("Kurulu yazılım / lisans export'ları", _software, src, d, inv)
     stage("Hardware", _hardware, inv)
     log("Yapı tanısı...")
     inv.diagnostics = stage("Yapı tanısı", diagnostics, src) or ""

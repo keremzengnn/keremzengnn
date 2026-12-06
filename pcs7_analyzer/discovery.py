@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .parsers import alm_keys, installed_sw
 from .parsers.wincc_export import looks_like_export
 from .source import Entry, Source, open_source
 
@@ -118,6 +119,8 @@ class DiscoveryResult:
     os_projects: list[OsProjectInfo] = field(default_factory=list)
     archives: list[str] = field(default_factory=list)
     wincc_exports: list[str] = field(default_factory=list)     # Configuration Studio tag/alarm export'ları (.txt)
+    installed_sw_files: list[str] = field(default_factory=list)   # SIMATIC Installed Software Information export'u (.csv)
+    alm_key_files: list[str] = field(default_factory=list)        # ALM 'License keys' export'u (.csv)
     warnings: list[str] = field(default_factory=list)
     markers: dict = field(default_factory=dict)     # "ne var / ne yok": {işaret: dosya sayısı}, ör. pdl, mdf, s7asrcom
     n_files: int = 0
@@ -227,6 +230,14 @@ def discover_source(src: Source) -> DiscoveryResult:
         res.n_files += 1
         res.total_bytes += e.size
         low = e.name.lower()
+        if e.size > 32 and "/wincproj/" not in f"/{e.rel.lower()}" and low.endswith((".csv", ".txt")):
+            # ad kalıbı + başlık imzası (ikisi birden): Installed Software / ALM license keys
+            if installed_sw.is_name(e.rel) and installed_sw.looks_like(head(e.rel, 4096)):
+                res.installed_sw_files.append(e.rel)
+                continue
+            if alm_keys.is_name(e.rel) and alm_keys.looks_like(head(e.rel, 4096)):
+                res.alm_key_files.append(e.rel)
+                continue
         if low.endswith(".s7f"):
             res.multiprojects.append(e.rel)
         elif low.endswith(".s7p"):
@@ -355,6 +366,8 @@ def render_markdown(r: DiscoveryResult) -> str:
     lst("Symbol table (SYMLIST.DBF)", r.symbol_tables)
     lst("Symbol export (.asc/.sdf)", r.symbol_exports)
     lst("WinCC Configuration Studio export (.txt)", r.wincc_exports)
+    lst("Installed Software export (.csv)", r.installed_sw_files)
+    lst("ALM license keys export (.csv)", r.alm_key_files)
     out.append(f"## WinCC OS projeleri ({len(r.os_projects)})")
     if r.os_projects:
         out += ["| Klasör | Proje | WinCC build | Dosya | Custom picture | @pdl | .bmo | .bac | .pas | En yeni |",

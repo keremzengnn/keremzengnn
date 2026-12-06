@@ -141,7 +141,7 @@ def summary_lines(out_dir: Path) -> list[str]:
         cpu_txt = ", ".join(f"{k} ×{n}" if n > 1 else k for k, n in cpus.most_common()) or "CPU tespit edilemedi"
         lines.append(f"AS: {len(hw)} station / proje — {cpu_txt}" if hw else "AS: HW bilgisi bulunamadı")
     elif rep or inv:
-        lines.append("AS: HW bilgisi bulunamadı (HW Config export yok)")
+        lines.append("AS: HW bilgisi bulunamadı")
 
     # 3) OS projeleri
     roles = Counter()

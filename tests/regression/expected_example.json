@@ -1,5 +1,6 @@
 {
   "_comment": "Şablon. Gerçek değerlerle expected_local.json olarak kopyala (repoya girmez). path: backup köküne göre block klasörü.",
+  "po_estimate": {"os_po": 0, "as_po_exact": 0, "as_po_upper": 0},
   "block_folders": [
     {
       "id": "AS_X",
