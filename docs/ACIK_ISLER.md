@@ -1,7 +1,29 @@
 # Açık işler (tek liste)
 
-Güncelleme: 2026-12-06 (HW/envanter geri bildirim turu + doküman kuralları + FAZ 2 başlangıcı sonrası; son commit `119f447`). Bakım: `pcs7-organizer` agent'ı. Yapılınca satır silinmez, "Kapandı" bölümüne taşınır.
+Güncelleme: 2026-12-07 (durum analizi eklendi; HEAD `93b3f0e`, CI kırmızı, bkz. "Durum analizi"). Bakım: `pcs7-organizer` agent'ı. Yapılınca satır silinmez, "Kapandı" bölümüne taşınır.
 Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum: önce `docs/HANDOFF.md`, sonra bu dosya.
+
+## Durum analizi (2026-12-07, organizer; kod değişmedi)
+**Gerçek durum:** HEAD `93b3f0e` (bu dosyadaki "son commit 119f447" eski). Sürüm 1.0.0 (`__init__` = pyproject = CHANGELOG ilk başlık); `v1.0.0` tag'i YOK; CHANGELOG'da 1.0.0 sonrası iş (HW ağacı, PO, lisans, NetPro, doküman kuralları, offer/) yazılmamış. exe klasörü (D:\...\PCS7Analyzer_exe) bu ortamdan görülemez: bilinmiyor.
+**CI kırmızı:** `119f447`'den sonraki 5 commit'in hepsi `failure` (son: `93b3f0e`). Kök neden: `offer/catalog.py` `.gitignore`'daki `*catalog*` yüzünden hiç commit edilmedi; HEAD'de `tests/test_pricing.py` `from . import catalog` ile toplama hatası veriyor (temiz checkout'ta doğrulandı). Çalışma ağacı çözümü (commit'siz): `offer/mlfb_lookup.py` (untracked) + `data/license_items_V10.0.csv` (untracked) + `pricing.py`/`offer/*` değişiklikleri + `tools/teklif_degerlendir.py` (untracked) + iki eski CSV silinmiş. Çalışma ağacında test: 886 geçti, 1 kaldı (`test_pricing.py::test_full_mode_os_server_catalog`, `_no_standby` sonrası beklenmeyen MLFB). Yani: commit edilebilir durumda değil; önce o test düzelir, sonra tek commit.
+**Hedef maddeleri (CLAUDE.md 1-9, FAZ 2, anket):**
+| Madde | Durum | Neden | Veri |
+|---|---|---|---|
+| 1 Proje kimliği | TAMAM | multiproject/proje/versiyon + kaynak dosya | gerçek (3+ proje turu) |
+| 2 AS envanteri | TAMAM (kısmen gerçek) | HW ağacı hOmSave7 + cfg + .s7h; PN/PC station/standart S7-400 örneği yok | gerçek (test projesi + 3 cfg) |
+| 3 HW uyumluluk | TAMAM | Released V10.0 SP2 + V9.1 düşenler; V9.0/9.0SP1/9.1SP2 geçmişi yok | gerçek HW ile, liste sentetik değil |
+| 4 Block klasörleri | TAMAM | subblk, kategori, instance | gerçek (A/B/C) |
+| 5 Riskli içerik | TAMAM | checks.py 63 kontrol, `func=None` yok; safety/standart OB ayrımı ve Drive ES kalıbı kaynaksız | gerçek+sentetik |
+| 6 Block ↔ AS eşleme | KISMİ | ID zinciri bir projede 15/15; H yedek CPU RELID 1315839 maskeli tanıdan gözlem | gerçek (kısmi) |
+| 7 OS yapısı | KISMİ | rol SETTINGS.OM + ad; OPC/IE bağlantı tipleri sadece sentetik; .mdf okuyucu deneysel | karışık |
+| 8 Tutarlılık | TAMAM (mantık) | ES↔server, client grupları, compare; Duplicator yapısı bilinmiyor | büyük ölçüde sentetik |
+| 9 Özet/açık konular | TAMAM | Teyit edilecek noktalar, veri kalitesi, yeterlilik | gerçek |
+| FAZ 2 teklif Excel'i | KISMİ | kural + şablon doldurma var; rapor hizalaması yapıldı (`eb04077`); gerçek teklifle `offer_eval` hiç koşmadı; CI kırık | sentetik |
+| Ekip anketi (COMM_HIDDEN, PROJ_STANDARD, setup/add-on) | KISMİ | kodlandı; Drive ES, plant hierarchy, safety/standart OB, Safety Matrix proje tespiti YOK | sentetik |
+| PO (AS RT / OS) | TAMAM, 2. teyit bekliyor | MELDOM kuralı bir projede License Information ile birebir; 1 projede 1059/1060 farkı nedensiz | gerçek (2 proje) |
+**Gerçek backup ile teyitsiz kritik varsayımlar (önem sırası):** (1) NetPro subnet tip 0x145101 + ART/TYPE kodları; (2) WinCC bağlantı tipleri (OPC / Industrial Ethernet) + `.mdf` Tag Management tablo/sayfa okuyucusu (`wincc_mdf`, SQL ile test yok); (3) `RELID 1315839` H yedek CPU-station; (4) `report.unique_stations` çift AS kök nedeni; (5) SETTINGS.OM ProjectType rol alanı; (6) COMM_HIDDEN; (7) "3 hane = V10.0" author çıkarımı; (8) DBT dBASE III/IV; (9) .bmo/.bac/.pas düz metin varsayımı (`wincc_scripts`, yeni, ilk gerçek turda bakılmadı) ve PDL yapı prob'u; (10) XUTILS OPTYPE, WinCC diagnose, Duplicator yapısı, `LOCALID` (HW bağlantı tablosu, yalnız sentetik yazıcıda).
+**Doküman tutarsızlıkları:** CLAUDE.md "Teklif Excel'i" ve HANDOFF §3 `offer/catalog` yazıyor, gerçek ad `mlfb_lookup` (`catalog` adı .gitignore ile çakıştı). HANDOFF veri listesinde `teklif_kalemleri_V10.0.csv`, `full_licenses_V10.0.csv` var; çalışma ağacında `license_items_V10.0.csv`'ye taşındı. HANDOFF "~726 test / ~444 test" eski (şimdi 889 test). HANDOFF/ACIK_ISLER "son commit 119f447" eski. CLAUDE.md "excel_report 8 sayfa" ve tablo adları sonradan genişlemiş olabilir (kontrol edilmedi). `git status --ignored pcs7_analyzer tests tools`: yalnız `__pycache__` ignore, kaynak dosya ignore edilmemiş; fakat 3 kaynak/veri dosyası untracked (yukarıda).
+**Önerilen sonraki 5 iş (değer/efor):** (1) kalan 1 testi düzelt, tek commit + push, CI yeşil (efor düşük, değer çok yüksek: 5 commit'tir CI kırık) · (2) `v1.0.0` tag + CHANGELOG 1.1.0 girdisi + exe'yi D:\ klasörüne koyma (düşük/yüksek) · (3) kullanıcıyla `offer_eval` yerel koşusu, kapsama yüzdesi (orta/yüksek) · (4) taze yapi_tanisi/blockmap_tanisi/log turu: NetPro, WinCC bağlantı, script, RELID teyidi (kullanıcı eforu düşük, değer yüksek) · (5) TCiR eşik kararı (kullanıcı, 1 satır) + HANDOFF/CLAUDE.md eski adların düzeltilmesi (düşük/orta).
 
 ## Senden bekleyen (kullanıcı)
 - **Yerel çalıştırma:** Son geri bildirim turundaki müşteri backup'ı ile `offer_eval` (teklif taslağı kapsama ölçümü, yerelde; çıktı repoya girmez).

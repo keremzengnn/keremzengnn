@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from . import catalog
+from . import mlfb_lookup as catalog
 from .xlsxread import norm, read_cells
 
 TYPES = ["upgrade lisans paketi", "tam lisans", "PO paketi", "opsiyon yazılım", "REDCONNECT-CP", "IPC-server", "network",

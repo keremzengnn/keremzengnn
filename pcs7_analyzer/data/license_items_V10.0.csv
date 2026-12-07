@@ -1,0 +1,196 @@
+urun,kategori,tip,from_version,to_version,teslim,mlfb,katalog_sayfa,kaynak,anahtar
+"PCS 7 ES Single Station V10.0 (250 AS/OS RT PO, media package ile)",Engineering,tam,,V10.0,goods,6ES7651-5AA78-0YA0,3/13,"Katalog ST PCS 7 (2024), s. 3/13",es_single
+"PCS 7 ES Single Station V10.0 (250 AS/OS RT PO, media package ile)",Engineering,tam,,V10.0,online,6ES7651-5AA78-0YH0,3/13,"Katalog ST PCS 7 (2024), s. 3/13",es_single
+"PCS 7 ES Single Station V10.0 (250 AS/OS RT PO, media package ile)",Engineering,tam,,V10.0,ASIA,6ES7651-5AA78-0CA0,3/13,"Katalog ST PCS 7 (2024), s. 3/13",es_single
+"PCS 7 ES Single Station V10.0 (250 AS/OS RT PO, media package ile)",Engineering,tam,,V10.0,SN ASIA,6ES7651-5AA78-6CA0,3/13,"Katalog ST PCS 7 (2024), s. 3/13",es_single
+"PCS 7 AS/OS Engineering V10.0 (floating, media package ile)",Engineering,tam,,V10.0,goods,6ES7658-5AX78-0YA5,3/13,"Katalog ST PCS 7 (2024), s. 3/13",as_os_engineering
+"PCS 7 AS/OS Engineering V10.0 (floating, media package ile)",Engineering,tam,,V10.0,online,6ES7658-5AX78-0YH5,3/13,"Katalog ST PCS 7 (2024), s. 3/13",as_os_engineering
+"PCS 7 AS/OS Engineering V10.0 (floating, media package ile)",Engineering,tam,,V10.0,ASIA,6ES7658-5AX78-0CA5,3/13,"Katalog ST PCS 7 (2024), s. 3/13",as_os_engineering
+"PCS 7 AS Engineering V10.0 (floating, media package yok)",Engineering,tam,,V10.0,goods,6ES7658-1AX78-0YB5,3/13,"Katalog ST PCS 7 (2024), s. 3/13",as_engineering
+"PCS 7 AS Engineering V10.0 (floating, media package yok)",Engineering,tam,,V10.0,online,6ES7658-1AX78-0YH5,3/13,"Katalog ST PCS 7 (2024), s. 3/13",as_engineering
+SIMATIC Version Cross Manager V10.0,Engineering,tam,,V10.0,goods,6ES7658-1CX78-2YA5,3/16,"Katalog ST PCS 7 (2024), s. 3/16",
+SIMATIC Version Cross Manager V10.0,Engineering,tam,,V10.0,online,6ES7658-1CX78-2YH5,3/16,"Katalog ST PCS 7 (2024), s. 3/16",
+SIMATIC Version Cross Manager upgrade V9.0 -> V10.0,Engineering,upgrade,V9.0,V10.0,goods,6ES7658-1CX78-2YE5,3/16,"Katalog ST PCS 7 (2024), s. 3/16",
+SIMATIC Version Cross Manager upgrade V9.0 -> V10.0,Engineering,upgrade,V9.0,V10.0,online,6ES7658-1CX78-2YK5,3/16,"Katalog ST PCS 7 (2024), s. 3/16",
+SIMATIC Version Trail V10.0,Engineering,tam,,V10.0,goods,6ES7658-1FX78-2YA5,3/17,"Katalog ST PCS 7 (2024), s. 3/17",
+SIMATIC Version Trail V10.0,Engineering,tam,,V10.0,online,6ES7658-1FX78-2YH5,3/17,"Katalog ST PCS 7 (2024), s. 3/17",
+SIMATIC Version Trail upgrade V9.0 -> V10.0,Engineering,upgrade,V9.0,V10.0,goods,6ES7658-1FX78-2YE5,3/17,"Katalog ST PCS 7 (2024), s. 3/17",
+SIMATIC Version Trail upgrade V9.0 -> V10.0,Engineering,upgrade,V9.0,V10.0,online,6ES7658-1FX78-2YK5,3/17,"Katalog ST PCS 7 (2024), s. 3/17",
+PCS 7 Import/Export Assistant V10.0,Engineering,tam,,V10.0,goods,6ES7658-1DX78-2YB5,3/18,"Katalog ST PCS 7 (2024), s. 3/18",
+PCS 7 Import/Export Assistant V10.0,Engineering,tam,,V10.0,online,6ES7658-1DX78-2YH5,3/18,"Katalog ST PCS 7 (2024), s. 3/18",
+PCS 7 Management Console V10.0,diğer,tam,,V10.0,goods,6ES7658-5BX78-2YB5,2/5,"Katalog ST PCS 7 (2024), s. 2/5",
+PCS 7 Management Console V10.0,diğer,tam,,V10.0,online,6ES7658-5BX78-2YH5,2/5,"Katalog ST PCS 7 (2024), s. 2/5",
+"PCS 7 OS software Single Station V10.0 (100 OS RT PO, media package ile)",OS Single,tam,,V10.0,goods,6ES7658-2AA78-0YA0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_single
+"PCS 7 OS software Single Station V10.0 (100 OS RT PO, media package ile)",OS Single,tam,,V10.0,online,6ES7658-2AA78-0YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_single
+"PCS 7 OS software Single Station V10.0 (100 OS RT PO, media package ile)",OS Single,tam,,V10.0,ASIA,6ES7658-2AA78-0CA0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_single
+"PCS 7 OS software Single Station V10.0 (100 OS RT PO, media package ile)",OS Single,tam,,V10.0,SN ASIA,6ES7658-2AA78-6CA0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_single
+"PCS 7 OS software Server V10.0 (100 OS RT PO, media package ile)",OS Server,tam,,V10.0,goods,6ES7658-2BA78-0YA0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_server
+"PCS 7 OS software Server V10.0 (100 OS RT PO, media package ile)",OS Server,tam,,V10.0,online,6ES7658-2BA78-0YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_server
+"PCS 7 OS software Server V10.0 (100 OS RT PO, media package ile)",OS Server,tam,,V10.0,ASIA,6ES7658-2BA78-0CA0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_server
+"PCS 7 OS software Server V10.0 (100 OS RT PO, media package ile)",OS Server,tam,,V10.0,SN ASIA,6ES7658-2BA78-6CA0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",os_server
+"PCS 7 OS Software Client V10.0 (floating, media package yok)",OS Client,tam,,V10.0,goods,6ES7658-2CX78-0YB5,5/10,"Katalog ST PCS 7 (2024), s. 5/10",os_client
+"PCS 7 OS Software Client V10.0 (floating, media package yok)",OS Client,tam,,V10.0,online,6ES7658-2CX78-0YH5,5/10,"Katalog ST PCS 7 (2024), s. 5/10",os_client
+"PCS 7 OS Software Client V10.0 (floating, media package yok)",OS Client,tam,,V10.0,ASIA,6ES7658-2CX78-0CB5,5/10,"Katalog ST PCS 7 (2024), s. 5/10",os_client
+PCS 7 OS Software ConversionPack Single Station to Server V10.0,OS Server,paket,,V10.0,goods,6ES7658-2BA78-0YD0,5/10,"Katalog ST PCS 7 (2024), s. 5/10",
+PCS 7 OS Software ConversionPack Single Station to Server V10.0,OS Server,paket,,V10.0,online,6ES7658-2BA78-0YJ0,5/10,"Katalog ST PCS 7 (2024), s. 5/10",
+"PCS 7 OS Software Server Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,goods,6ES7652-3BA78-2YA0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_server_redundancy
+"PCS 7 OS Software Server Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,online,6ES7652-3BA78-2YH0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_server_redundancy
+"PCS 7 OS Software Server Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,ASIA,6ES7652-3BA78-2CA0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_server_redundancy
+"PCS 7 OS Software Server Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,SN ASIA,6ES7652-3BA78-6CA0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_server_redundancy
+"PCS 7 OS Software Single Station Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,goods,6ES7652-3AA78-2YA0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_ss_redundancy
+"PCS 7 OS Software Single Station Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,online,6ES7652-3AA78-2YH0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_ss_redundancy
+"PCS 7 OS Software Single Station Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,ASIA,6ES7652-3AA78-2CA0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_ss_redundancy
+"PCS 7 OS Software Single Station Redundancy V10.0 (100 OS RT PO, 2 kurulum, media package ile)",OS Server Redundancy,tam,,V10.0,SN ASIA,6ES7652-3AA78-6CA0,5/16,"Katalog ST PCS 7 (2024), s. 5/16",os_ss_redundancy
+PCS 7 OS Software ConversionPack 2x Server to Server Redundancy V10.0,OS Server Redundancy,paket,,V10.0,goods,6ES7652-3BA78-2YD0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",
+PCS 7 OS Software ConversionPack 2x Server to Server Redundancy V10.0,OS Server Redundancy,paket,,V10.0,online,6ES7652-3BA78-2YJ0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",
+PCS 7 OS Software ConversionPack 2x Single Station to Single Station Redundancy V10.0,OS Server Redundancy,paket,,V10.0,goods,6ES7652-3AA78-2YD0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",
+PCS 7 OS Software ConversionPack 2x Single Station to Single Station Redundancy V10.0,OS Server Redundancy,paket,,V10.0,online,6ES7652-3AA78-2YJ0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",
+PCS 7 OS Software ConversionPack Single Station Redundancy to Server Redundancy V10.0,OS Server Redundancy,paket,,V10.0,goods,6ES7652-3BA78-2YC0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",
+PCS 7 OS Software ConversionPack Single Station Redundancy to Server Redundancy V10.0,OS Server Redundancy,paket,,V10.0,online,6ES7652-3BA78-1YJ0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",
+"PCS 7 SFC Visualization V10.0 (floating, media package yok)",SFC Visualization,tam,,V10.0,goods,6ES7652-0XD78-2YB5,5/11,"Katalog ST PCS 7 (2024), s. 5/11",sfc_visu
+"PCS 7 SFC Visualization V10.0 (floating, media package yok)",SFC Visualization,tam,,V10.0,online,6ES7652-0XD78-2YH5,5/11,"Katalog ST PCS 7 (2024), s. 5/11",sfc_visu
+PCS 7 OS Runtime License 100 PO,OS RT PO,runtime PO,,V10.0,goods,6ES7658-2XA00-0XB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po100
+PCS 7 OS Runtime License 100 PO,OS RT PO,runtime PO,,V10.0,online,6ES7658-2XA00-0XH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po100
+PCS 7 OS Runtime License 1 000 PO,OS RT PO,runtime PO,,V10.0,goods,6ES7658-2XB00-0XB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po1000
+PCS 7 OS Runtime License 1 000 PO,OS RT PO,runtime PO,,V10.0,online,6ES7658-2XB00-0XH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po1000
+PCS 7 OS Runtime License 5 000 PO,OS RT PO,runtime PO,,V10.0,goods,6ES7658-2XC00-0XB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po5000
+PCS 7 OS Runtime License 5 000 PO,OS RT PO,runtime PO,,V10.0,online,6ES7658-2XC00-0XH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po5000
+PCS 7 OS Archive 1 500 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2EA00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 1 500 tag,Archive,runtime PO,,V10.0,online,6ES7658-2EA00-2YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 5 000 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2EB00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 5 000 tag,Archive,runtime PO,,V10.0,online,6ES7658-2EB00-2YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 10 000 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2EC00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 10 000 tag,Archive,runtime PO,,V10.0,online,6ES7658-2EC00-2YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 30 000 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2ED00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 30 000 tag,Archive,runtime PO,,V10.0,online,6ES7658-2ED00-2YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 AS Runtime License 100 PO (floating),AS RT PO,runtime PO,,V10.0,goods,6ES7653-2BA00-0XB5,13/17,"Katalog ST PCS 7 (2024), s. 13/17",rt_as_po100
+PCS 7 AS Runtime License 100 PO (floating),AS RT PO,runtime PO,,V10.0,online,6ES7653-2BA00-0XH5,13/17,"Katalog ST PCS 7 (2024), s. 13/17",rt_as_po100
+PCS 7 AS Runtime License 1 000 PO (floating),AS RT PO,runtime PO,,V10.0,goods,6ES7653-2BB00-0XB5,13/17,"Katalog ST PCS 7 (2024), s. 13/17",rt_as_po1000
+PCS 7 AS Runtime License 1 000 PO (floating),AS RT PO,runtime PO,,V10.0,online,6ES7653-2BB00-0XH5,13/17,"Katalog ST PCS 7 (2024), s. 13/17",rt_as_po1000
+PCS 7 AS Runtime License 10 000 PO (floating),AS RT PO,runtime PO,,V10.0,goods,6ES7653-2BC00-0XB5,13/17,"Katalog ST PCS 7 (2024), s. 13/17",rt_as_po10000
+PCS 7 AS Runtime License 10 000 PO (floating),AS RT PO,runtime PO,,V10.0,online,6ES7653-2BC00-0XH5,13/17,"Katalog ST PCS 7 (2024), s. 13/17",rt_as_po10000
+CPU 410 Expansion Pack 100 PO (upgrade option),AS RT PO,upgrade,,V10.0,goods,6ES7653-2CA00-0XE0,13/16,"Katalog ST PCS 7 (2024), s. 13/16",
+CPU 410 Expansion Pack 100 PO (upgrade option),AS RT PO,upgrade,,V10.0,online,6ES7653-2CA00-0XK0,13/16,"Katalog ST PCS 7 (2024), s. 13/16",
+CPU 410 Expansion Pack 500 PO (upgrade option),AS RT PO,upgrade,,V10.0,goods,6ES7653-2CC00-0XE0,13/16,"Katalog ST PCS 7 (2024), s. 13/16",
+CPU 410 Expansion Pack 500 PO (upgrade option),AS RT PO,upgrade,,V10.0,online,6ES7653-2CC00-0XK0,13/16,"Katalog ST PCS 7 (2024), s. 13/16",
+PCS 7 Web Server Basic V10.0,Web Navigator / Web server,tam,,V10.0,goods,6ES7658-2GX78-2YB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server Basic V10.0,Web Navigator / Web server,tam,,V10.0,online,6ES7658-2GX78-2YH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Diagnostics Server V10.0,Web Navigator / Web server,tam,,V10.0,goods,6ES7658-2HX78-2YB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Diagnostics Server V10.0,Web Navigator / Web server,tam,,V10.0,online,6ES7658-2HX78-2YH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Diagnostics Client V10.0,Web Navigator / Web server,tam,,V10.0,goods,6ES7658-2JX78-2YB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Diagnostics Client V10.0,Web Navigator / Web server,tam,,V10.0,online,6ES7658-2JX78-2YH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server License 1 client,Web Navigator / Web server,runtime PO,,V10.0,goods,6ES7658-2GE00-0XB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server License 1 client,Web Navigator / Web server,runtime PO,,V10.0,online,6ES7658-2GE00-0XH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server License 5 client,Web Navigator / Web server,runtime PO,,V10.0,goods,6ES7658-2GF00-0XB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server License 5 client,Web Navigator / Web server,runtime PO,,V10.0,online,6ES7658-2GF00-0XH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server License 10 client,Web Navigator / Web server,runtime PO,,V10.0,goods,6ES7658-2GG00-0XB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server License 10 client,Web Navigator / Web server,runtime PO,,V10.0,online,6ES7658-2GG00-0XH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 OpenPCS 7/OS Client V10.0,OpenPCS 7,tam,,V10.0,goods,6ES7658-0GX78-2YB0,14/326,"Katalog ST PCS 7 (2024), s. 14/326",openpcs_oc
+PCS 7 OpenPCS 7/OS Client V10.0,OpenPCS 7,tam,,V10.0,online,6ES7658-0GX78-2YH0,14/326,"Katalog ST PCS 7 (2024), s. 14/326",openpcs_oc
+PCS 7 OpenPCS 7 V10.0 (autonomous server),OpenPCS 7,tam,,V10.0,goods,6ES7658-0HX78-2YB0,14/326,"Katalog ST PCS 7 (2024), s. 14/326",openpcs
+PCS 7 OpenPCS 7 V10.0 (autonomous server),OpenPCS 7,tam,,V10.0,online,6ES7658-0HX78-2YH0,14/326,"Katalog ST PCS 7 (2024), s. 14/326",openpcs
+PCS 7 Logic Matrix Viewer V10.0,Logic Matrix,tam,,V10.0,goods,6ES7658-1JB78-2YA0,3/15,"Katalog ST PCS 7 (2024), s. 3/15",logic_matrix_viewer
+PCS 7 Logic Matrix Viewer V10.0,Logic Matrix,tam,,V10.0,online,6ES7658-1JB78-2YH0,3/15,"Katalog ST PCS 7 (2024), s. 3/15",logic_matrix_viewer
+"SIMATIC S7 F Systems V6.4 (floating, media package yok)",F Systems,tam,,V6.4,goods,6ES7833-1CC46-0YA5,10/6,"Katalog ST PCS 7 (2024), s. 10/6",f_systems
+"SIMATIC S7 F Systems V6.4 (floating, media package yok)",F Systems,tam,,V6.4,online,6ES7833-1CC46-0YH5,10/6,"Katalog ST PCS 7 (2024), s. 10/6",f_systems
+SIMATIC S7 F Systems Software Media Package V6.4 (lisanssız),F Systems,paket,,V6.4,goods,6ES7833-4CC46-0YT8,10/6,"Katalog ST PCS 7 (2024), s. 10/6",
+SIMATIC S7 F Systems Software Media Package V6.4 (lisanssız),F Systems,paket,,V6.4,online,6ES7833-4CC46-0YG8,10/6,"Katalog ST PCS 7 (2024), s. 10/6",
+SIMATIC S7 F Systems V6.3 Upgrade Package (V6.2 -> V6.3),F Systems,upgrade,V6.2,V6.3,goods,6ES7833-1CC36-0YE5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC S7 F Systems V6.3 Upgrade Package (V6.2 -> V6.3),F Systems,upgrade,V6.2,V6.3,online,6ES7833-1CC36-0YK5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC S7 F Systems V6.2 Upgrade Package (V6.0/V6.1 -> V6.2),F Systems,upgrade,V6.0/V6.1,V6.2,goods,6ES7833-1CC26-0YE5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC S7 F Systems V6.2 Upgrade Package (V6.0/V6.1 -> V6.2),F Systems,upgrade,V6.0/V6.1,V6.2,online,6ES7833-1CC26-0YK5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC S7 Safety Matrix Tool V6.3,Safety Matrix,tam,,V6.3,goods,6ES7833-1SM03-0YA5,10/11,"Katalog ST PCS 7 (2024), s. 10/11",safety_matrix_tool
+SIMATIC S7 Safety Matrix Tool V6.3,Safety Matrix,tam,,V6.3,online,6ES7833-1SM03-0YH5,10/11,"Katalog ST PCS 7 (2024), s. 10/11",safety_matrix_tool
+SIMATIC S7 Safety Matrix Viewer V6.3,Safety Matrix,tam,,V6.3,goods,6ES7833-1SM63-0YA5,10/11,"Katalog ST PCS 7 (2024), s. 10/11",safety_matrix_viewer
+SIMATIC S7 Safety Matrix Viewer V6.3,Safety Matrix,tam,,V6.3,online,6ES7833-1SM63-0YH5,10/11,"Katalog ST PCS 7 (2024), s. 10/11",safety_matrix_viewer
+SIMATIC S7 Safety Matrix Tool V6.3 Upgrade Package (V6.x -> V6.3),Safety Matrix,upgrade,V6.x,V6.3,goods,6ES7833-1SM03-0YE5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC S7 Safety Matrix Tool V6.3 Upgrade Package (V6.x -> V6.3),Safety Matrix,upgrade,V6.x,V6.3,online,6ES7833-1SM03-0YK5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC S7 Safety Matrix Viewer V6.3 Upgrade Package (V6.x -> V6.3),Safety Matrix,upgrade,V6.x,V6.3,goods,6ES7833-1SM63-0YE5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC S7 Safety Matrix Viewer V6.3 Upgrade Package (V6.x -> V6.3),Safety Matrix,upgrade,V6.x,V6.3,online,6ES7833-1SM63-0YK5,16/38,"Katalog ST PCS 7 (2024), s. 16/38",
+SIMATIC PDM Single Point V9.3 (1 TAG),PDM,tam,,V9.3,goods,6ES7658-3HA88-0YA5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM Single Point V9.3 (1 TAG),PDM,tam,,V9.3,online,6ES7658-3HA88-0YH5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM Basic V9.3 (4 TAG),PDM,tam,,V9.3,goods,6ES7658-3AB88-0YA5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM Basic V9.3 (4 TAG),PDM,tam,,V9.3,online,6ES7658-3AB88-0YH5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM Service V9.3 (4 + 50 TAG),PDM,tam,,V9.3,goods,6ES7658-3JD88-0YA5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM Service V9.3 (4 + 50 TAG),PDM,tam,,V9.3,online,6ES7658-3JD88-0YH5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM Stand alone Server V9.3 (100 TAG),PDM,tam,,V9.3,goods,6ES7658-3TX88-0YA5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM Stand alone Server V9.3 (100 TAG),PDM,tam,,V9.3,online,6ES7658-3TX88-0YH5,7/10,"Katalog ST PCS 7 (2024), s. 7/10",
+SIMATIC PDM S7 V9.3 (100 TAG),PDM,tam,,V9.3,goods,6ES7658-3KD88-0YA5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",
+SIMATIC PDM S7 V9.3 (100 TAG),PDM,tam,,V9.3,online,6ES7658-3KD88-0YH5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",
+SIMATIC PDM PCS 7 V9.3 (100 TAG),PDM,tam,,V9.3,goods,6ES7658-3LD88-0YA5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",pdm_pcs7_100
+SIMATIC PDM PCS 7 V9.3 (100 TAG),PDM,tam,,V9.3,online,6ES7658-3LD88-0YH5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",pdm_pcs7_100
+SIMATIC PDM PCS 7-FF V9.3 (100 TAG),PDM,tam,,V9.3,goods,6ES7658-3MD88-0YA5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",
+SIMATIC PDM PCS 7-FF V9.3 (100 TAG),PDM,tam,,V9.3,online,6ES7658-3MD88-0YH5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",
+SIMATIC PDM PCS 7 Server V9.3 (100 TAG),PDM,tam,,V9.3,goods,6ES7658-3TD88-0YA5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",
+SIMATIC PDM PCS 7 Server V9.3 (100 TAG),PDM,tam,,V9.3,online,6ES7658-3TD88-0YH5,7/11,"Katalog ST PCS 7 (2024), s. 7/11",
+SIMATIC PDM Extended V9.3,PDM,tam,,V9.3,goods,6ES7658-3NX88-2YB5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Extended V9.3,PDM,tam,,V9.3,online,6ES7658-3NX88-2YH5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Integration in STEP 7/PCS 7 V9.3,PDM,tam,,V9.3,goods,6ES7658-3BX88-2YB5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Integration in STEP 7/PCS 7 V9.3,PDM,tam,,V9.3,online,6ES7658-3BX88-2YH5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Routing V9.3,PDM,tam,,V9.3,goods,6ES7658-3CX88-2YB5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Routing V9.3,PDM,tam,,V9.3,online,6ES7658-3CX88-2YH5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Server V9.3 (opsiyon),PDM,tam,,V9.3,goods,6ES7658-3TX88-2YB5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Server V9.3 (opsiyon),PDM,tam,,V9.3,online,6ES7658-3TX88-2YH5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Communication FOUNDATION Fieldbus V9.3,PDM,tam,,V9.3,goods,6ES7658-3QX88-2YB5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM Communication FOUNDATION Fieldbus V9.3,PDM,tam,,V9.3,online,6ES7658-3QX88-2YH5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM HART Server V9.3,PDM,tam,,V9.3,goods,6ES7658-3EX88-2YB5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM HART Server V9.3,PDM,tam,,V9.3,online,6ES7658-3EX88-2YH5,7/12,"Katalog ST PCS 7 (2024), s. 7/12",
+SIMATIC PDM 1 Client V9.3,PDM,tam,,V9.3,goods,6ES7658-3UA00-2YB5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM 1 Client V9.3,PDM,tam,,V9.3,online,6ES7658-3UA00-2YH5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM TAG licenses 10 TAG,PDM,runtime PO,,V9.3,goods,6ES7658-3XC00-2YB5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM TAG licenses 10 TAG,PDM,runtime PO,,V9.3,online,6ES7658-3XC00-2YH5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM TAG licenses 100 TAG,PDM,runtime PO,,V9.3,goods,6ES7658-3XD00-2YB5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM TAG licenses 100 TAG,PDM,runtime PO,,V9.3,online,6ES7658-3XD00-2YH5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM TAG licenses 1 000 TAG,PDM,runtime PO,,V9.3,goods,6ES7658-3XE00-2YB5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM TAG licenses 1 000 TAG,PDM,runtime PO,,V9.3,online,6ES7658-3XE00-2YH5,7/13,"Katalog ST PCS 7 (2024), s. 7/13",
+SIMATIC PDM Upgrade Package Basic V8.x/V9.x -> V9.3,PDM,upgrade,V8.x/V9.x,V9.3,goods,6ES7651-5EX88-0YE5,16/35,"Katalog ST PCS 7 (2024), s. 16/35",
+SIMATIC PDM Upgrade Package Complete V8.x/V9.x -> V9.3,PDM,upgrade,V8.x/V9.x,V9.3,goods,6ES7651-5FX88-0YE5,16/36,"Katalog ST PCS 7 (2024), s. 16/36",
+PCS 7 Process Historian and Information Server Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7AX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian and Information Server Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7AX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7BX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7BX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Server Redundancy V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7CX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Server Redundancy V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7CX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Archive BATCH V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7DX78-2YB0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Process Historian Archive BATCH V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7DX78-2YH0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Information Server Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7EX78-2YB0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Information Server Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7EX78-2YH0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Process Historian OPC UA Server V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7FX78-2YB0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Process Historian OPC UA Server V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7FX78-2YH0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Process Historian OPC UA Data Collector V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7GX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian OPC UA Data Collector V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7GX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Archive AUDIT V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7JX78-2YB0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Process Historian Archive AUDIT V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7JX78-2YH0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Process Historian Archive Tags 1000 (third-party),Archive,runtime PO,,V10.0,goods,6ES7652-7HA00-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Archive Tags 1000 (third-party),Archive,runtime PO,,V10.0,online,6ES7652-7HA00-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Information Server Client Access 1 client,Process Historian / Information Server,runtime PO,,V10.0,goods,6ES7652-7YA00-2YB0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Information Server Client Access 1 client,Process Historian / Information Server,runtime PO,,V10.0,online,6ES7652-7YA00-2YH0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Information Server Client Access 3 client,Process Historian / Information Server,runtime PO,,V10.0,goods,6ES7652-7YB00-2YB0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Information Server Client Access 3 client,Process Historian / Information Server,runtime PO,,V10.0,online,6ES7652-7YB00-2YH0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
+PCS 7 Information Server Data Source Access 1 source,Process Historian / Information Server,runtime PO,,V10.0,goods,6ES7652-7YE00-2YB0,6/9,"Katalog ST PCS 7 (2024), s. 6/9",
+PCS 7 Information Server Data Source Access 1 source,Process Historian / Information Server,runtime PO,,V10.0,online,6ES7652-7YE00-2YH0,6/9,"Katalog ST PCS 7 (2024), s. 6/9",
+PCS 7 Information Server Data Source Access 3 source,Process Historian / Information Server,runtime PO,,V10.0,goods,6ES7652-7YF00-2YB0,6/9,"Katalog ST PCS 7 (2024), s. 6/9",
+PCS 7 Information Server Data Source Access 3 source,Process Historian / Information Server,runtime PO,,V10.0,online,6ES7652-7YF00-2YH0,6/9,"Katalog ST PCS 7 (2024), s. 6/9",
+PCS 7 Maintenance Station Runtime Basic Package V10.0 (100 asset TAG),Maintenance Station,tam,,V10.0,goods,6ES7658-7GB78-0YB0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Runtime Basic Package V10.0 (100 asset TAG),Maintenance Station,tam,,V10.0,online,6ES7658-7GB78-0YH0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Runtime Asset TAGs 100,Maintenance Station,runtime PO,,V10.0,goods,6ES7658-7GB00-2YB0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Runtime Asset TAGs 100,Maintenance Station,runtime PO,,V10.0,online,6ES7658-7GB00-2YH0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Runtime Asset TAGs 1 000,Maintenance Station,runtime PO,,V10.0,goods,6ES7658-7GC00-2YB0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Runtime Asset TAGs 1 000,Maintenance Station,runtime PO,,V10.0,online,6ES7658-7GC00-2YH0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Engineering V10.0,Maintenance Station,tam,,V10.0,goods,6ES7658-7GX78-0YB5,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Engineering V10.0,Maintenance Station,tam,,V10.0,online,6ES7658-7GX78-0YH5,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+"SIMATIC NET HARDNET-IE S7 V18 (4 CP, floating)",REDCONNECT / HARDNET,tam,,V18,goods,6GK1716-1CB18-0AA0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",hardnet
+"SIMATIC NET HARDNET-IE S7 V18 (4 CP, floating)",REDCONNECT / HARDNET,tam,,V18,online,6GK1716-1CB18-0AK0,5/17,"Katalog ST PCS 7 (2024), s. 5/17",hardnet
+"SIMATIC NET HARDNET-IE S7-REDCONNECT V18 (4 CP, floating)",REDCONNECT / HARDNET,tam,,V18,goods,6GK1716-0HB18-0AA0,5/18,"Katalog ST PCS 7 (2024), s. 5/18",redconnect
+"SIMATIC NET HARDNET-IE S7-REDCONNECT V18 (4 CP, floating)",REDCONNECT / HARDNET,tam,,V18,online,6GK1716-0HB18-0AK0,5/18,"Katalog ST PCS 7 (2024), s. 5/18",redconnect
+"SIMATIC NET HARDNET-IE S7-REDCONNECT PowerPack V18 (4 CP, floating)",REDCONNECT / HARDNET,tam,,V18,goods,6GK1716-0HB18-0AC0,5/18,"Katalog ST PCS 7 (2024), s. 5/18",redconnect_powerpack
+"SIMATIC NET HARDNET-IE S7-REDCONNECT PowerPack V18 (4 CP, floating)",REDCONNECT / HARDNET,tam,,V18,online,6GK1716-0HB18-0AK1,5/18,"Katalog ST PCS 7 (2024), s. 5/18",redconnect_powerpack
+SIMATIC NET SOFTNET-IE RNA V18,REDCONNECT / HARDNET,tam,,V18,goods,6GK1711-1EW18-0AA0,5/18,"Katalog ST PCS 7 (2024), s. 5/18",
+SIMATIC NET SOFTNET-IE RNA V18,REDCONNECT / HARDNET,tam,,V18,online,6GK1711-1EW18-0AK0,5/18,"Katalog ST PCS 7 (2024), s. 5/18",
+"CP 1623 (PCI Express x1, Industrial Ethernet)",diğer,tam,,,goods,6GK1162-3AA00,5/17,"Katalog ST PCS 7 (2024), s. 5/17",cp1623
+Industry Library upgrade V9.x -> V10.0,Industry Library,upgrade,V9.x,V10.0,online,6DL5410-8AA78-0YK0,,teklif örneği; Katalog ST PCS 7 (2024) içinde bulunamadı (teyit edilmeli) (Catalog ST PCS 7 T kapsamında),industry_library_upgrade
+SIMATIC S7 F Systems upgrade V6.3 -> V6.4,F Systems,upgrade,V6.3,V6.4,online,6ES7833-1CC46-0YK5,,teklif örneği; Katalog ST PCS 7 (2024) içinde bulunamadı (teyit edilmeli); katalog s. 16/38 yalnız V6.2 -> V6.3 yükseltme paketini listeler,f_systems_upgrade
+PCS 7 OS Single Station upgrade V6.x -> V7.1,OS Single,upgrade,V6.x,V7.1,goods,6ES7658-2AX17-0YE0,,"teklif örneği (2023), 2024 katalogda yok; ürün listesine otomatik yazılmaz",
+PCS 7 ES upgrade (AS/OS 250-2000 PO) V6.x -> V7.1,Engineering,upgrade,V6.x,V7.1,goods,6ES7651-5AC17-0YE5,,"teklif örneği (2023), 2024 katalogda yok; ürün listesine otomatik yazılmaz",
+PCS 7 OS Single Station upgrade V7.1 -> V8.2,OS Single,upgrade,V7.1,V8.2,goods,6ES7652-8AX28-0YE0,,"teklif örneği (2023), 2024 katalogda yok; ürün listesine otomatik yazılmaz",
+PCS 7 ES upgrade (AS/OS 250 -> 2000 PO) V7.1 -> V8.2,Engineering,upgrade,V7.1,V8.2,goods,6ES7651-7AC28-0YE5,,"teklif örneği (2023), 2024 katalogda yok; ürün listesine otomatik yazılmaz",

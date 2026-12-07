@@ -51,7 +51,7 @@ teknik açıklamaları doldurur.
 - **Ayarlar:** `fiyatlama_teslim` (`online` varsayılan | `goods`), `fiyatlama_lisans_modu` (`upgrade` varsayılan | `tam`), `teklif_oneri_notlari` (`true` | `false`).
 - Adedi bilinmeyen kalemde Adet boş kalır; Released Modules listesinde olmayan donanım için MLFB yazılmaz ("halef belirlenemedi").
 - Şablonda yer kalmayan satırlar uyarı olarak dayanak dosyasında listelenir. Şablonun kendi `#REF!` hataları düzeltilmez, uyarılır.
-- Gerçek teklif ile karşılaştırma (geliştirici): `python tools/offer_eval.py <gerçek_teklif.xlsx> [--backup <klasör|zip>]` -> `offer_eval.md` (repoya girmez).
+- Gerçek teklif ile karşılaştırma (geliştirici): `python tools/teklif_degerlendir.py <gerçek_teklif.xlsx> [--backup <klasör|zip>]` -> `offer_eval.md` (repoya girmez).
 
 ## 6. Uyarı: müşteri verisi
 Müşteri backup'ı, rapor çıktıları ve destek paketleri müşteri verisi içerebilir. Bunları **repoya commit etmeyin,

@@ -291,7 +291,7 @@ Acik_Konular_Kaynak); Word'e Tablo 4 WinCC yapısı; HTML'e upgrade hazırlık l
   diğer hatalar log.txt'ye. Word metninde XML'e uygun olmayan karakterler `word._t`'de temizlenir.
 
 ## Teklif Excel'i (`offer/`, FAZ 2, devam ediyor)
-`offer/` paketi: `xlsxread` (şablon okuma), `catalog` (teklif kalemleri), `rules` (`OfferInputs`, tek kaynak), `excel` (yazıcı), `eval` (yerel değerlendirme).
+`offer/` paketi: `xlsxread` (şablon okuma), `mlfb_lookup` (katalog dosyasından MLFB arama; dosya adında 'catalog/katalog/price/fiyat' geçemez: .gitignore + test_private_guard), `rules` (`OfferInputs`, tek kaynak), `excel` (yazıcı), `eval` (yerel değerlendirme).
 Çıktı `teklif_taslak.xlsx` + `teklif_dayanak.xlsx` (eski ad `fiyatlama_taslak` kullanılmaz). Kullanıcı kararları:
 - Teklif Excel'ine **yeni sayfa eklenmez**; veri Proje sayfasına (Ürün Listesi B/C formülle bağlıysa) veya formülsüzse doğrudan Ürün Listesi'ne yazılır.
 - Mühendislik **saatini ekip hesaplar**: Hours boş; Description'a parametreler (AS/OS sayısı, sürüm farkı, proje sınıfı, custom/SIS FB, AS RT PO · OS PO); E sütununa anketten "Ekip referansı" öneri notu.

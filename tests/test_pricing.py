@@ -7,8 +7,8 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from pcs7_analyzer import pricing
-from pcs7_analyzer.offer import catalog, eval as ev
+from pcs7_analyzer import licenses, pricing
+from pcs7_analyzer.offer import mlfb_lookup as catalog, eval as ev
 from pcs7_analyzer.offer.xlsxread import read_cells
 from pcs7_analyzer.pricing import PricingDraft, Product, EngRow, Technical
 
@@ -70,12 +70,13 @@ def _book(path: Path, sheets: list[tuple[str, str, bool]], calc: str = '<calcPr 
     return path
 
 
-def _v11(path: Path) -> Path:
+def _v11(path: Path, proj_name: str = "Proje") -> Path:
     prod = {1: {"A": "Poz.", "B": "MLFB", "C": "Adet", "D": "Ürün Açıklaması", "G": "Birim"}}
+    pq = proj_name if proj_name.isidentifier() else f"'{proj_name}'"          # '3'!D5 gibi tırnaklı sayfa adı
     for r in range(2, 8):
         p = r + 3
-        prod[r] = {"A": f"{(r - 1) * 10:04d}", "B": ("f", f'IF(Proje!D{p}&lt;&gt;0,Proje!D{p},"")', ""),
-                   "C": ("f", f'IF(Proje!E{p}&lt;&gt;0,Proje!E{p},"")', ""), "D": None, "G": ("f", f"{PRICE_SENTINEL}{r}", 0)}
+        prod[r] = {"A": f"{(r - 1) * 10:04d}", "B": ("f", f'IF({pq}!D{p}&lt;&gt;0,{pq}!D{p},"")', ""),
+                   "C": ("f", f'IF({pq}!E{p}&lt;&gt;0,{pq}!E{p},"")', ""), "D": None, "G": ("f", f"{PRICE_SENTINEL}{r}", 0)}
     eng = {1: {"A": "Position", "B": "Type", "C": "Hours", "D": "Description", "G": "Hourly Price"}}
     defaults = ["Engineering", "Commissioning", "Travel", "Other Type", "Other Type", "Other Type"]
     texts = ["Ofis Çalışması (1 Kişi)", "Saha Çalışması (1 Kişi)", "Ofis + Saha Çalışması (1 Kişi)", "Alt yüklenici.",
@@ -101,7 +102,7 @@ def _v11(path: Path) -> Path:
     hidden = {1: {"A": "Fiyat", "B": ("f", f"{PRICE_SENTINEL}", 123)}}
     return _book(path, [("Ürün Listesi - Fiyatlama", _sheet(prod), False), ("Riskler", _sheet(risk), False),
                         ("Mühendislik", _sheet(eng), False), ("Diğer Maliyetler", _sheet(other), False),
-                        ("Teknik Açıklamalar", _sheet(tech), False), ("Proje", _sheet(proje), False),
+                        ("Teknik Açıklamalar", _sheet(tech), False), (proj_name, _sheet(proje), False),
                         ("Fiyatlar", _sheet(hidden), True)])
 
 
@@ -154,6 +155,19 @@ def test_fill_v11_proje_sheet_and_formulas_kept(tmp_path):
     # Ürün Listesi'nde formüller aynı, yalnız D değer yazıldı
     assert _formulas(tpl, "xl/worksheets/sheet1.xml") == _formulas(tmp_path / "o.xlsx", "xl/worksheets/sheet1.xml")
     assert cells["Ürün Listesi - Fiyatlama"][("D", 2)] == "Engineering upgrade paketi"
+
+
+def test_fill_project_sheet_name_resolved_from_formula(tmp_path):
+    """Proje sayfasının adı '3' olabilir: ad Ürün Listesi B/C formülündeki sayfa referansından çözülür (sabit 'Proje' değil)."""
+    tpl = _v11(tmp_path / "t3.xlsx", proj_name="3")
+    res = pricing.fill_template(_draft(), tpl, tmp_path / "o3.xlsx")
+    cells = read_cells(tmp_path / "o3.xlsx")
+    assert "Proje" not in cells
+    s3 = cells["3"]
+    assert s3[("D", 5)] == "6ES7651-5AX78-0YK5" and s3[("E", 5)] == "2" and s3[("F", 5)] == pricing.UNIT
+    assert s3[("B", 1)] == pricing.DRAFT_NOTE                  # taslak notu da bu sayfada
+    assert res.written["ürün"] == 3
+    assert _formulas(tpl, "xl/worksheets/sheet1.xml") == _formulas(tmp_path / "o3.xlsx", "xl/worksheets/sheet1.xml")
 
 
 def test_fill_never_touches_price_or_hidden(tmp_path):
@@ -495,29 +509,69 @@ def test_os_server_qty_is_server_plus_standby(demo_an):
     assert red and red[0].qty == 1                                                      # standby sayısı
 
 
-def test_full_mode_os_server_catalog(demo_an, tmp_path):
-    an2 = _certain_roles(demo_an)
-    # katalog yok: MLFB boş + teyit (MLFB uydurulmaz)
+def _no_standby(an):
+    """Standby rolünü server yap: redundant olmayan 2 server (OS Server tam lisansı satırı için)."""
+    an2 = _certain_roles(an)
+    for o in an2.os_projects:
+        if o.role == "standby":
+            o.role = "server"
+    return an2
+
+
+def test_full_mode_os_server_from_item_table(demo_an):
+    """Tam lisans modu: OS Server MLFB'si katalog tablosundan (artık 'katalog gerekli' yok); teslim ayarına uyar."""
+    an2 = _no_standby(demo_an)
     d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam"})
-    row = next(p for p in d.products if "OS Software Server" in p.desc)
-    assert row.mlfb == "" and row.qty == 2 and row.group == "Lisans (tam)" and row.kind == "tam lisans"
-    assert any(t == "OS Server tam lisans MLFB'si: katalog gerekli" for t, _a in d.confirm)
-    # sentetik katalog: açıklamadan bulunur; Redundancy / Upgrade satırları ve fiyat sütunu yok sayılır
-    cat = tmp_path / "kat.csv"
-    cat.write_text("MLFB,Description,List Price\n"
-                   "6ES7999-1AA00-0AA0,PCS 7 OS Software Server V10.0 (sentetik),9999\n"
-                   "6ES7999-2AA00-0AA0,PCS 7 OS Software Server V10.0 Redundancy (sentetik),9999\n"
-                   "6ES7999-3AA00-0AA0,PCS 7 OS Software Server Upgrade V10.0 (sentetik),9999\n", encoding="utf-8")
-    d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam", "katalog_yolu": str(cat)})
-    row = next(p for p in d.products if "OS Software Server" in p.desc)
-    assert row.mlfb == "6ES7999-1AA00-0AA0" and row.qty == 2
-    assert not any(t == "OS Server tam lisans MLFB'si: katalog gerekli" for t, _a in d.confirm)
-    # birden fazla aday: seçilmez
-    cat.write_text("MLFB,Description\n6ES7999-1AA00-0AA0,OS Software Server V10.0 PO100\n"
-                   "6ES7999-1AB00-0AA0,OS Software Server V10.0 PO1000\n", encoding="utf-8")
-    d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam", "katalog_yolu": str(cat)})
-    assert next(p for p in d.products if "OS Software Server" in p.desc).mlfb == ""
-    assert any("katalog gerekli" in t and "6ES7999-1AA00-0AA0" in a for t, a in d.confirm)
+    row = next(p for p in d.products if p.mlfb == "6ES7658-2BA78-0YH0")
+    assert row.qty == 2 and row.group == "Lisans (tam)" and row.kind == "tam lisans" and "s. 5/9" in row.reason
+    assert not any("katalog gerekli" in t for t, _a in d.confirm)
+    assert any(a.startswith("Mevcut lisanslar geçerli değilse (lisans seri numarası doğrulanamazsa) tam lisans modu seçilmeli")
+               for _t, a in d.confirm)
+    d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam", "fiyatlama_teslim": "goods"})
+    assert any(p.mlfb == "6ES7658-2BA78-0YA0" for p in d.products)
+    assert all(p.mlfb for p in d.products if p.group == "Lisans (tam)")
+
+
+def test_full_mode_redundant_pair_uses_server_redundancy(demo_an):
+    """Redundant çift: Server Redundancy tam lisansı (2 kurulum) x standby sayısı; OS Server satırı çift sayılmaz."""
+    an2 = _certain_roles(demo_an)
+    d = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam"})
+    red = [p for p in d.products if p.mlfb == "6ES7652-3BA78-2YH0"]
+    assert len(red) == 1 and red[0].qty == 1
+    assert not any(p.mlfb == "6ES7658-2BA78-0YH0" for p in d.products)
+    assert any(t == "OS Server Redundancy: upgrade paketi yok" for t, _a in d.confirm)
+
+
+def test_upgrade_mode_redundancy_falls_back_to_full(demo_an):
+    """Katalogda V9.x -> V10.0 Redundancy upgrade paketi yok: upgrade modunda da tam Redundancy lisansı."""
+    assert not any("redundan" in r.package.lower() for r in licenses._rows())
+    d = pricing.build_draft(_certain_roles(demo_an), {})
+    assert [p.mlfb for p in d.products if "Redundancy" in p.desc] == ["6ES7652-3BA78-2YH0"]
+
+
+def test_pre_v8_project_gets_note_not_old_packages(demo_an):
+    """V8 öncesi proje: 2024 katalogda kademe paketi yok -> Teyit; eski (2023 örneği) paket MLFB'leri ürün listesine yazılmaz."""
+    import copy
+    import csv
+    an2 = copy.copy(demo_an)
+    an2.pcs7_family = "V7.1"
+    d = pricing.build_draft(an2, {})
+    assert any(t == "Proje V8 öncesi" and "upgrade paketi yok" in a for t, a in d.confirm)
+    with pricing.ITEMS.open(encoding="utf-8", newline="") as f:
+        old = {r["mlfb"] for r in csv.DictReader(f) if r["from_version"] in ("V6.x", "V7.1")}
+    assert old and not any(p.mlfb in old for p in d.products)
+
+
+def test_redconnect_not_added_only_info_in_basis(demo_an):
+    """REDCONNECT / CP 1623 ürün listesine otomatik eklenmez; H-AS varsa yalnız Dayanak bilgi satırı."""
+    d = pricing.build_draft(_certain_roles(demo_an), {"fiyatlama_lisans_modu": "tam"})
+    assert not any(p.mlfb.startswith(("6GK1716", "6GK1162")) or "REDCONNECT" in p.desc or "CP 1623" in p.desc for p in d.products)
+    assert not any("CP 1623" in t for t, _a in d.confirm)
+    rows = pricing._basis_rows(d)
+    info = [r for r in rows if r[0] == "Bilgi"]
+    assert d.info_notes == [r[1] for r in info]
+    for n in d.info_notes:
+        assert n.startswith("H-AS'e bağlı OS PC: ") and "IPC spec'ine göre" in n
 
 
 def test_f_system_signature_only_on_customer_side():

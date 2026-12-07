@@ -18,6 +18,62 @@ UNSUPPORTED_NOTE = ("Katalogda bu paket yok / belgelenmiş geçiş yolu yok: lis
                     "(ara adım veya halef paket eklenmedi).")
 
 
+# MLFB son kısmı (son 4 karakter: '-0YH5' -> '0YH5') -> teslim / lisans tipi. YALNIZ Katalog ST PCS 7 (2024) ürün satırlarında
+# açıkça yazan ifadeler; katalog sonek kodlarını genel olarak tanımlamaz (ilk iki karakter '0Y' / '2Y' farkını da açıklamaz).
+# Ortak kural (katalogda ürün satırlarında tutarlı): son rakam 0 = "single license for 1 installation" (Redundancy: 2 installations),
+# 5 = "floating license for 1 user". Media package durumu ("With / Without SIMATIC PCS 7 Software Media Package") ürün satırında yazar.
+DELIVERY: dict[str, str] = {
+    "0YA0": "Goods delivery, license key USB + Certificate of License, SW Media Package ile; single license 1 installation (s. 5/9, 3/13)",
+    "0YA5": "Goods delivery, SW Media Package ile; floating license 1 user (s. 3/13)",
+    "0YB5": "Goods delivery, SW Media Package olmadan; floating license 1 user (s. 5/10, 3/13)",
+    "0YH0": "Online delivery (license key download + online Certificate of License, SW Media Package ile); single license 1 installation (s. 5/9)",
+    "0YH5": "Online delivery; floating license 1 user (s. 3/13, 5/10; media package durumu ürün satırında yazar)",
+    "0YE0": "Upgrade package, goods delivery, SW Media Package ile; single license 1 installation (s. 16/5, 16/6)",
+    "0YK0": "Upgrade package, online delivery; single license 1 installation (s. 16/5, 16/6)",
+    "0YE5": "Upgrade package, goods delivery; floating license 1 user (s. 16/3)",
+    "0YK5": "Upgrade package, online delivery; floating license 1 user (s. 16/3, 16/6)",
+    "0YF0": "Upgrade package, goods delivery, SW Media Package olmadan; single license (s. 16/6, 16/8)",
+    "0YF5": "Upgrade package, goods delivery, SW Media Package olmadan; floating license 1 user (s. 16/6)",
+    "2YA0": "Goods delivery, SW Media Package ile (OS Redundancy); single license 2 installations (s. 5/16)",
+    "2YB0": "Goods delivery, SW Media Package olmadan; single license 1 installation (s. 5/20, 6/7)",
+    "2YH0": "Online delivery; single license (s. 5/16, 5/20, 6/7; media package durumu ürün satırında yazar)",
+    "2YB5": "Goods delivery, SW Media Package olmadan; floating license 1 user (s. 5/11, 7/12)",
+    "2YH5": "Online delivery; floating license 1 user (s. 5/11, 7/12)",
+    "2YE0": "Upgrade / PH-IS upgrade package, goods delivery, SW Media Package olmadan (s. 16/7)",
+    "2YK0": "Upgrade / PH-IS upgrade package, online delivery (s. 16/7)",
+    "2YD0": "ConversionPack, goods delivery, SW Media Package olmadan (s. 5/17)",
+    "2YJ0": "ConversionPack, online delivery (s. 5/17)",
+    "0YD0": "ConversionPack (OS Single Station -> Server), goods delivery (s. 5/10)",
+    "0YJ0": "ConversionPack (OS Single Station -> Server), online delivery (s. 5/10)",
+    "0XB0": "Volume license (OS PO), goods delivery, license key USB; single license 1 installation (s. 5/9)",
+    "0XH0": "Volume license (OS PO), online delivery; single license 1 installation (s. 5/9)",
+    "0XB5": "Volume license (AS RT PO), goods delivery; floating license 1 user (s. 13/17)",
+    "0XH5": "Volume license (AS RT PO), online delivery; floating license 1 user (s. 13/17)",
+    "0XE0": "CPU 410 Expansion Pack, goods delivery (s. 13/16)",
+    "0XK0": "CPU 410 Expansion Pack, online delivery (s. 13/16)",
+    "0CA0": "ASIA license key (USB), ASIA Software Media Package ile; single license (s. 5/9, 3/13)",
+    "0CA5": "ASIA license key (USB), ASIA Software Media Package ile; floating license 1 user (s. 3/13)",
+    "0CB5": "ASIA license key (USB), SW Media Package olmadan; floating license 1 user (s. 5/10)",
+    "0CE0": "ASIA upgrade package, goods delivery (s. 16/5, 16/6)",
+    "0CE5": "ASIA upgrade package, goods delivery; floating license (s. 16/3)",
+    "0CF5": "ASIA upgrade package (OS Client / SFC Visu), goods delivery; floating license (s. 16/6)",
+    "6CA0": "SN ASIA (SOFTNET-REDCONNECT dahil), ASIA ürünü (s. 3/13, 5/9)",
+    "6CE0": "SN ASIA upgrade package (SOFTNET-REDCONNECT dahil), goods delivery (s. 16/3, 16/5)",
+    "0YT8": "Software Media Package, goods delivery (USB / DVD + Certificate of License) (s. 1/3, 7/13)",
+    "0YG8": "Software Media Package, online delivery (software download + online Certificate of License) (s. 1/3, 7/13)",
+    "0AA0": "SIMATIC NET yazılımı (V18), goods delivery: DVD + license key USB (s. 5/17, 5/18)",
+    "0AK0": "SIMATIC NET yazılımı (V18), online delivery: software + license key download (s. 5/17, 5/18)",
+    "0AC0": "SIMATIC NET REDCONNECT PowerPack, goods delivery: license key USB (s. 5/18)",
+    "0AK1": "SIMATIC NET REDCONNECT PowerPack, online delivery: license key download (s. 5/18)",
+}
+
+
+def delivery_text(mlfb: str) -> str:
+    """MLFB sonekinin katalogdaki teslim / lisans tipi karşılığı; sözlükte yoksa ''. (Tahmin yok.)"""
+    suffix = (mlfb or "").replace(" ", "").upper().rsplit("-", 1)[-1]
+    return DELIVERY.get(suffix, "") if len(suffix) == 4 else ""
+
+
 @dataclass(frozen=True)
 class Step:
     from_v: str

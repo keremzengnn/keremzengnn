@@ -91,6 +91,7 @@ class PricingDraft:
     # 'Diğer Maliyetler': (Type, Provider, Text, Qty|None, neden). Maliyet / fiyat yok.
     other_costs: list[tuple[str, str, str, int | None, str]] = field(default_factory=list)
     po_notes: list[str] = field(default_factory=list)       # Dayanak: PO sayıları (bilgi; paket adedi hesaplanmaz)
+    info_notes: list[str] = field(default_factory=list)     # Dayanak: yalnız bilgi satırları (ör. H-AS'e bağlı OS PC / REDCONNECT)
 
     @property
     def items(self) -> list[Product]:
@@ -174,74 +175,107 @@ def _qty_of(row: list) -> int | None:
     return row[3] if isinstance(row[3], int) else None
 
 
-FULL = Path(__file__).parent / "data" / "full_licenses_V10.0.csv"
+ITEMS = Path(__file__).parent / "data" / "license_items_V10.0.csv"
+FULL_CONFIRM = ("Mevcut lisanslar geçerli değilse (lisans seri numarası doğrulanamazsa) tam lisans modu seçilmeli; "
+                "tam lisans satırları katalogdaki ürünlerdir, adet ve sürüm teyit edilmeli.")
 
 
 @lru_cache(maxsize=1)
-def _full() -> dict[str, tuple[str, str]]:
-    """{anahtar: (açıklama, MLFB)} tam lisans MLFB'leri (teklif örneklerinden; katalogla teyit edilmeli)."""
+def _item_rows() -> dict[str, dict[str, dict]]:
+    """{anahtar: {teslim: satır}} `data/license_items_V10.0.csv` (Katalog ST PCS 7 2024; tek kaynak). Fiyat sütunu yok."""
     import csv
-    try:
-        with FULL.open(encoding="utf-8", newline="") as f:
-            return {r["key"]: (r["description"], r["mlfb"].strip()) for r in csv.DictReader(f)}
-    except (OSError, KeyError):
-        return {}
-
-
-ITEMS = Path(__file__).parent / "data" / "teklif_kalemleri_V10.0.csv"
-
-
-@lru_cache(maxsize=1)
-def _items() -> dict[tuple[str, str], tuple[str, str, str]]:
-    """{(kalem, tip): (MLFB, from, to)} teklif örneklerinden çıkan kalemler (katalogla teyit edilmeli; güven düşük)."""
-    import csv
+    out: dict[str, dict[str, dict]] = {}
     try:
         with ITEMS.open(encoding="utf-8", newline="") as f:
-            return {(r["kalem"], r["tip"]): (r["mlfb"].strip(), r["from"], r["to"]) for r in csv.DictReader(f)}
+            for r in csv.DictReader(f):
+                if r.get("anahtar"):
+                    out.setdefault(r["anahtar"], {})[r["teslim"]] = r
     except (OSError, KeyError):
         return {}
+    return out
 
 
-def _extra_items(an, facts: dict, existing: list[Product], confirm: list) -> list[Product]:
+def _want(st: dict | None) -> str:
+    w = ((st or {}).get("fiyatlama_teslim") or "online").strip().lower()
+    return w if w in ("online", "goods") else "online"
+
+
+def item(key: str, want: str = "online") -> dict | None:
+    """Katalog satırı (anahtar + teslim); istenen teslim yoksa diğeri (online <-> goods). Yoksa None (MLFB uydurulmaz)."""
+    by = _item_rows().get(key) or {}
+    for t in (want, "goods" if want == "online" else "online"):
+        if t in by:
+            return by[t]
+    return None
+
+
+def _item_source(row: dict) -> str:
+    return row.get("kaynak") or "katalog"
+
+
+def _redundancy_row(want: str) -> tuple[dict | None, bool]:
+    """OS Server Redundancy kalemi: katalogda V9.x -> V10.0 Redundancy UPGRADE paketi varsa o (license_upgrades), yoksa tam
+    Redundancy lisansı. Dönüş: (katalog satırı | None, upgrade_paketi_mi). Katalog 2024'te Redundancy upgrade paketi yok."""
+    for r in licenses._rows():
+        if "redundan" in r.package.lower() and r.to_version == "V10.0":
+            return {"urun": r.package, "mlfb": r.mlfb, "kaynak": r.source, "katalog_sayfa": r.catalog_page}, True
+    return item("os_server_redundancy", "online"), False
+
+
+def _extra_items(an, facts: dict, existing: list[Product], confirm: list, st: dict | None = None) -> list[Product]:
     """Teklif pratiğinden koşullu kalemler (ayar lisans modundan bağımsız; upgrade tercihli, tam ancak upgrade yoksa).
-    Kural güveni düşük: her biri Teyit'e katalog / adet teyidi yazar."""
-    it, out = _items(), []
+    MLFB'ler `data/license_items_V10.0.csv` (Katalog ST PCS 7 2024); katalogda bulunmayan satır Teyit'e yazılır.
+    REDCONNECT / CP 1623 / IE General OTOMATİK EKLENMEZ (IPC spec'ine göre ekip doldurur; Dayanak'ta bilgi satırı)."""
+    out = []
+    want = _want(st)
     c = licenses.counts_from_analysis(an)
     cnt, roles = c.counts, c.roles
 
-    def add(kalem: str, tip: str, qty, why: str, group: str = GROUP_SW, cids: tuple = (), ver: str = ""):
-        row = it.get((kalem, tip))
+    def add(key: str, qty, why: str, group: str = GROUP_SW, cids: tuple = (), row: dict | None = None):
+        row = row or item(key, want)
         if not row:
             return
-        mlfb, f, t = row
-        label = {"upgrade": f"{kalem} upgrade {f}→{t}", "tam": f"{kalem} {t}".strip()}[tip] + ver
-        out.append(Product(mlfb, qty, label, f"{why}; MLFB teklif örneğinden, katalogla teyit", _fids(an, *cids), group))
-        confirm.append((f"Katalog / adet teyidi: {kalem}", f"{kalem} ({mlfb}): kural teklif pratiğinden, katalogla ve adedi "
-                        "müşteriyle teyit et." if qty is None else f"{kalem} ({mlfb}): kural teklif pratiğinden, katalogla teyit et."))
+        mlfb = row["mlfb"].strip()
+        listed = bool(row.get("katalog_sayfa"))
+        src = _item_source(row) if listed else "katalogda bulunamadı (teklif örneği)"
+        out.append(Product(mlfb, qty, row["urun"], f"{why}; MLFB: {src}", _fids(an, *cids), group))
+        confirm.append((f"Katalog / adet teyidi: {row['urun']}",
+                        f"{row['urun']} ({mlfb}): " + ("katalogda yer alıyor (" + row["katalog_sayfa"] + "); " if listed
+                                                      else "katalogda bulunamadı, teklif örneğinden alındı; ")
+                        + ("adedi müşteriyle teyit et." if qty is None else "adedi teyit et.")))
     if facts["has_ind_lib"]:
-        add("Industry Library", "upgrade", None, "Block klasöründe Industry Library block'ları var (ES + RT)")
+        add("industry_library_upgrade", None, "Block klasöründe Industry Library block'ları var (ES + RT)")
     if facts["has_f"]:
-        add("S7 F Systems", "upgrade", None, "F-System var; mevcut F Systems sürümü (≤V6.3) teyit edilmeli", cids=("LIB_F_SYSTEM",))
-        if ("S7 F Systems", "upgrade") not in it:
-            add("S7 F Systems", "tam", None, "F-System var", cids=("LIB_F_SYSTEM",))
+        add("f_systems_upgrade", None, "F-System var; mevcut F Systems sürümü (≤V6.3) teyit edilmeli", cids=("LIB_F_SYSTEM",))
     standby = sum(1 for o in an.os_projects if o.role == "standby")
     if standby:
-        add("OS Server Redundancy", "tam", standby, f"{standby} standby server var")
+        row, is_upg = _redundancy_row(want)
+        add("os_server_redundancy", standby, f"{standby} standby server var" + (" (Redundancy upgrade paketi)" if is_upg
+                                                                                else " (katalogda Redundancy upgrade paketi yok: tam Redundancy lisansı)"), row=row)
+        if not is_upg:
+            confirm.append(("OS Server Redundancy: upgrade paketi yok",
+                            "Katalog ST PCS 7 (2024) V9.x -> V10.0 için OS Server Redundancy upgrade paketi listelemez; tam Redundancy "
+                            "lisansı yazıldı. Katalog s. 16/5: redundant operatör istasyonları için iki OS Server / Single Station upgrade "
+                            "paketi gerekir; OS Server upgrade satırlarıyla çift sayım olmaması için ekip karar vermeli."))
     if any(r[2] == "Logic Matrix Viewer" for r in licenses.build_view(an).rows) is False and any(
             a == "Logic Matrix" and b.startswith("var") for a, b, _ in c.flags):
-        add("Logic Matrix Viewer", "tam", (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0) or None,
+        add("logic_matrix_viewer", (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0) or None,
             "Logic Matrix kullanılıyor (OS istasyonu başına)", cids=("LIB_LOGIC_MATRIX",))
     if any("Safety Matrix" in (getattr(b, "features", None) or []) for b in an.as_folders):
-        add("Safety Matrix Viewer", "tam", None, "Safety Matrix tespit edildi")
+        add("safety_matrix_viewer", None, "Safety Matrix tespit edildi")
     if facts["has_pdm"]:
-        add("SIMATIC PDM", "tam", None, "PDM ile parametrelenmiş cihaz var (TAG adedi teyit)", cids=("LIC_PDM_TAGS",))
+        add("pdm_pcs7_100", None, "PDM ile parametrelenmiş cihaz var (TAG adedi teyit)", cids=("LIC_PDM_TAGS",))
+    return out
+
+
+def _redconnect_info(an) -> str:
+    """H-system AS'e bağlı OS PC için Dayanak bilgi satırı (REDCONNECT / CP 1623 / IE General ürün listesine eklenmez)."""
+    cnt = licenses.counts_from_analysis(an).counts
     h_sys = any(re.search(r"-\dH", (o or "").replace(" ", "")) for s in an.stations for o, _, _ in s.cpus)
     n_pc = (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0)
     if h_sys and n_pc:
-        for kalem in ("REDCONNECT Power Pack", "REDCONNECT", "CP 1623"):
-            add(kalem, "tam", n_pc, "H-system AS'e bağlanan OS PC (server / standby / single)", GROUP_SW if kalem != "CP 1623" else "Donanım")
-        confirm.append(("REDCONNECT / CP 1623", "Yeni IPC'de CP 1623 mi, mevcut CP mi kullanılacağı teyit edilmeli."))
-    return out
+        return f"H-AS'e bağlı OS PC: {n_pc} — HARDNET/REDCONNECT ya da IE General seçimi IPC spec'ine göre"
+    return ""
 
 
 def _po_needs(an) -> dict[str, list[int]]:
@@ -255,59 +289,38 @@ def _po_needs(an) -> dict[str, list[int]]:
     return out
 
 
-_OS_SERVER_FULL = re.compile(r"OS\s+Software\s+Server\s+V10\.0", re.I)
-_OS_SERVER_SKIP = re.compile(r"redundan|upgrade|update", re.I)
-
-
-def _os_server_full_candidates(st: dict) -> list[tuple[str, str]]:
-    """Kullanıcı kataloğunda (ayar `katalog_yolu`) 'OS Software Server V10.0' açıklamalı tam lisans satırları: [(MLFB, açıklama)].
-    Katalog yoksa / okunamazsa boş. MLFB uydurulmaz: yalnız katalogdaki satırdan."""
-    path = (st.get("katalog_yolu") or "").strip()
-    if not path or not Path(path).is_file():
-        return []
-    from .offer import catalog
-    out: list[tuple[str, str]] = []
-    for mlfb, desc in catalog.load(Path(path)).items():
-        if _OS_SERVER_FULL.search(desc) and not _OS_SERVER_SKIP.search(desc):
-            out.append((mlfb, desc))
-    return sorted(out)
-
-
 def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None = None) -> list[Product]:
-    """Tam lisans alternatifi (ayar fiyatlama_lisans_modu = 'tam'): istasyon lisansları + PO paketleri (100'lük)."""
-    full, rows = _full(), []
+    """Tam lisans alternatifi (ayar fiyatlama_lisans_modu = 'tam'): ES / OS Single / OS Server / OS Client satırları
+    `data/license_items_V10.0.csv` (Katalog ST PCS 7 2024) MLFB'leriyle; PO paketleri satır olarak yazılmaz.
+    Redundant çiftler (standby sayısı n) `_extra_items` içinde n adet Server Redundancy (2 kurulumluk) olarak yazılır; burada
+    OS Server adedi 2n azaltılır (çift sayım olmasın)."""
+    rows: list[Product] = []
+    want = _want(st)
     lic = licenses.counts_from_analysis(an)
     c = lic.counts
     po = _po_needs(an)
 
     def add(key: str, qty: int | None, why: str):
-        if key in full:
-            desc, mlfb = full[key]
-            rows.append(Product(mlfb, qty, desc, f"Tam lisans: {why}; MLFB teklif örneğinden, katalogla teyit", lic_fids,
-                                "Lisans (tam)"))
+        row = item(key, want)
+        if row:
+            rows.append(Product(row["mlfb"].strip(), qty, row["urun"], f"Tam lisans: {why}; MLFB: {_item_source(row)}", lic_fids,
+                                "Lisans (tam)", "tam lisans"))
     for key, ck, why in (("es_single", "es", "ES"), ("os_single", "os_single", "OS Single Station"),
                          ("os_client", "os_client", "OS Client")):
         if c.get(ck):
             add(key, c[ck], why)
     if c.get("os_server") or {"server", "standby"} & set(lic.roles):
-        qty = c.get("os_server")                    # server + standby (redundant çift = 2); rol belirsizse None
-        cands = _os_server_full_candidates(st or {})
-        if len(cands) == 1:
-            mlfb, desc = cands[0]
-            rows.append(Product(mlfb, qty, desc, "Tam lisans: OS Server (server + standby); MLFB kullanıcı kataloğundan "
-                                "('OS Software Server V10.0' açıklaması)", lic_fids, "Lisans (tam)", "tam lisans"))
-            confirm.append(("Tam lisans: OS Server", f"OS Server tam lisans MLFB'si katalogdan seçildi ({mlfb}); sürüm ve "
-                                                     "PO kademesini katalogla teyit et."))
-        else:
-            rows.append(Product("", qty, "PCS 7 OS Software Server V10.0 (MLFB seçilecek)",
-                                "Tam lisans: OS Server (server + standby); MLFB repoda yok", lic_fids, "Lisans (tam)", "tam lisans"))
-            why = ("katalogda 'OS Software Server V10.0' için birden fazla satır var: " + ", ".join(m for m, _d in cands[:5])
-                   if len(cands) > 1 else "katalog verilmedi (ayar katalog_yolu) veya satır bulunamadı")
-            confirm.append(("OS Server tam lisans MLFB'si: katalog gerekli", f"OS Server tam lisans MLFB'si repoda yok; {why}. "
-                                                                              "Katalogdan seç."))
+        qty = c.get("os_server")                    # server + standby; rol belirsizse None
+        n_stby = sum(1 for o in an.os_projects if o.role == "standby")
+        if qty is not None and n_stby:
+            qty = max(qty - 2 * n_stby, 0)          # redundant çiftler Server Redundancy lisansıyla (2 kurulum) karşılanır
+        if qty != 0:
+            add("os_server", qty, "OS Server" + (" (redundant olmayan server)" if n_stby else ""))
         if qty is None:
             confirm.append(("Adet: OS Server (tam lisans)", "OS Server adedi (server + standby) belirlenemedi; rol teyidi "
                                                             "veya manuel giriş gerekli."))
+    if rows:
+        confirm.append(("Tam lisans modu", FULL_CONFIRM))
     if po:        # PO paket adedi hesaplanmaz: PO satırı yazılmaz, sayılar yalnız Dayanak'ta
         confirm.append(("Tam lisans: PO paketleri", "PO paket satırları yazılmadı; AS RT PO / OS PO sayıları Dayanak dosyasında, "
                                                     "paket seçimini ve adedini ekip yapar."))
@@ -323,6 +336,11 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
     lic_fids = _fids(an, "LICENSES")
     mode = (st.get("fiyatlama_lisans_modu") or "upgrade").strip().lower()
     mode = mode if mode in ("upgrade", "tam") else "upgrade"
+    fam = licenses._parse(getattr(an, "pcs7_family", None))
+    if fam is not None and fam[0] < 8:
+        # V8.x öncesi kademe: 2024 katalogda paket yok; eski paket MLFB'leri veri dosyasında (anahtarsız), ürün listesine yazılmaz
+        confirm.append(("Proje V8 öncesi", "Proje V8 öncesi: 2024 katalogda bu kademe için upgrade paketi yok; tam lisans veya eski "
+                                           "paketin sipariş edilebilirliği teyit edilmeli."))
     if mode == "tam":
         out.extend(_full_license_rows(an, lic_fids, confirm, st))
     lic_in = licenses.counts_from_analysis(an)
@@ -344,23 +362,22 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
     facts = _facts(an, bool(out))
     opts = [("OpenPCS 7", "has_opc", ("OS_OPC", "OPC_3RD_PARTY"), "OS projesinde OPC konfigürasyonu var"),
             ("SFC Visualization", "has_sfc_visu", ("SFC_VISU",), "OS projesinde SFC görselleştirme verisi var")]
-    full = _full()
     sfc_os = sum(1 for o in an.os_projects if o.sfc.get("filled") and o.role not in ("library", "reference"))
     for name, key, cids, why in opts:
         if not facts.get(key):
             continue
         fk = {"has_opc": "openpcs", "has_sfc_visu": "sfc_visu"}.get(key)
         qty = sfc_os or None if key == "has_sfc_visu" else None
-        if fk and fk in full:
-            desc, mlfb = full[fk]
-            out.append(Product(mlfb, qty, desc, f"{why}; MLFB teklif örneklerinden, katalogla teyit", _fids(an, *cids), GROUP_SW))
-            confirm.append((f"Katalog teyidi: {name}", f"{name} MLFB'si (data/full_licenses_V10.0.csv) katalogla teyit edilmeli"
-                            + ("; adet belirlenemedi, müşteriden / manuel girişten al." if qty is None else ".")))
+        crow = item(fk, want) if fk else None
+        if crow:
+            out.append(Product(crow["mlfb"].strip(), qty, crow["urun"], f"{why}; MLFB: {_item_source(crow)}", _fids(an, *cids), GROUP_SW))
+            confirm.append((f"Katalog teyidi: {name}", f"{name} MLFB'si (data/license_items_V10.0.csv, {crow['katalog_sayfa']}) "
+                            "katalogdan; sürümü teyit et" + ("; adet belirlenemedi, müşteriden / manuel girişten al." if qty is None else ".")))
         else:
             out.append(Product("", None, f"{name} V10.0 (MLFB seçilecek)", why, _fids(an, *cids), GROUP_SW))
             confirm.append((f"MLFB / adet: {name}", f"{name}: repoda MLFB verisi yok; V10.0 ürününü ve adedini seç, "
                                                     "mevcut lisansla karşılaştır."))
-    out.extend(_extra_items(an, facts, out, confirm))
+    out.extend(_extra_items(an, facts, out, confirm, st))
     from . import mlfb_info
     for m in an.hw_matches:
         if m.kind != "modül" or "bulunamadı" not in str(m.status) or "aksesuar" in (m.note or "").lower():
@@ -512,7 +529,8 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None) -
         if s in ("BLOCKER", "RİSK") and f.verified and f.fid:
             first = re.split(r"(?<=[.!?])\s", f.detail.strip(), maxsplit=1)[0]
             risks.append((f.fid, f.title, s, f.scope, first[:240]))
-    return PricingDraft(cust, products, eng, tech, confirm, risks, other, po_notes)
+    info = [t for t in (_redconnect_info(an),) if t]
+    return PricingDraft(cust, products, eng, tech, confirm, risks, other, po_notes, info)
 
 
 # ---------------------------------------------------------------------------
@@ -524,6 +542,7 @@ def _basis_rows(d: PricingDraft) -> list[list]:
               ", ".join(e.finding_ids)] for e in d.engineering]
     rows += [["Diğer Maliyetler", f"{t} / {p}: {x}", why, ""] for t, p, x, _q, why in d.other_costs]
     rows += [["PO sayısı", n, "backup'tan okunan sayı (bilgi; PO paket adedi hesaplanmadı)", ""] for n in d.po_notes]
+    rows += [["Bilgi", n, "ürün listesine eklenmedi; ekip IPC spec'ine göre doldurur", ""] for n in d.info_notes]
     return rows
 
 
@@ -896,6 +915,7 @@ class _Fill:
                 self.res.leftover += [f"{p.mlfb or '-'} · {p.desc}" for p in self.d.products]
                 return
             proj = self.b.sheet(tgt)
+            self.proj_entry = tgt            # sayfa adı formülden çözülür ('Proje' / '3' ...); sabit varsayılmaz
             h = _header(proj, {"mlfb": ("mlfb",), "qty": ("qty", "adet", "miktar"),
                                "desc": ("product description", "description", "ürün açıklaması", "açıklama"),
                                "group": ("item group",), "unit": ("unit", "birim")})
@@ -1073,7 +1093,7 @@ class _Fill:
 
     # ---- taslak notu: 'Proje' sayfası üst satırında boş, formülsüz hücre (yoksa Dayanak'a yazılır)
     def draft_note(self) -> None:
-        ent = self.b.named("Proje")
+        ent = getattr(self, "proj_entry", None) or self.b.named("Proje")
         if ent:
             sh = self.b.sheet(ent)
             if sh.is_empty("B", 1) and sh.put("B", 1, DRAFT_NOTE):
