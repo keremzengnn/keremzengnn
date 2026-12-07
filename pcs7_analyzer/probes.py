@@ -177,7 +177,10 @@ def _mdf_deep(src, max_mdf: int) -> list[str]:
         if e.size > max_mdf:
             lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): çok büyük, taranmadı")
             continue
-        sc = scan_mdf(src.read_bytes(e.rel))
+        data = src.read_bytes(e.rel)
+        sc = scan_mdf(data)
+        if not sc.tables:
+            lines += _schobjs_shape(data)
         lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): sayfa={sc.n_pages}, adı çözülen tablo={len(sc.tables)}, "
                      f"kullanıcı tablosu={len(sc.user_tables)}, zincir={'çözüldü' if sc.chain_ok else 'çözülemedi'}, "
                      f"syscolpars sütun teyidi={'geçti' if sc.schema_ok else 'geçmedi'}, "
@@ -204,6 +207,35 @@ def wincc_conn_probe(src, max_mdf: int = 256 * 1024 * 1024) -> list[str]:
         return _wincc_conn_probe(src, max_mdf)
     except Exception as ex:  # noqa: BLE001
         return [f"- wincc_conn_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _schobjs_shape(d: bytes, max_rows: int = 3) -> list[str]:
+    """Ad çözülemeyen .mdf için sysschobjs (nesne 34) satır yapısı: sayfa/slot sayısı, ilk satırların status baytları,
+    sabit uzunluk, sütun / değişken sütun sayısı ve ilk değişken sütunun ilk 24 baytı (hex). Değer çözülmez; format teşhisi için."""
+    import struct
+    out, n_pages, n_rows = [], 0, 0
+    for pg in range(len(d) // 8192):
+        b = d[pg * 8192:(pg + 1) * 8192]
+        if b[1] != 1 or struct.unpack_from("<i", b, 24)[0] != 34:
+            continue
+        n_pages += 1
+        n = struct.unpack_from("<H", b, 22)[0]
+        n_rows += n
+        for s in range(min(n, max_rows)):
+            if len(out) >= max_rows:
+                break
+            try:
+                off = struct.unpack_from("<H", b, 8190 - 2 * s)[0]
+                st_a, st_b, fe = b[off], b[off + 1], struct.unpack_from("<H", b, off + 2)[0]
+                nc = struct.unpack_from("<H", b, off + fe)[0] if off + fe + 2 <= 8192 else -1
+                nb = (nc + 7) // 8 if nc >= 0 else 0
+                vc = struct.unpack_from("<H", b, off + fe + 2 + nb)[0] if off + fe + 4 + nb <= 8192 else -1
+                head = b[off + fe + 4 + nb + 2 * max(vc, 0): off + fe + 4 + nb + 2 * max(vc, 0) + 24].hex()
+                out.append(f"    - sysschobjs satır örneği: status=0x{st_a:02X}/0x{st_b:02X}, sabit={fe}, sütun={nc}, "
+                           f"değişken={vc}, ilk değişken sütun (hex, 24 bayt)={head}")
+            except (struct.error, IndexError):
+                out.append("    - sysschobjs satır örneği: okunamadı")
+    return [f"    - sysschobjs (nesne 34): sayfa={n_pages}, slot={n_rows}"] + out
 
 
 def _mdf_rows(d: bytes):

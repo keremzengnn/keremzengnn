@@ -699,12 +699,27 @@ def qa_contra_offer_opc(q):
     sentence = next((w for w, t in lines if _OPC_SENTENCE.search(t)), None)
     if not sentence:
         return
-    for w, t in lines:
-        if "OpenPCS 7" in t and not _OPC_SENTENCE.search(t):
-            unknown = bool(re.search(r"adet belirlenemedi", t)) or bool(re.search(r"\|\s*-\s*(\||$)", t))
-            if unknown:
-                yield Issue(HATA, "CONTRA_OFFER_OPC", "OPC cümlesi var ama OpenPCS 7 adedi belirsiz: " + t[:80], sentence)
+    # Adet yalnız giriş sayfasının adet sütunundan okunur ('Qty' başlıklı Proje sayfası; yoksa 'Adet'). Ürün Listesi'ndeki
+    # '-' değerleri fiyat formüllerinin boş sonucudur, adet değildir (gerçek çıktıda yanlış HATA'ya yol açtı).
+    for want in ("qty", "adet"):
+        for sheet, rows in (q.offer or {}).items():
+            hdr_i = next((i for i, r in enumerate(rows[:10])
+                          if any(str(c).strip().lower() == want for c in r) and any("mlfb" in str(c).lower() for c in r)), None)
+            if hdr_i is None:
+                continue
+            qcol = next(j for j, c in enumerate(rows[hdr_i]) if str(c).strip().lower() == want)
+            for r in rows[hdr_i + 1:]:
+                t = " | ".join(str(c) for c in r)
+                if "OpenPCS 7" not in t:
+                    continue
+                qty = str(r[qcol]).strip() if qcol < len(r) else ""
+                if qty in ("", "-", "0") or "belirlenemedi" in qty:
+                    yield Issue(HATA, "CONTRA_OFFER_OPC", "OPC cümlesi var ama OpenPCS 7 adedi belirsiz: " + t[:80], sentence)
                 return
+    for w, t in lines:                       # adet sütunu bulunamadıysa: Teyit sayfasında 'adet belirlenemedi' maddesi
+        if "OpenPCS 7" in t and "adet belirlenemedi" in t:
+            yield Issue(HATA, "CONTRA_OFFER_OPC", "OPC cümlesi var ama OpenPCS 7 adedi belirsiz: " + t[:80], sentence)
+            return
 
 
 def qa_contra_offer_model(q):

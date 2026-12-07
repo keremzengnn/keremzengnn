@@ -207,3 +207,18 @@ def test_probe_lists_user_tables_main_first():
     first = [l for l in out if l.startswith("  - ")]
     assert len(first) == 2 and "ArchiveManager: 1" in out[0]
     assert wincc_mdf_probe(SimpleNamespace(entries=list(reversed(src.entries)), read_bytes=src.read_bytes))[1] == first[0]
+
+
+def test_schobjs_shape_probe_reports_structure_without_values():
+    from pcs7_analyzer.probes import _schobjs_shape
+    page = bytearray(8192)
+    page[1] = 1                                   # veri sayfası
+    struct.pack_into("<i", page, 24, 34)           # nesne 34 = sysschobjs
+    struct.pack_into("<H", page, 22, 1)            # 1 slot
+    struct.pack_into("<H", page, 8190, 96)         # slot 0 -> ofset 96
+    page[96], page[97] = 0x30, 0x00
+    struct.pack_into("<H", page, 98, 8)            # sabit kısım sonu
+    struct.pack_into("<H", page, 104, 2)           # 2 sütun
+    out = _schobjs_shape(bytes(page) + bytes(8192))
+    assert out[0] == "    - sysschobjs (nesne 34): sayfa=1, slot=1"
+    assert "status=0x30/0x00, sabit=8, sütun=2" in out[1]

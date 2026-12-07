@@ -93,6 +93,19 @@ def test_contra_offer_opc(tmp_path):
     write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Teknik Açıklamalar": [["Sıra No", "Müşteri"], sent],
                                                  "Ürün Listesi": [["MLFB", "Adet", "Ürün"], ["6ES7652-0XX", "1", "OpenPCS 7 V10.0"]]})
     assert "CONTRA_OFFER_OPC" not in checks(tmp_path)
+    # gerçek çıktı: adet Proje sayfasında 1; Ürün Listesi'ndeki '-' fiyat formüllerinin boş sonucu -> HATA değil
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {
+        "Teknik Açıklamalar": [["Sıra No", "Müşteri"], sent],
+        "Proje": [["Position", "Item Group Number 1", "Product Description", "MLFB", "Qty", "Unit"],
+                  ["", "Yazılım", "PCS 7 OpenPCS 7 V10.0", "6ES7658-0HX78-2YH0", "1", "Piece(s)"]],
+        "Ürün Listesi - Fiyatlama": [["Poz.", "MLFB", "Adet", "Ürün Açıklaması", "GCK", "Teslim", "GA"],
+                                     ["0050", "", "", "PCS 7 OpenPCS 7 V10.0", "", "", "-", "1", "-"]]})
+    assert "CONTRA_OFFER_OPC" not in checks(tmp_path)
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {
+        "Teknik Açıklamalar": [["Sıra No", "Müşteri"], sent],
+        "Proje": [["Position", "Item Group Number 1", "Product Description", "MLFB", "Qty", "Unit"],
+                  ["", "Yazılım", "PCS 7 OpenPCS 7 V10.0", "6ES7658-0HX78-2YH0", "", "Piece(s)"]]})
+    assert checks(tmp_path)["CONTRA_OFFER_OPC"][0].level == HATA
 
 
 def test_contra_offer_model(tmp_path):
