@@ -23,7 +23,8 @@ def test_compute_counts(an):
     assert q["hw_total"] == len(an.stations) and q["hw_sure"] == sum(1 for s in an.stations if s.kind == "cfg")
     n = len(an.as_folders)
     assert q["folders_total"] + q["folders_empty"] + q["folders_ob_only"] == n and q["folders_sure"] <= q["folders_total"]
-    assert q["confirm"] == len(confirm.collect(an))
+    from pcs7_analyzer.report import confirm_items      # raporun teyit bölümüyle aynı sayı (report_ir stats.confirm_count)
+    assert q["confirm"] == len(confirm_items(an)) >= len(confirm.collect(an))
     assert q["warnings"] == len(an.warnings)
 
 

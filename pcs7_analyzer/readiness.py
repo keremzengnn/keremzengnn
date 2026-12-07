@@ -66,7 +66,7 @@ def analysis_station_counts(an) -> dict:
     """Analysis -> station_counts (ES içindeki OS projeleri; sadece-OS girdide hepsi; library / referans hariç)."""
     es_any = any(o.in_es for o in an.os_projects)
     roles = Counter(o.role for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference"))
-    h = any(getattr(s, "h_sync", 0) or any(is_h_cpu(o, n) for o, _, n in s.cpus) for s in an.stations)
+    h = any(is_h_station(s) for s in an.stations)
     return station_counts(roles, h, es_any)
 
 
@@ -74,6 +74,12 @@ def is_h_cpu(mlfb: str, name: str = "") -> bool:
     """H CPU: MLFB / adda '-<rakam>H' (410-5H, 414-4H, 417-4H). Teklif kuralıyla aynı kalıp."""
     import re
     return any(re.search(r"-\dH", (x or "").replace(" ", "").upper()) for x in (mlfb, name))
+
+
+def is_h_station(s) -> bool:
+    """H-system station: H-Sync modülü var veya CPU'su H CPU (`is_h_cpu`). Rapor, readiness, checks, roadmap ve
+    envanter H sayımının TEK kaynağı (aynı rapor içinde farklı H sayısı çıkmasın)."""
+    return bool(getattr(s, "h_sync", 0)) or any(is_h_cpu(o, n) for o, _, n in getattr(s, "cpus", []) or [])
 
 
 def _ex(items, n=2) -> str:
@@ -135,8 +141,12 @@ def backup_coverage(an) -> list[list[str]]:
                  "paket adetleri girdi sayımına göre"])
     rows.append(["Compatibility Tool çıktısı", VERI_YOK, "-",
                  "3rd party / add-on yazılım uyumu teyit edilemez; tesis PC'lerinde çalıştırılmalı"])
-    rows.append(["CPU local data / F program şifresi", VERI_YOK, "-",
-                 "Download'da local data yetersizliği ve F block update'te şifre sorusu öngörülemez; müşteriden alınmalı"])
+    if any("F-System" in b.features for b in an.as_folders):
+        rows.append(["CPU local data / F program şifresi", VERI_YOK, "-",
+                     "Download'da local data yetersizliği ve F block update'te şifre sorusu öngörülemez; müşteriden alınmalı"])
+    else:    # F-System yok: F program şifresi sorulmaz ('F-System: yok' satırıyla çelişmesin)
+        rows.append(["CPU local data", VERI_YOK, "-",
+                     "Download'da local data yetersizliği öngörülemez; müşteriden / HW Config'ten alınmalı"])
     rows += _extra_coverage(an)
     return rows
 
@@ -169,13 +179,14 @@ def _extra_coverage(an) -> list[list[str]]:
 
 def quote_inputs(an) -> list[list[str]]:
     """[girdi, değer, kaynak / güven] — teklif hazırlığı için sayılar. Süre / fiyat üretilmez."""
+    from .report import unique_stations       # rapor 'Mevcut mimari' ile aynı station kümesi
     rows = []
-    sts = an.stations
+    sts = unique_stations(an)
     cpus = Counter()
     for s in sts:
         for o, fw, n in s.cpus:
             cpus[(describe(o)[0] or n or o) + (f" {fw}" if fw else "")] += 1
-    h = sum(1 for s in sts if any("-5H" in o.upper() or "5H" in (n or "").upper() for o, _, n in s.cpus))
+    h = sum(1 for s in sts if is_h_station(s))
     rows.append(["AS (HW station)", f"{len(sts)} station, {h} H-system" if sts else VERI_YOK,
                  f"HW Config / .s7h ({KANIT})" if sts else "HW bulunamadı"])
     if cpus:

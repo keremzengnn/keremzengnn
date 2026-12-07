@@ -60,6 +60,8 @@ class Inventory:
     blockmap_diag: str = ""                              # blockmap_tanisi.txt (isimler maskeli)
     folder_as: dict = field(default_factory=dict)        # {block klasörü rel: "AS02 (S7 program P, CPU 414-5H, S7-400H, rack/slot 0/3; ÇIKARIM)"}
     special_blocks: list = field(default_factory=list)   # 'Özel bloklar' satırları (Kategori = sütun 2)
+    special_spans: list = field(default_factory=list)    # [(proje klasörü, block klasörü, ilk, son)] special_blocks içinde
+    special_cats: Counter = field(default_factory=Counter)   # kategori -> block sayısı (eski kopyalar hariç; özet sayfası)
     blockmap: object = None                              # blockmap.BlockMap (bir kez çözülür)
     projects_meta: list = field(default_factory=list)    # [(ad, proje klasörü, en yeni dosya tarihi)]
     hw_stations: list = field(default_factory=list)      # HW export: [dict(name, rel, f_capable, pdm, used_s7, items)]
@@ -553,6 +555,22 @@ def _attention_cell(cats: Counter) -> str:
 SPECIAL_SUMMARY_NUMBERS = 15   # özet satırında listelenen block numarası sayısı
 
 
+def _special_rows_of(inv, info) -> list[list]:
+    """Bir block klasörünün 'Özel bloklar' satırları (inv.special_spans ile)."""
+    for _proj, path, s, e in getattr(inv, "special_spans", None) or []:
+        if path == info.path:
+            return inv.special_blocks[s:e]
+    return []
+
+
+def _special_rows_current(inv, stale: set) -> list[list]:
+    """Eski kopyalar hariç 'Özel bloklar' satırları (Mevcut durum sayımı; 'Özel bloklar' özet sayfası ile aynı küme)."""
+    spans = getattr(inv, "special_spans", None) or []
+    if not spans:
+        return list(getattr(inv, "special_blocks", None) or [])
+    return [r for proj, _p, s, e in spans if proj not in stale for r in inv.special_blocks[s:e]]
+
+
 def _special_summary(cats: Counter, nums: dict) -> list[list]:
     """'Özel bloklar' özet satırları: Kategori · Adet · Block numaraları (_cat_order sırası)."""
     order = _cat_order()
@@ -607,6 +625,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     detail: list = []
     no_as: list[str] = []
     spans = []                                       # [(info, bf, ilk satır, son satır)] -> çağıran sütunu
+    stale, _ = _stale_dirs(inv)                      # 'Mevcut durum' ile aynı kural: eski kopyalar özet sayımına girmez
     for i, info in enumerate(d.block_folders, 1):
         if info.is_empty:
             continue
@@ -628,9 +647,13 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             folder_paths.append(info.path)
             continue
         fb_sets[info.path] = {b.number for b in bf.blocks if b.kind == "FB"}
-        rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info), all_nums, detail)
-        all_cats.update(cats)
-        unknown_auth |= unk
+        old_copy = info.project in stale        # aynı projenin eski kopyası: satırlar sayfada, özet sayımında yok
+        rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info),
+                                        None if old_copy else all_nums, detail)
+        if not old_copy:
+            all_cats.update(cats)
+            unknown_auth |= unk
+        inv.special_spans.append((info.project, info.path, len(special.rows), len(special.rows) + len(rows)))
         folders.rows.append([proj, as_lab, _count_cell(bf.counts), _library_cell(bf, unv_authors), _attention_cell(cats)])
         folder_paths.append(info.path)
         spans.append((info, bf, len(special.rows), len(special.rows) + len(rows)))
@@ -654,9 +677,10 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         _caller_column(src, d, bm, inv, spans, log)
     except Exception as e:  # noqa: BLE001 - çağıran bilgisi opsiyonel; envanter devam eder
         inv.warnings.append(f"XUTILS çağrı ağacı okunamadı ({type(e).__name__}: {e})")
-    inv.special_blocks = list(special.rows)                      # Mevcut durum sayımı: tam liste
+    inv.special_blocks = list(special.rows)                      # tam liste (eski kopyalar dahil)
+    inv.special_cats = Counter(all_cats)                         # Mevcut durum + özet sayfası sayımı (eski kopyalar hariç)
     summary = Sheet("Özel bloklar", ["Kategori", "Adet", "Block numaraları"], _special_summary(all_cats, all_nums),
-                    note=special.note)
+                    note=special.note + (" Adet: aynı projenin eski kopyaları hariç (en yeni kopya sayılır)." if stale else ""))
     det = Sheet("Özel blok detayı", list(SPECIAL_DETAIL_HEADERS), _special_detail_rows(detail),
                 widths=[22, 22, 20, 18, 8, 100], wrap_cols=[5])
     inv.sheets += [folders, summary, det]
@@ -812,9 +836,10 @@ def wincc_build_label(build: str) -> str:
 
 
 def client_signature(listing: dict) -> frozenset:
-    """Client yapı imzası = OS dosyalarının İSİM seti (<pc>/ bilgisayar adı klasörü hariç); analyze._analyze_os ile aynı
-    mantık (boyut farkı imzaya girmez)."""
-    return frozenset(r for r in listing if not r.startswith("<pc>/"))
+    """Client yapı imzası = OS dosyalarının İSİM seti (<pc>/ bilgisayar adı klasörü ve '@' ile başlayan sistem / faceplate
+    dosyaları hariç; boyut farkı imzaya girmez). TEK tanım: analyze._analyze_os client grupları da bunu kullanır
+    (envanter ve rapor aynı grup sayısını / farkı yazar)."""
+    return frozenset(r for r in listing if not r.startswith("<pc>/") and not r.rsplit("/", 1)[-1].startswith("@"))
 
 
 # Yapı tanısında açık yazılan (müşteriye özgü olmayan) STEP 7 / WinCC klasör adları
@@ -1235,11 +1260,14 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                 v = _author_ver(author, unv) or author or "-"
                 libs[lib][v][0] += n
                 libs[lib][v][1].add(lab)
-        custom["custom"][lab] += sum(1 for b in bf.blocks if b.kind == "FB" and b.library == "custom"
-                                     and subblk.is_known_integrator(b.author))
-        custom["unknown"][lab] += sum(1 for b in bf.blocks if b.kind == "FB" and b.library == "custom"
-                                      and not subblk.is_known_integrator(b.author))
-        custom["headerless"][lab] += sum(1 for b in bf.blocks if b.kind == "FB" and b.library == "custom/unknown")
+        # 'Özel bloklar' sayfasıyla aynı kategori (subblk.block_category, symbol adıyla): header'sız F-block'lar
+        # F-System sayılır, 'header'sız custom' sayılmaz (sayfa ile özet satırı çelişmesin)
+        for r in _special_rows_of(inv, info):
+            if len(r) > 3 and r[3] == "FB":
+                key = {subblk.CAT_CUSTOM: "custom", subblk.CAT_UNKNOWN_AUTHOR: "unknown",
+                       subblk.CAT_PROTECTED_NON_SIEMENS: "unknown", subblk.CAT_HEADERLESS: "headerless"}.get(r[2])
+                if key:
+                    custom[key][lab] += 1
     _confirm_author_versions(inv, unv)
     for lib in sorted(libs):
         val = "; ".join(f"{v}: {n} block ({', '.join(sorted(ps))})" for v, (n, ps) in sorted(libs[lib].items(), key=lambda kv: _ver_key(kv[0])))
@@ -1261,13 +1289,20 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                    "SFC": "SFC system"}
     need = [r["name"] for r in _load_required_setups()          # sürümler yukarıdaki Library satırlarında (tekrar yok)
             if (r.get("library") or feature_lib.get(r.get("feature", ""))) in lib_names]
+    cur = [bf for info, bf in inv.block_data if info.project not in stale]
+    lm = [bf for bf in cur if any(b.library == "Logic Matrix" for b in bf.blocks)]
+    if lm and all(bf.memo_available for bf in lm) and not any(
+            bf.instances_per_fb.get(("FB", b.number), 0) for bf in lm for b in bf.blocks if b.library == "Logic Matrix"):
+        # analiz raporundaki 'Logic Matrix kurulu, kullanılmıyor' ile çelişmesin: block var, instance yok
+        need = [n + " (AS'te instance yok)" if n == "Logic Matrix" else n for n in need]
     if need:   # analiz raporu 'Kullanılan opsiyon / add-on' ile aynı ürün adları (gerekli kalem / adet orada)
         rows.append(["Library", "Kullanılan opsiyon / add-on", f"{len(need)}: {', '.join(need)} -> gerekli kalem ve adet: "
                      "analiz raporu 'Kullanılan opsiyon / add-on'"])
-    special = getattr(inv, "special_blocks", None) or []
-    if special:
-        cats = Counter(str(r[2]) if len(r) > 2 else "-" for r in special)
-        rows.append(["Library", "Özel block", f"{len(special)} block ({', '.join(f'{k} {n}' for k, n in cats.most_common())})"
+    cats = Counter({k: n for k, n in (getattr(inv, "special_cats", None) or {}).items() if n})
+    if not cats:      # eski envanter nesnesi (special_cats yok): satır sayımı
+        cats = Counter(str(r[2]) if len(r) > 2 else "-" for r in _special_rows_current(inv, stale))
+    if cats:          # 'Özel bloklar' özet sayfasındaki Adet sütunuyla aynı sayılar (block başına, eski kopyalar hariç)
+        rows.append(["Library", "Özel block", f"{sum(cats.values())} block ({', '.join(f'{k} {n}' for k, n in cats.most_common())})"
                      " -> 'Özel bloklar' sayfası"])
 
     # 3) Hardware: station başına tek satır (export); export'u olmayan proje -> backup taraması (çıkarım)

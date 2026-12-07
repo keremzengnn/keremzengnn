@@ -236,7 +236,9 @@ def test_every_qa_check_has_a_firing_fixture():
     covered = {"qa_unreadable", "qa_placeholders", "qa_actions", "qa_glossary", "qa_counts", "qa_highlight", "qa_direct_format",
                "qa_excel_errors", "qa_forbidden_words", "qa_source_paths", "qa_empty_sections", "qa_omitted_blocker", "qa_mask", "qa_cell_words",
                "qa_table_layout", "qa_repeats",
-               "qa_duplicate_as", "qa_os_only_assurance", "qa_bare_mlfb", "qa_word_cell_cut", "qa_status_labels"}   # fixture'lar: test_qa_quality.py
+               "qa_duplicate_as", "qa_os_only_assurance", "qa_bare_mlfb", "qa_word_cell_cut", "qa_status_labels",   # test_qa_quality.py
+               "qa_contra_as_count", "qa_contra_blocker", "qa_contra_fsystem", "qa_contra_confirm_count",
+               "qa_contra_index_counts", "qa_contra_logic_matrix", "qa_contra_accessory", "qa_contra_clients"}  # test_qa_contra.py
     assert {c.__name__ for c in QA_CHECKS} == covered
 
 

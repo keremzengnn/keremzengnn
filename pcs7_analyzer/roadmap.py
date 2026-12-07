@@ -357,9 +357,11 @@ def _phase4(an) -> list:
 def _phase5(an) -> list:
     steps = []
     if an.as_folders:
+        has_410 = any(re.match(r"6ES7 ?410-5H", o or "", re.I) for s in an.stations for o, _, _ in s.cpus)
         steps.append(_generic("AS: complete compile + download",
-                              "Update Block Types sonrası complete compile + complete download (CPU 410-5H'de "
-                              "TCiR). Download'da CPU local data yeterliliği kontrol edilmeli.",
+                              "Update Block Types sonrası complete compile + complete download"
+                              + (" (CPU 410-5H'de TCiR)" if has_410 else "")      # TCiR adımıyla çelişmesin
+                              + ". Download'da CPU local data yeterliliği kontrol edilmeli.",
                               sources=[INTERNAL], why_an=an, check_ids=["LIB_INTERFACE", "LIB_SFC", "BLK_FC_SIZE"]))
     steps.append(_from_checks(an, "Custom block fonksiyon testleri", ["BLK_CUSTOM"],
                               detail="Custom block'lar için dry-run'da compile ve fonksiyon testi (AS bazında)."))
@@ -378,7 +380,8 @@ def _phase5(an) -> list:
                               "yeni archive segment / redundancy durumu kontrolü (iç doküman: redundant OS download donma analizi).",
                               sources=[INTERNAL], owner=OWNER_BOTH))
     fat = ["AS ↔ OS connection'ları", "alarm ve archive", "faceplate / picture'lar"]
-    if any(any("5H" in (n or o).upper() for o, _, n in s.cpus) for s in an.stations):
+    from .readiness import is_h_station          # H sayımının tek kaynağı
+    if any(is_h_station(s) for s in an.stations):
         fat.append("H-system redundancy switchover")
     if [o for o in an.os_projects if o.role == "standby"]:
         fat.append("OS server ↔ standby redundancy")

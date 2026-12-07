@@ -220,6 +220,34 @@ def _clean_status(s: str) -> str:
     return re.sub(r",?\s*teyit (edilmeli|gerekli)", "", str(s)).strip()
 
 
+def is_accessory(m) -> bool:
+    """Released Modules listesinde ayrıca yer almayan aksesuar (H-Sync modülü / sync kablosu; released_modules.ACCESSORIES)."""
+    return "aksesuar" in (getattr(m, "note", "") or "").lower()
+
+
+def hw_status(m) -> str:
+    """HwMatch -> kullanıcıya görünen durum. Aksesuar 'bulunamadı' yazılmaz: HW_Ozet / envanter ile aynı ifade
+    (hw_view.ACCESSORY_STATUS) ve 'AS hardware' bulgusundaki sayıma girmez (checks HW_RELEASED aksesuarı hariç tutar)."""
+    if is_accessory(m):
+        from .hw_view import ACCESSORY_STATUS
+        return ACCESSORY_STATUS
+    return _clean_status(m.status)
+
+
+def module_model(an, order: str) -> str:
+    """Model / açıklama: Released Modules listesi -> projenin HW Config adı -> MLFB ailesi (hw_view / envanter ile aynı öncelik;
+    aynı MLFB'ye rapor, Excel ve envanterde farklı model adı yazılmaz)."""
+    from .mlfb_info import SRC_FAMILY
+    desc, src = describe(order)
+    if desc and src != SRC_FAMILY:
+        return desc
+    for s in getattr(an, "stations", []) or []:
+        n = (getattr(s, "names", None) or {}).get(order)
+        if n:
+            return n
+    return desc
+
+
 def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
     """Rapor katmanında ana tablodan çıkarılan, doğrulanmamış bilgiler (tanınmayan author, belirsiz eşleme, çağıranlar …)."""
     out: list[ConfirmItem] = []
@@ -372,10 +400,20 @@ WORD_MAX_FINDINGS = 3  # müşteri raporu: konu başına gösterilen bulgu / aks
 WORD_CELL_WORDS = 30   # müşteri raporu (Word) bulgu cümlesi limiti; tam metin HTML + Excel 'Bulgular'
 
 
+_ABBREV = {"s.", "vb.", "ör.", "bkz.", "no.", "nr.", "max.", "min.", "yak.", "vs."}
+
+
 def _first_sentence(d: str, limit: int = WORD_CELL_WORDS) -> str:
-    """İlk cümle (ondalık / versiyon noktalarında bölmez), en fazla `limit` kelime."""
-    m = re.search(r"(?<=[^\d\s][.!?])\s+(?=[A-ZÇĞİÖŞÜ0-9])", d)
-    s = d[:m.start()] if m else d
+    """İlk cümle (ondalık / versiyon noktalarında, kısaltmada ('s. 19', 'vb.') ve açık köşeli / normal parantez içinde
+    bölmez: '[1, Bölüm 4.3, s. 19]' yarım kalmasın), en fazla `limit` kelime."""
+    s = d
+    for m in re.finditer(r"(?<=[^\d\s][.!?])\s+(?=[A-ZÇĞİÖŞÜ0-9])", d):
+        head = d[:m.start()]
+        last = head.rsplit(None, 1)[-1].lstrip("([").lower() if head.split() else ""
+        if last in _ABBREV or head.count("[") > head.count("]") or head.count("(") > head.count(")"):
+            continue
+        s = head
+        break
     words = s.split()
     if len(words) <= limit:
         return s
@@ -818,7 +856,14 @@ def prep_list(an: Analysis) -> list[str]:
     if "IM_DRV" in ids:
         items.append("IM_DRV block'ları update öncesi system chart'lardan geçici chart'lara taşınmalı [1, Bölüm 6.1].")
     if "LIB_LOGIC_MATRIX" in ids:
-        items.append("Logic Matrix: kullanılıyorsa library update zorunlu [1, Bölüm 9.9.4]; kullanılmıyorsa kaldırma kararı.")
+        lm_sts = [str(v.get("status", "")) for v in (an.lm_status or {}).values()]
+        if lm_sts and all(s.startswith(SETUP_UNUSED) for s in lm_sts):      # durum biliniyor: koşullu cümle yok
+            items.append("Logic Matrix kurulu, kullanılmıyor: kaldırma kararı müşteriyle alınmalı; kalacaksa library "
+                         "update zorunlu [1, Bölüm 9.9.4].")
+        elif any(s.startswith("kullanılıyor") for s in lm_sts):
+            items.append("Logic Matrix kullanılıyor: library update zorunlu [1, Bölüm 9.9.4].")
+        else:
+            items.append("Logic Matrix: kullanılıyorsa library update zorunlu [1, Bölüm 9.9.4]; kullanılmıyorsa kaldırma kararı.")
     return [docrefs.with_page(x) for x in items]
 
 
@@ -975,7 +1020,8 @@ ARCH_MAX = 6       # "Mevcut mimari" madde üst sınırı (Word dahil)
 
 
 def _is_h_station(s) -> bool:
-    return bool(getattr(s, "h_sync", 0)) or any("5H" in (n or o).upper() or "-5H" in o for o, _, n in s.cpus)
+    from .readiness import is_h_station          # H sayımının tek kaynağı
+    return is_h_station(s)
 
 
 def architecture_items(an: Analysis) -> list[str]:
@@ -992,6 +1038,12 @@ def architecture_items(an: Analysis) -> list[str]:
     from .readiness import analysis_station_counts, station_counts_text
     st_txt = station_counts_text(analysis_station_counts(an)) if an.os_projects else ""
     if st_txt:
+        # rolü teyitte olan client: lisans tablosunda OS Client adedi '-' kalır; sayı burada kesin gibi durmasın
+        es_any = any(getattr(o, "in_es", False) for o in an.os_projects)
+        noted = sorted({o.info.name for o in an.os_projects if o.role == "client" and getattr(o, "role_note", "")
+                        and (getattr(o, "in_es", False) or not es_any)})
+        if noted:
+            st_txt += f" (client rolü teyit listesinde: {_fmt_list(noted, 3)})"
         items.append(f"**İstasyonlar:** {st_txt}.")             # envanter 'Mevcut durum' ile aynı satır
     from . import netpro_view
     subnets = sum(len(getattr(s, "subnets", []) or []) for _, s in netpro_view._structures(getattr(an, "net_structure", None)))
@@ -999,9 +1051,25 @@ def architecture_items(an: Analysis) -> list[str]:
         items.append(f"**Ağ:** {subnets} subnet.")
     rs = getattr(an, "required_setups", None) or []
     named = [r for r in rs if r.setup_id != "unknown_author"]
+    unused = [r.name for r in named if setup_unused(an, r)]
     if named:
-        items.append(f"**Opsiyon / add-on:** {len(named)} kullanılıyor; liste aşağıda.")
+        used = len(named) - len(unused)
+        txt = (f"{used} kullanılıyor" if used else "") + (", " if used and unused else "") + (
+            f"{len(unused)} kurulu ama kullanılmıyor ({', '.join(unused)})" if unused else "")
+        items.append(f"**Opsiyon / add-on:** {txt}; liste aşağıda.")
     return items[:ARCH_MAX]
+
+
+SETUP_UNUSED = "kurulu, kullanılmıyor"
+
+
+def setup_unused(an: Analysis, r) -> bool:
+    """Opsiyon block'ları var ama kullanılmıyor mu (Logic Matrix: LIB_LOGIC_MATRIX 'kurulu, kullanılmıyor' ile aynı durum).
+    Rapor 'Mevcut mimari', 'Kullanılan opsiyon / add-on' tablosu ve Excel 'Setup_Addon' bunu kullanır (çelişki olmasın)."""
+    if getattr(r, "setup_id", "") != "logic_matrix":
+        return False
+    sts = [str(v.get("status", "")) for v in (getattr(an, "lm_status", None) or {}).values()]
+    return bool(sts) and all(s.startswith(SETUP_UNUSED) for s in sts)
 
 
 def project_line(an: Analysis) -> str:
@@ -1096,7 +1164,8 @@ def required_setup_rows(an: Analysis, full: bool = True) -> list[list[str]]:
             need, qty = "Diğer Maliyetler: lisans gereksinimi", "-"
         else:
             need, qty = ("teklifte ayrı kalem yok" if oi is not None and r.setup_id != "unknown_author" else "-"), "-"
-        rows.append([r.name, _setup_version(an, r), need if full else _wcap(need, 14), qty])
+        name = r.name + (f" ({SETUP_UNUSED})" if setup_unused(an, r) else "")
+        rows.append([name, _setup_version(an, r), need if full else _wcap(need, 14), qty])
     return rows
 
 
@@ -1360,13 +1429,19 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Para("Released Modules listesi (data/released_modules_<versiyon>.csv) yok: eşleştirme yapılmadı."))
     elif an.hw_matches:
         ok = [m for m in an.hw_matches if m.status == "listede"]
-        bad = sorted((m for m in an.hw_matches if m.status != "listede"), key=lambda m: ("bulunamadı" not in m.status, m.order))
+        bad = sorted((m for m in an.hw_matches if m.status != "listede"),
+                     key=lambda m: (is_accessory(m), m.kind != "modül", "bulunamadı" not in m.status, m.order))
+        acc = [m for m in bad if is_accessory(m)]
+        ext = [m for m in bad if not is_accessory(m) and m.kind != "modül"]
+        miss = len(bad) - len(acc) - len(ext)
+        extra = ", ".join(x for x in (f"{len(acc)} aksesuar (listede yer almaz)" if acc else "",
+                                      f"{len(ext)} GSD / 3rd party (liste kapsamı dışı)" if ext else "") if x)
         doc.append(Para(f"{Path(an.released_list).name}: {len(an.hw_matches)} MLFB / GSD, **{len(ok)} listede**, "
-                        f"{len(bad)} listede değil. Tam liste: Excel 'HW_Moduller'."))
+                        f"{miss} listede değil" + (f", {extra}" if extra else "") + ". Tam liste: Excel 'HW_Moduller'."))
         if bad:
             doc.append(Table(["MLFB", "Model", "FW", "Adet", "AS", "Durum"],
-                             _cap_rows([[m.order, describe(m.order)[0] or _kind_label(m.order, m.kind), m.fw or "-", str(m.count), _fmt_list(m.stations, 4),
-                                         _clean_status(m.status)] for m in bad], "HW_Moduller", 15), badge_cols=[5]))
+                             _cap_rows([[m.order, module_model(an, m.order) or _kind_label(m.order, m.kind), m.fw or "-", str(m.count), _fmt_list(m.stations, 4),
+                                         hw_status(m)] for m in bad], "HW_Moduller", 15), badge_cols=[5]))
     else:
         doc.append(Para(f"Released Modules listesi: {Path(an.released_list).name}; eşleştirilecek modül yok."))
     fc_rows = []

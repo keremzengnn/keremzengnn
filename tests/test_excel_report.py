@@ -50,9 +50,12 @@ def test_hw_colors_and_columns(xl):
     _, f = xl
     s = _sheet(f, "HW_Moduller")
     assert "Listedeki FW" in s and "FW uyumu" in s and "Discontinued" in s
-    red = re.search(r'<c r="B\d+" s="3" t="inlineStr"><is><t xml:space="preserve">6ES7 960-1AA06', s)
+    red = re.search(r'<c r="B\d+" s="3" t="inlineStr"><is><t xml:space="preserve">6ES7 351-3AA23', s)
     yellow = re.search(r'<c r="B\d+" s="4" t="inlineStr"><is><t xml:space="preserve">Festo CPX', s)
     assert red and yellow
+    # aksesuar (H-Sync) kırmızı / 'bulunamadı' değil: HW_Ozet ve rapor ile aynı ifade
+    assert not re.search(r'<c r="B\d+" s="3" t="inlineStr"><is><t xml:space="preserve">6ES7 960-1AA06', s)
+    assert "Aksesuar, uyumluluk sorunu değildir" in s
     assert "autoFilter" in s
 
 
@@ -195,7 +198,7 @@ def test_hw_one_row_per_station_mlfb_fw(xl):
     keys = [(r[0], r[1], r[3]) for r in t[1:]]
     assert len(keys) == len(set(keys))                                      # station + MLFB + FW tekil
     exp = {(st.name, o, fw): n for st in an.stations for (o, fw), n in st.inventory.items()}
-    got = {(r[0], r[1], r[3]): int(r[4]) for r in t[1:] if r[9] == "modül"}
+    got = {(r[0], r[1], r[3]): int(r[4]) for r in t[1:] if r[9] in ("modül", "aksesuar")}
     assert got == exp                                                       # adet station bazında
     assert sum(got.values()) == sum(m.count for m in an.hw_matches if m.kind == "modül")
     stations = [r[0] for r in t[1:]]

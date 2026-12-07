@@ -148,8 +148,12 @@ def summary_lines(out_dir: Path) -> list[str]:
 
     # 3) OS projeleri
     roles = Counter()
+    n_copies = 0
     if isinstance(rep, dict) and rep.get("os_projects"):
-        roles = Counter(str(o.get("role") or "?") for o in rep["os_projects"])
+        ops = [o for o in rep["os_projects"] if isinstance(o, dict)]
+        es_any = any(o.get("in_es") for o in ops)          # rapor 'Mevcut mimari' gibi: OS PC kopyaları rol sayımına girmez
+        n_copies = sum(1 for o in ops if es_any and o.get("in_es") is False)
+        roles = Counter(str(o.get("role") or "?") for o in ops if not (es_any and o.get("in_es") is False))
     elif _state_rows(inv, "OS"):
         for r in _state_rows(inv, "OS"):   # 'OS server' / 'OS client' ... ; değer 'N proje …' ile başlayabilir
             m = re.match(r"\s*(\d+) proje", r[2] if len(r) > 2 else "")
@@ -157,7 +161,8 @@ def summary_lines(out_dir: Path) -> list[str]:
     if roles:
         known = [(k, n) for k, n in roles.most_common() if k != "?" and not k.endswith("?")]
         line = f"OS projeleri: {sum(roles.values())}"        # rolü belirsiz olanlar dökümde yok (teyit sayısına girer)
-        lines.append(line + (f" ({', '.join(f'{k} {n}' for k, n in known)})" if known else ""))
+        lines.append(line + (f" ({', '.join(f'{k} {n}' for k, n in known)})" if known else "")
+                     + (f" + {n_copies} OS PC kopyası" if n_copies else ""))
     elif rep or inv:
         lines.append("OS projeleri: bulunamadı")
 
@@ -172,7 +177,8 @@ def summary_lines(out_dir: Path) -> list[str]:
     # 5) Bulgular
     by = Counter()
     if isinstance(fnd, list):
-        by = Counter(str(x.get("status")) for x in fnd if isinstance(x, dict) and x.get("status"))
+        # doğrulanmamış bulgular teyit sayısında (rapor 'Bulgu durumu' ile aynı sayım; iki yerde sayılmaz)
+        by = Counter(str(x.get("status")) for x in fnd if isinstance(x, dict) and x.get("status") and not _unverified(x))
     elif isinstance(ir, dict):
         by = Counter((ir.get("stats") or {}).get("by_status") or {})
     if fnd is not None or ir is not None:
@@ -181,9 +187,10 @@ def summary_lines(out_dir: Path) -> list[str]:
         lines.append("Bulgular: değerlendirme yapılmadı (sadece envanter)")
 
     # 6) Teyit edilecek noktalar: doğrulanamayan bulgular + envanter maddeleri
-    n_confirm = confirm_count(out_dir)
-    if n_confirm:
-        lines.append(f"Teyit edilecek noktalar: {n_confirm}")
+    n_rep, n_inv = confirm_parts(out_dir)
+    if n_rep + n_inv:
+        lines.append(f"Teyit edilecek noktalar: {n_rep + n_inv}"
+                     + (f" (analiz raporu {n_rep}, envanter {n_inv})" if n_rep and n_inv else ""))
 
     # 7) Veri kalitesi (analiz: report_ir.json, yoksa envanter_ozet.json)
     q = (ir or {}).get("quality") if isinstance(ir, dict) else None
@@ -191,25 +198,42 @@ def summary_lines(out_dir: Path) -> list[str]:
         q = inv.get("quality")
     if isinstance(q, dict):
         from .quality import line as quality_line
-        lines.append(quality_line(q))
+        ql = quality_line(q, with_confirm=False)       # teyit sayısı yukarıdaki satırda (tek sayı)
+        if ql:
+            lines.append(ql)
     return lines
 
 
+def _unverified(x) -> bool:
+    """findings.json kaydı teyit listesinde mi (ana tabloda değil): confidence low / assumption, VERİ YOK hariç."""
+    return (isinstance(x, dict) and x.get("status") != "VERİ YOK"
+            and (x.get("confidence") == "low" or x.get("assumption") is True))
+
+
 def confirm_count(out_dir: Path) -> int:
-    """findings.json'da kesin olmayan (confidence low / assumption) bulgular + envanter_ozet.json 'confirm_count'."""
+    """Teyit edilecek noktalar: analiz raporunun teyit bölümü + envanter teyit sayfası (`confirm_parts` toplamı)."""
+    return sum(confirm_parts(out_dir))
+
+
+def confirm_parts(out_dir: Path) -> tuple[int, int]:
+    """(rapor, envanter): rapor = report_ir.json stats.confirm_count (yoksa findings.json'daki doğrulanmamış bulgular),
+    envanter = envanter_ozet.json 'confirm_count'."""
     out_dir = Path(out_dir)
     fnd = _load(out_dir / "findings.json")
     inv = _load(out_dir / INV_SUMMARY)
-    n = 0
-    if isinstance(fnd, list):
-        n += sum(1 for x in fnd if isinstance(x, dict) and x.get("status") != "VERİ YOK"
-                 and (x.get("confidence") == "low" or x.get("assumption") is True))
+    ir = _load(out_dir / "report_ir.json")
+    a = b = 0
+    stats = ir.get("stats") if isinstance(ir, dict) else None
+    if isinstance(stats, dict) and isinstance(stats.get("confirm_count"), int):
+        a = stats["confirm_count"]                     # rapor 'Teyit edilecek noktalar' bölümündeki madde sayısı
+    elif isinstance(fnd, list):
+        a = sum(1 for x in fnd if _unverified(x))
     if isinstance(inv, dict):
         try:
-            n += int(inv.get("confirm_count") or 0)
+            b = int(inv.get("confirm_count") or 0)
         except (TypeError, ValueError):
             pass
-    return n
+    return a, b
 
 
 def _leaf(s) -> str:

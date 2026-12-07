@@ -24,11 +24,11 @@ from .fmt import fmt_month, fmt_num
 from .analyze import Analysis, author_version, staged_path_from
 from . import confirm
 from .model import Confidence, Severity
-from .mlfb_info import describe
 from .parsers.subblk import lang_name
 from .report import (REFERENCES, SETUP_HEADERS, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows,
                      decision, manual_items, offer_inputs, prep_list, quote_rows, required_setup_rows, tr_upper,
-                     unique_stations, _mlfb_text, os_role_note, cpu_label)
+                     unique_stations, _mlfb_text, os_role_note, cpu_label, setup_unused, hw_status, module_model,
+                     is_accessory)
 from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
@@ -93,13 +93,15 @@ def _hw_rows(an: Analysis) -> list[list]:
     out += [(", ".join(m.stations) or "-", m, m.count) for m in an.hw_matches if id(m) not in used]
 
     def bad(m):
-        return m.kind == "modül" and ("bulunamadı" in m.status or m.fw_status == "uyumsuz")
+        return m.kind == "modül" and not is_accessory(m) and ("bulunamadı" in m.status or m.fw_status == "uyumsuz")
     out.sort(key=lambda x: (_natkey(x[0]), not bad(x[1]), x[1].kind != "modül", x[1].order, x[1].fw))
     rows = []
     for name, m, n in out:
         style = "yellow" if m.kind != "modül" else "red" if bad(m) else ""
-        rows.append([Cell(v, style) for v in (name, m.order, describe(m.order)[0], m.fw, n, _clean_status(m.status), m.fw_status,
-                                              m.listed_fw, m.discontinued, m.kind, m.note)])
+        acc = is_accessory(m)          # aksesuar: 'bulunamadı' / 'listede yok' yazılmaz (HW_Ozet ve rapor ile aynı)
+        rows.append([Cell(v, style) for v in (name, m.order, module_model(an, m.order), m.fw, n, hw_status(m),
+                                              "-" if acc else m.fw_status, m.listed_fw, m.discontinued,
+                                              "aksesuar" if acc else m.kind, m.note)])
     return rows
 
 
@@ -292,7 +294,8 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     # rapor 'Kullanılan opsiyon / add-on' tablosuyla aynı ilk 4 sütun (required_setup_rows) + detay
     rows = [list(SETUP_HEADERS) + ["Neden", "Kurulu mu", "Kaynak", "Tür"]]
     for r, base in zip(an.required_setups, required_setup_rows(an)):
-        rows.append(base + [r.reason, r.installed, r.source, "Tanınmayan add-on" if r.setup_id == "unknown_author" else "Kullanılan"])
+        rows.append(base + [r.reason, r.installed, r.source, "Tanınmayan add-on" if r.setup_id == "unknown_author"
+                            else "Kurulu, kullanılmıyor" if setup_unused(an, r) else "Kullanılan"])
     _no_data(rows, "block / HW / OS izinden kullanılan opsiyon veya add-on tespit edilmedi")
     wb.add_sheet("Setup_Addon", rows, header_rows={0}, filter_row=0, freeze=1, widths=[34, 14, 50, 7, 60, 24, 50, 18])
 

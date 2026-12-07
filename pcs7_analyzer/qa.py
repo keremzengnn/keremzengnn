@@ -43,6 +43,7 @@ class QaInput:
     xlsx: dict | None = None          # {sheet: [[cell, ...], ...]}
     texts: dict[str, str] = field(default_factory=dict)        # ek metin çıktıları (html / md), ham metin
     xlsx_other: dict[str, dict] = field(default_factory=dict)  # ek Excel çıktıları (envanter.xlsx)
+    offer: dict | None = None         # teklif_taslak.xlsx (yalnız çelişki kontrolleri)
     missing: list[str] = field(default_factory=list)
     unreadable: dict[str, str] = field(default_factory=dict)   # dosya -> hata (bozuk çıktı: QA HATA)
 
@@ -150,6 +151,12 @@ def load(folder: Path) -> QaInput:
             q.xlsx_other["envanter.xlsx"] = _read_xlsx(p)
         except Exception as e:  # noqa: BLE001
             q.unreadable["envanter.xlsx"] = f"{type(e).__name__}: {e}"
+    p = folder / "teklif_taslak.xlsx"         # yalnız çelişki kontrolleri okur (AS / H sayısı, safety maddesi)
+    if p.exists():
+        try:
+            q.offer = _read_xlsx(p)
+        except Exception as e:  # noqa: BLE001
+            q.unreadable["teklif_taslak.xlsx"] = f"{type(e).__name__}: {e}"
     return q
 
 
@@ -512,11 +519,178 @@ def qa_status_labels(q):
                 yield Issue(HATA, "STATUS_LABEL", f"{r[i_id]}: findings.json '{js[r[i_id]]}' ≠ Excel '{r[i_s]}'", "rapor.xlsx/Bulgular")
 
 
+# ---------------- çelişki kontrolleri (aynı olgu iki çıktıda / iki bölümde farklı söylenmez) ----------------
+def _rapor_json(q) -> dict:
+    try:
+        r = json.loads(q.texts.get("rapor.json") or "{}")
+    except ValueError:
+        return {}
+    return r if isinstance(r, dict) else {}
+
+
+def _all_lines(q):
+    """(yer, metin): rapor.md satırları, Word paragrafları + tablo hücreleri, teklif / envanter Excel hücreleri."""
+    yield from _texts(q)
+    for t in (q.docx or {}).get("tables", []):
+        for row in t["cells"]:
+            yield f"rapor.docx Tablo {t['index']}", " | ".join(row)
+    for name, book in [("rapor.xlsx", q.xlsx or {})] + list(q.xlsx_other.items()) + [("teklif_taslak.xlsx", q.offer or {})]:
+        for sheet, rows in book.items():
+            for r in rows:
+                yield f"{name}/{sheet}", " | ".join(str(c) for c in r)
+
+
+_AS_ARCH = re.compile(r"AS:\**\s*(\d+) station \(H: (\d+), H olmayan: \d+\)")
+_AS_QUOTE = re.compile(r"AS \(HW station\)\s*\|\s*(\d+) station, (\d+) H-system")
+_AS_OFFER = re.compile(r"\b(\d+) AS \((\d+) H\)")
+
+
+def qa_contra_as_count(q):
+    """AS / H-system sayısı tek: 'Mevcut mimari', 'Teklif için girdiler' ve teklif taslağı (Mühendislik) aynı sayıyı yazar."""
+    seen: dict[tuple, str] = {}
+    for where, t in _all_lines(q):
+        for rx in (_AS_ARCH, _AS_QUOTE, _AS_OFFER):
+            for m in rx.finditer(t):
+                seen.setdefault((int(m.group(1)), int(m.group(2))), where)
+    if len(seen) > 1:
+        yield Issue(HATA, "CONTRA_AS_COUNT", "AS / H sayısı çıktılar arasında farklı: "
+                    + "; ".join(f"{n} AS, {h} H ({w})" for (n, h), w in sorted(seen.items())))
+
+
+_NO_BLOCKER = re.compile(r"engelleyen bir (?:blok|block), library (?:veya|ve) hardware bulunmadı|engelleyici (?:bulgu )?yok", re.I)
+
+
+def qa_contra_blocker(q):
+    """Doğrulanmış BLOCKER varken 'engelleyen ... bulunmadı / engelleyici yok' cümlesi yazılmaz."""
+    n = sum(1 for f in q.findings or [] if isinstance(f, dict) and f.get("status") == "BLOCKER" and f.get("guven") != "ÇIKARIM")
+    if not n:
+        return
+    for where, t in _texts(q):
+        m = _NO_BLOCKER.search(t)
+        if m:
+            yield Issue(HATA, "CONTRA_BLOCKER", f"{n} BLOCKER bulgu var ama metin: '{m.group()}'", where)
+
+
+_SAFETY = re.compile(r"safety imza|safety acceptance|F program şifresi|F-@ chart|collective signature|re-validation", re.I)
+
+
+def qa_contra_fsystem(q):
+    """F-System yoksa (block klasörlerinde F-System özelliği ve F bulgusu yok) safety / F program maddesi yazılmaz
+    (rapor, Word, teklif Teknik Açıklamalar)."""
+    rep = _rapor_json(q)
+    if not rep:
+        return
+    has_f = (any("F-System" in (b.get("features") or []) for b in rep.get("block_folders") or [] if isinstance(b, dict))
+             or "F-System" in (rep.get("global_features") or [])
+             or any(str(f.get("check_id", "")).startswith(("LIB_F", "HW_F")) for f in q.findings or [] if isinstance(f, dict)))
+    if has_f:
+        return
+    for where, t in _all_lines(q):
+        m = _SAFETY.search(t)
+        if m:
+            yield Issue(HATA, "CONTRA_FSYSTEM", f"F-System yok ama safety maddesi var: '{m.group()}'", where)
+
+
+def _md_section_items(md: str, heading: str) -> int | None:
+    lines = md.splitlines()
+    try:
+        i = next(k for k, x in enumerate(lines) if x.strip() == f"## {heading}")
+    except StopIteration:
+        return None
+    n = 0
+    for x in lines[i + 1:]:
+        if x.startswith("#"):
+            break
+        n += x.startswith("- ")
+    return n
+
+
+def qa_contra_confirm_count(q):
+    """'Teyit edilecek noktalar' sayısı tek: rapor.md bölümü = report_ir stats.confirm_count = quality.confirm = index.html."""
+    from .confirm import HEADING
+    vals: dict[str, int] = {}
+    st = (q.ir or {}).get("stats") or {}
+    if isinstance(st.get("confirm_count"), int):
+        vals["report_ir.json stats"] = st["confirm_count"]
+    qual = (q.ir or {}).get("quality") or {}
+    if isinstance(qual.get("confirm"), int):
+        vals["report_ir.json quality"] = qual["confirm"]
+    if q.md:
+        n = _md_section_items(q.md, HEADING)
+        if n is not None:
+            vals["rapor.md"] = n
+    m = re.search(r"Teyit edilecek noktalar: (\d+)(?: \(analiz raporu (\d+), envanter (\d+)\))?", q.texts.get("index.html", ""))
+    if m and m.group(2) is not None:
+        vals["index.html (analiz raporu)"] = int(m.group(2))
+    if len(set(vals.values())) > 1:
+        yield Issue(HATA, "CONTRA_CONFIRM_COUNT", "teyit madde sayısı tutmuyor: "
+                    + ", ".join(f"{k} {v}" for k, v in vals.items()))
+
+
+def qa_contra_index_counts(q):
+    """index.html 'Bulgular' satırı rapor 'Bulgu durumu' (report_ir stats) ile aynı (doğrulanmamışlar teyit sayısında)."""
+    m = re.search(r"Bulgular: BLOCKER (\d+) · RİSK (\d+) · BİLGİ (\d+)", q.texts.get("index.html", ""))
+    st = (q.ir or {}).get("stats") or {}
+    if not m or "by_status" not in st:
+        return
+    ir = tuple(int(st["by_status"].get(k, 0)) for k in ("BLOCKER", "RİSK", "BİLGİ"))
+    idx = tuple(int(x) for x in m.groups())
+    if ir != idx:
+        yield Issue(HATA, "CONTRA_INDEX_COUNTS", f"index.html BLOCKER/RİSK/BİLGİ {idx} ≠ report_ir.json {ir}", "index.html")
+
+
+_LM_USED = re.compile(r"Logic Matrix(?: \([^)]*\))?:? kullanılıyor\b|^Logic Matrix\b.*\| Kullanılan$")   # 'kullanılıyorsa' değil
+
+
+def qa_contra_logic_matrix(q):
+    """Logic Matrix 'kurulu, kullanılmıyor' iken hiçbir çıktı 'kullanılıyor' / 'Kullanılan' demez."""
+    st = [str(v.get("status", "")) for v in (_rapor_json(q).get("lm_status") or {}).values() if isinstance(v, dict)]
+    if not st or not all(s.startswith("kurulu, kullanılmıyor") for s in st):
+        return
+    for where, t in _all_lines(q):
+        m = _LM_USED.search(t)
+        if m:
+            yield Issue(HATA, "CONTRA_LOGIC_MATRIX", f"Logic Matrix kullanılmıyor ama: '{m.group()[:60]}'", where)
+
+
+_ACCESSORY = re.compile(r"6ES7 ?960-1(?:AA|AB|BB)")
+
+
+def qa_contra_accessory(q):
+    """Aksesuar (H-Sync modülü / sync kablosu) 'bulunamadı' diye yazılmaz (HW_Ozet / envanter 'Aksesuar' der)."""
+    for where, t in _all_lines(q):
+        if _ACCESSORY.search(t) and re.search(r"\bbulunamadı\b|listede yok\b", t):
+            yield Issue(HATA, "CONTRA_ACCESSORY", f"aksesuar 'bulunamadı' olarak yazılmış: '{t[:80]}'", where)
+
+
+def qa_contra_clients(q):
+    """Client grupları: envanter 'OS client' satırı ile rapor client grupları (rapor.json) aynı ayrımı yapar."""
+    groups = [g for g in _rapor_json(q).get("client_groups") or [] if isinstance(g, dict)]
+    rows = ((q.xlsx_other.get("envanter.xlsx") or {}).get("Mevcut durum") or [])
+    val = next((str(r[2]) for r in rows if len(r) > 2 and r[1] == "OS client"), "")
+    if not groups or not val or "+" in val.split("–")[0]:
+        return
+    leaf = lambda p: str(p).replace("\\", "/").rsplit("/", 1)[-1]      # noqa: E731
+    names = {leaf(m) for g in groups for m in g.get("members") or []}
+    m = re.match(r"\s*\d+ proje \(([^)]*)\)", val)
+    if not m or {x.strip() for x in m.group(1).split(",")} != names:
+        return                                   # farklı client kümesi (ör. OS PC kopyaları): karşılaştırılmaz
+    inv_other = ({x.strip() for x in re.findall(r"([^,;:]+?) \(referansa göre", val.split("ayrı:", 1)[1])}
+                 if "ayrı:" in val else set())
+    rep_other = {leaf(mm) for g in groups if not g.get("is_reference") for mm in g.get("members") or []}
+    if inv_other != rep_other:
+        yield Issue(HATA, "CONTRA_CLIENTS", f"client grupları farklı: envanter ayrı {sorted(inv_other) or '-'} ≠ rapor "
+                                            f"referans dışı {sorted(rep_other) or '-'}", "envanter.xlsx/Mevcut durum")
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
              qa_forbidden_words, qa_source_paths,
              qa_empty_sections, qa_omitted_blocker, qa_mask, qa_cell_words, qa_table_layout, qa_repeats,
-             qa_duplicate_as, qa_os_only_assurance, qa_bare_mlfb, qa_word_cell_cut, qa_status_labels]
+             qa_duplicate_as, qa_os_only_assurance, qa_bare_mlfb, qa_word_cell_cut, qa_status_labels,
+             # çelişki kontrolleri
+             qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
+             qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

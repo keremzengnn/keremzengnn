@@ -129,6 +129,7 @@ class Station:
     tree_sure: bool = False                                              # hwtree: PN dışındaki tüm düğümler doğrulanmış
     field_io: str = ""                                                   # hwtree: 'ET 200M ×5 (IM 153-2) · GSD ×2 · PN ×1'
     low_nodes: int = 0                                                   # hwtree: doğrulanamayan düğüm sayısı
+    names: dict = field(default_factory=dict)                            # {MLFB: HW Config adı} (.cfg) -> model sütunları
 
 
 @dataclass
@@ -503,6 +504,9 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
         for (order, fw, _), n in hw_inventory(cfg).items():
             if not (order.upper().endswith((".GSD", ".GSE", ".GSG")) or ":" in order):
                 st.inventory[(order, fw)] += n
+        for mod in cfg["modules"]:
+            if not mod.is_internal and mod.name and mod.order_no:
+                st.names.setdefault(mod.order_no, mod.name)
         an.stations.append(st)
         log(f"HW: {st.name} ({rel})")
 
@@ -966,10 +970,9 @@ def _analyze_os(src: Source, d: DiscoveryResult, an: Analysis) -> None:
     # Client gruplama: içerik dosyalarının İSİM setine göre (boyut farkları ayrıca sayılır). Referans = en kalabalık grup.
     clients = [o for o in an.os_projects if o.role == "client" and o.in_es]
     groups: dict[frozenset, list[OsProject]] = defaultdict(list)
+    from .inventory import client_signature           # tek tanım (envanter 'OS client' satırıyla aynı gruplar)
     for o in clients:
-        sig = frozenset(r for r in listings[o.info.path]
-                        if not r.startswith("<pc>/") and not r.rsplit("/", 1)[-1].startswith("@"))
-        groups[sig].append(o)
+        groups[client_signature(listings[o.info.path])].append(o)
     if groups:
         ref_sig = max(groups, key=lambda s: (len(groups[s]), len(s)))
         ref_sizes = listings[groups[ref_sig][0].info.path]

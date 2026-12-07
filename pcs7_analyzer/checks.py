@@ -174,14 +174,17 @@ def lib_mixed(c, an):
     out = []
     for b in an.block_folders:
         for lib, vs in b.mixed_versions.items():
-            txt = f"{b.as_label}: karışık {lib} versiyonları: " + ", ".join(vs)
+            # V10 author kodu (AdvLb100 / DRIVR100) -> sürüm eşlemesi teyitsiz: kesin kısım (≤V9.x karışımı) ana tabloda,
+            # V10 kısmı teyit listesinde. APL ve Basis aynı kuralla (envanter 'karışık versiyon' etiketiyle aynı sonuç).
             old = [v for v in vs if not v.startswith("V10")]
-            if lib == "APL" and old and len(old) < len(vs):
-                out.append(_f(c, txt + ". APL V10.0 block'ları ile ≤V9.x birlikte.",
+            if len(old) > 1:
+                out.append(_f(c, f"{b.as_label}: karışık {lib} versiyonları: " + ", ".join(old), [b.info.dbf], scope=b.as_label))
+            if old and len(old) < len(vs):
+                out.append(_f(c, f"{b.as_label}: {lib} V10.0 block'ları ile ≤V9.x birlikte: " + ", ".join(vs) + ".",
                               [b.info.dbf], Confidence.LOW, scope=b.as_label,
-                              confirm=f"{b.as_label}: APL V10.0 block'larının neden projede olduğunu (kısmi V10 geçişi) müşteriden teyit et."))
-            else:
-                out.append(_f(c, txt, [b.info.dbf], scope=b.as_label))
+                              confirm=f"{b.as_label}: {lib} V10.0 block'larının neden projede olduğunu (kısmi V10 geçişi) müşteriden teyit et."))
+            elif not old:
+                out.append(_f(c, f"{b.as_label}: karışık {lib} versiyonları: " + ", ".join(vs), [b.info.dbf], scope=b.as_label))
     return out
 
 
@@ -541,6 +544,7 @@ def lib_interface(c, an):
     for r in changes:
         if r["interface_change"] == "yes":
             iface.setdefault(r["name"].upper(), r)
+    has_410 = any(_is_410h(o) for s in an.stations for o, _, _ in s.cpus)
     out = []
     for b in an.as_folders:
         if not b.counts:
@@ -562,8 +566,9 @@ def lib_interface(c, an):
             if h:
                 parts.append(f"{lib}: {len(h)} tip (" + _short([f'{n} ×{i}' if i else n for _, n, i, _ in h], 8) + ")")
         out.append(_f(c, f"{b.as_label}: V10.0'da interface'i değişen block tipleri kullanılıyor — " + "; ".join(parts)
-                         + ". Update Block Types sonrası complete compile + complete download (CPU 410-5H'de TCiR). "
-                           "V8.x'ten gelen projede ara versiyonların değişiklikleri de eklenir.",
+                         + ". Update Block Types sonrası complete compile + complete download"
+                         + (" (CPU 410-5H'de TCiR)" if has_410 else "")      # 410-5H yoksa yol haritası 'TCiR yok' der
+                         + ". V8.x'ten gelen projede ara versiyonların değişiklikleri de eklenir.",
                       [b.info.dbf, "APL Readme V10.0 SP2, 5.1.3", "Basis Library Readme V10.0 SP2, 6.1.3"], scope=b.as_label))
     return out
 
@@ -634,7 +639,8 @@ def cas_ph(c, an):
 # ---------------------------------------------------------------------------
 
 def os_opc(c, an):
-    hits = [f"{o.info.name}: {', '.join(o.opc)}" for o in an.os_projects if o.opc]
+    # ES projesi + OS PC kopyası aynı adı taşır: aynı satır iki kez yazılmaz
+    hits = list(dict.fromkeys(f"{o.info.name}: {', '.join(o.opc)}" for o in an.os_projects if o.opc))
     if not hits:
         return []
     return [_f(c, "OPC konfigürasyonu: " + _short(hits, 5) + ". Harici OPC client'lar kontrol edilmeli.")]
@@ -712,8 +718,7 @@ def opc_3rd_party(c, an):
 
 
 def os_conn_redundancy(c, an):
-    def _h(s):
-        return any("5H" in (n or o).upper() or "-5H" in o for o, _, n in s.cpus)
+    from .readiness import is_h_station as _h        # H sayımının tek kaynağı (rapor / teklif ile aynı)
     has_h = any(_h(s) for s in an.stations)
     # Hedef AS tipi HW verisinden kesin: projedeki tüm station'lar H (hedef H) veya hiçbiri H değil (hedef H değil)
     all_h = bool(an.stations) and all(_h(s) for s in an.stations)

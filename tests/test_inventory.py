@@ -37,7 +37,8 @@ def test_current_state(inv_out):
     assert rows[("Library", "APL")].startswith("V8.0: 1 block (AS01)") and "V9.1" in rows[("Library", "APL")] and "ESKI_BACKUP" not in rows[("Library", "APL")]
     assert "V10.0" not in rows[("Library", "APL")] and "karışık versiyon" in rows[("Library", "APL")]
     assert any(c.topic == "Library versiyonu" for c in inv.confirm)
-    assert rows[("Library", "Custom FB")].startswith("4 FB integratör") and "(AS01 1, AS02 3)" in rows[("Library", "Custom FB")]
+    # header'sız F-block'lar (AS02, symbol adıyla F_CH_DI…) 'Özel bloklar' sayfasındaki gibi F-System: header'sız custom değil
+    assert rows[("Library", "Custom FB")].startswith("4 FB integratör") and "1 FB header'sız (AS01 1)" in rows[("Library", "Custom FB")]
     assert "1 FB tanınmayan author'lu (AS01 1)" in rows[("Library", "Custom FB")]
     assert rows[("Hardware", "AS01")].startswith("CPU 414-5H PN/DP V6.0, CP 443-1 V3.0")
     assert "F-capable" in rows[("Hardware", "AS02")] and "F-capable" not in rows[("Hardware", "AS01")]

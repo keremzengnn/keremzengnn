@@ -78,7 +78,7 @@ def test_confirm_count_and_unknown_role_not_in_summary(tmp_path):
     assert index_page.confirm_count(tmp_path) == 4
     lines = index_page.summary_lines(tmp_path)
     assert "OS projeleri: 4 (client 3, server 1)" in lines
-    assert lines[-1] == "Teyit edilecek noktalar: 4"
+    assert lines[-1] == "Teyit edilecek noktalar: 4 (analiz raporu 2, envanter 2)"     # tek toplam, kaynak ayrımıyla
     html = index_page.write_index(tmp_path).read_text(encoding="utf-8")
     assert "envanter.html#teyit" not in html                     # envanter.html yok: bağlantı da yok
     assert is_clean("\n".join(lines))

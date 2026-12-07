@@ -288,7 +288,7 @@ def analysis_rows(an) -> list[list]:
             continue
         c = items.setdefault(st.name, Counter())
         for (order, fw), n in st.inventory.items():
-            c[(kind_of(order), order, model_of(order), fw)] += n
+            c[(kind_of(order), order, model_of(order, (getattr(st, "names", None) or {}).get(order, "")), fw)] += n
         for k, n in st.gsd.items():
             m = re.match(r"(.*) \((.*)\)$", k)
             c[("GSD", m.group(2) if m else k, m.group(1) if m else "", "")] += n
