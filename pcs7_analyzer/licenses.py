@@ -359,9 +359,28 @@ class LicenseInputs:
     flags: list[tuple[str, str, str]] = field(default_factory=list)      # (kalem, durum, kaynak)
     os_present: bool = False                                             # server / client / single OS projesi var (rol belirsiz olabilir)
     roles: frozenset = frozenset()                                       # bilinen roller ('single', 'server', 'standby', 'client', 'es')
+    confirms: list[tuple[str, str]] = field(default_factory=list)        # teklif Teyit maddeleri (konu, aksiyon): adet kanıtı yok vb.
 
 
 MANUAL_ONLY = "backup'tan okunamaz (manuel giriş)"
+SINGLE_CONFIRM = "Single Station: redundant çift ise adet 2 (Single Station Redundancy)"
+
+
+def lic_role(o) -> str:
+    """Lisans sayımı için OS rolü: SETTINGS.OM ProjectType=1 -> 'single' (OsProject.license_role); yoksa `role`.
+    `role` OS yapısı için 'server' kalır (single station = tek başına server işlevi)."""
+    return getattr(o, "license_role", "") or o.role
+
+
+def single_pc_evidence(an, o) -> int:
+    """Bir Single Station OS projesi için kanıtlanan PC sayısı (0 = kanıt yok, tek PC varsayılır): aynı adlı OS PC kopyaları
+    (ES dışındaki aynı isimli OS projeleri) ya da NetPro'da aynı adlı PC station'lar; büyük olan. Yalnız >= 2 kanıt sayılır."""
+    name = o.info.name.casefold()
+    copies = sum(1 for x in an.os_projects if x.info.name.casefold() == name and not x.in_es and x.role != "library")
+    np_ = getattr(an, "netpro", None)
+    net = sum(1 for p in (getattr(np_, "pc_stations", None) or []) if str(getattr(p, "name", "")).casefold() == name)
+    n = max(copies, net)
+    return n if n >= 2 else 0
 
 
 def counts_from_analysis(an) -> LicenseInputs:
@@ -371,14 +390,18 @@ def counts_from_analysis(an) -> LicenseInputs:
     pool = [o for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference")]
     roles: dict[str, int] = {}
     for o in pool:
-        roles[o.role] = roles.get(o.role, 0) + 1
+        roles[lic_role(o)] = roles.get(lic_role(o), 0) + 1
     counts: dict[str, int | None] = {k: None for k in {*COUNT_KEYS.values(), "is_only"}}
     notes: list[str] = []
+    confirms: list[tuple[str, str]] = []
     if roles.get("es"):
         counts["es"] = roles["es"]
         notes.append(f"ES: {roles['es']}.")
-    unsure_srv = sorted(o.info.name for o in pool if o.role_note and o.role == "server")
-    unsure_cli = sorted(o.info.name for o in pool if o.role_note and o.role == "client")
+    elif an.as_folders or getattr(getattr(an, "discovery", None), "projects", None) or any(o.in_es for o in an.os_projects):
+        counts["es"] = 1          # ES'te çalışılan STEP 7 / OS projesi var (OS projesi adında ES / ENG yok): Engineering Station = 1
+        notes.append("ES: 1 (backup'ın alındığı Engineering Station; ES OS projesi adında ES / ENG yok).")
+    unsure_srv = sorted(o.info.name for o in pool if o.role_note and lic_role(o) == "server")
+    unsure_cli = sorted(o.info.name for o in pool if o.role_note and lic_role(o) == "client")
     if unsure_srv:
         notes.append("OS Server sayısı boş: rol kesinleşmedi (" + ", ".join(unsure_srv[:6]) + "); adet manuel girilmeli.")
     else:      # server / standby rolü bilinen projeler: adet yazılır (redundant: server + standby = 2 paket)
@@ -393,9 +416,23 @@ def counts_from_analysis(an) -> LicenseInputs:
     elif roles.get("client"):
         counts["os_client"] = roles["client"]
         notes.append(f"OS Client: {roles['client']}.")
-    if roles.get("single"):
-        counts["os_single"] = roles["single"]
-        notes.append(f"OS Single Station: {roles['single']}.")
+    singles = [o for o in pool if lic_role(o) == "single"]
+    if singles:
+        by_name: dict[str, list] = {}
+        for o in singles:                       # OS-only girdide aynı projenin PC kopyaları ayrı proje görünür: ada göre tek sayılır
+            by_name.setdefault(o.info.name.casefold(), []).append(o)
+        total, blind = 0, []
+        for grp in by_name.values():
+            k = single_pc_evidence(an, grp[0])
+            total += max(k, len(grp))
+            if not k and len(grp) < 2:
+                blind.append(grp[0].info.name)
+        counts["os_single"] = total
+        notes.append(f"OS Single Station: {total} ({len(by_name)} OS projesi"
+                     + ("; aynı OS projesinin birden fazla PC kopyası / PC station kaydı var" if total > len(by_name) else "") + ").")
+        if blind:
+            confirms.append(("OS Single Station adedi", SINGLE_CONFIRM + ": " + ", ".join(blind[:6])
+                             + " (adet OS projesi sayısı; ikinci PC için kanıt yok)."))
     ex = effective_existing(an.manual)
     flags: list[tuple[str, str, str]] = []
     ops = pool or list(an.os_projects)
@@ -415,7 +452,7 @@ def counts_from_analysis(an) -> LicenseInputs:
         have = any(k in ex for k in keys)
         flags.append((label, "var (manuel giriş)" if have else MANUAL_ONLY, "manuel giriş" if have else "-"))
     os_present = any(r != "es" for r in roles)
-    return LicenseInputs(counts, notes, flags, os_present, frozenset(roles))
+    return LicenseInputs(counts, notes, flags, os_present, frozenset(roles), confirms)
 
 
 def _key_for(package: str, station_type: str) -> str:
@@ -561,7 +598,10 @@ def build_view(an) -> LicenseView:
     unknown_qty: list[str] = []
     lm_used = any(a == "Logic Matrix" and b.startswith("var") for a, b, _ in inp.flags)
     # Projede bulunan istasyon tipleri adet bilinmese de listelenir (adet: "belirlenmedi"; tahmin yok).
-    always = {"es"} | ({"os_server", "os_client"} if inp.os_present else set()) | ({"os_single"} if "single" in inp.roles else set())
+    # Rolü bilinmeyen OS 'client (teyit)' olarak client sayılır -> satırlar kalır; yalnız Single Station (+ ES) varsa Server
+    # satırı, client yokken Client / SFC Visualization paketi yazılmaz.
+    always = ({"es"} | ({"os_server"} if inp.roles - {"es", "single"} else set())
+              | ({"os_client"} if "client" in inp.roles else set()) | ({"os_single"} if "single" in inp.roles else set()))
     for ql in quote_lines(chain, qty):
         key = _key_for(ql.package, ql.station_type)
         e = ex.get(key)

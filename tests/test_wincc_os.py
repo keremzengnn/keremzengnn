@@ -205,6 +205,20 @@ def _settings_om(path, project_type):
     (d / "SETTINGS.OM").write_bytes(f"[Properties]\r\nProjectType={project_type}\r\n[SymbolicName]\r\nName=X\r\n".encode("latin1"))
 
 
+def test_settings_om_single_keeps_server_role_and_license_role_single(tmp_path):
+    """ProjectType=1 (single): OS yapısı için role 'server' kalır; lisans sayımı için license_role 'single'."""
+    from pcs7_analyzer import licenses
+    root = build_demo_project(tmp_path)
+    os_dir = root / "DEMO_MP" / "OS" / "wincproj"
+    _settings_om(os_dir / "OSC01", 1)
+    _settings_om(os_dir / "OSC02", 2)
+    a = analyze(root)
+    by = {o.info.name: o for o in a.os_projects if o.info.path.startswith("DEMO_MP/OS/")}
+    assert (by["OSC01"].role, by["OSC01"].license_role) == ("server", "single")
+    assert (by["OSC02"].role, by["OSC02"].license_role) == ("server", "")
+    assert licenses.counts_from_analysis(a).counts["os_single"] == 1
+
+
 def test_os_role_from_settings_om_overrides_name(tmp_path):
     root = build_demo_project(tmp_path)
     os_dir = root / "DEMO_MP" / "OS" / "wincproj"

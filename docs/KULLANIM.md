@@ -36,12 +36,12 @@ Analiz çıktısına `teklif_taslak.xlsx` ve `teklif_dayanak.xlsx` eklenir. **Fi
 araç yalnız kalem listesini (MLFB / adet / açıklama), mühendislik aktivitelerini (Hours boş, analiz parametreleri Description'da) ve
 teknik açıklamaları doldurur.
 - **Şablon seçimi (her seferinde sorulmaz):** her analizde TEK dosya `teklif_taslak.xlsx` üretilir. Şablon sırası: `--template` > ayar
-  `fiyatlama_sablon` (pencerede **Teklif şablonu…** ile bir kez seçilir) > exe / repo yanındaki `Fiyatlama*_v*.xlsx` (birden fazlaysa en yeni
+  `fiyatlama_sablon` (pencerede **Teklif şablonu…** ile bir kez seçilir) > exe / repo yanındaki (veya `sablon` alt klasöründeki) `Fiyatlama*_v*.xlsx` (birden fazlaysa en yeni
   tarihli, günlüğe yazılır) > şablonsuz taslak. Pencerede analizden sonra **Teklif Excel'ini doldur** tek tıkla aynı dosyayı yeniden üretir.
   Ek çıktı `teklif_proje.csv`: Proje sayfasının CSV dışa aktarımı biçimi (`;` ayraç, UTF-8 BOM, CRLF, 15 sütun; Position 0010, 0020 …).
-- **Ürün kataloğu (isteğe bağlı):** ayar `katalog_yolu` (pencerede **Ürün kataloğu…**; KG_STPCS7 PDF / xlsx / csv). `tam` lisans modunda OS Server
-  tam lisans MLFB'si katalogdan 'OS Software Server V10.0' açıklamasıyla aranır; katalog yoksa MLFB boş kalır ve teyit listesine yazılır.
-  Yalnız MLFB ve açıklama sütunları okunur (fiyat okunmaz).
+- **Ürün kataloğu:** lisans MLFB'leri repo verisinde gömülü (`data/license_items_V10.0.csv`, `license_upgrades_V10.0.csv`); katalog dosyası
+  seçilmez. **Şablon repoya / exe'ye gömülmez** (gizli sayfalarında fiyat verisi var): `Fiyatlama*_v*.xlsx` dosyasını exe'nin yanına ya da
+  yanındaki `sablon` klasörüne koyun; pencerede durum etiketi "Şablon: <dosya> (otomatik)" veya "Şablon yok: exe yanına Fiyatlama*_v*.xlsx koyun" yazar.
 - **Kendi şablonunuz:** `python -m pcs7_analyzer teklif <backup|zip> --template <şablon.xlsx> [-o klasör] [--customer ad]`
   (`fiyatlama` aynı komutun takma adı). Şablon kopyalanır; yalnız girdi hücreleri yazılır (Proje sayfası MLFB / adet / açıklama, Ürün Listesi D,
   Mühendislik B-C-D-E, Teknik Açıklamalar B-D-F veya Teklif Kapsamı B, Diğer Maliyetler B-E, Proje Teknik Çalışma). Formüller, fiyat sütunları ve

@@ -579,3 +579,121 @@ def test_f_system_signature_only_on_customer_side():
     sie = [x["text"] for x in _texts()["technical"]["siemens"]]
     cus = [x["text"] for x in _texts()["technical"]["customer"]]
     assert not any("safety imzası" in t for t in sie) and any("safety imza" in t for t in cus)
+
+
+# ---------------------------------------------------------------- gerçek teklif karşılaştırması düzeltmeleri
+def _single_an(an, copies=0, opc_os=1, confidence="low", f_system=False):
+    """Tek OS projesi (SETTINGS.OM ProjectType=1: role 'server', license_role 'single'), ES OS projesi adında ES / ENG yok."""
+    import copy
+    import dataclasses
+    base = next(o for o in an.os_projects if o.role == "server" and o.in_es)
+    ss = copy.copy(base)
+    ss.license_role, ss.role_note, ss.opc, ss.sfc = "single", "", ["opc/dataaccess"], {"filled": True}
+    oss = [ss]
+    for _ in range(copies):
+        c = copy.copy(ss)
+        c.in_es = False
+        oss.append(c)
+    for i in range(1, opc_os):
+        o2 = copy.copy(ss)
+        o2.info = dataclasses.replace(ss.info, path=f"MP/SS{i + 1}")
+        oss.append(o2)
+    an2 = copy.copy(an)
+    an2.os_projects, an2.pcs7_family, an2.pcs7_family_confidence = oss, "V8.1", confidence
+    if f_system:
+        f0 = copy.copy(an.block_folders[0])
+        f0.features = list(f0.features) + ["F-System"]
+        an2.block_folders = [f0] + list(an.block_folders[1:])
+    return an2
+
+
+def test_single_station_role_kept_for_license_and_server_for_structure(demo_an):
+    an2 = _single_an(demo_an)
+    assert an2.os_projects[0].role == "server"                                   # OS yapısı: server
+    d = pricing.build_draft(an2, {})
+    assert not any("OS Server Upgrade" in p.desc for p in d.products)
+    single = [p for p in d.products if "OS Single Station Upgrade" in p.desc]
+    assert single and all(p.qty == 1 for p in single)
+    assert {"6ES7652-5AX78-0YK0", "6ES7652-5AX68-0YK0"} <= {p.mlfb for p in single}
+    assert any(t == "OS Single Station adedi" and "redundant çift ise adet 2 (Single Station Redundancy)" in a for t, a in d.confirm)
+
+
+def test_single_station_pair_evidence_gives_two(demo_an):
+    d = pricing.build_draft(_single_an(demo_an, copies=2), {})
+    single = [p for p in d.products if "OS Single Station Upgrade" in p.desc]
+    assert single and all(p.qty == 2 for p in single)
+    assert not any(t == "OS Single Station adedi" for t, _a in d.confirm)
+
+
+def test_single_station_netpro_evidence(demo_an):
+    from types import SimpleNamespace
+    an2 = _single_an(demo_an)
+    name = an2.os_projects[0].info.name
+    an2.netpro = SimpleNamespace(pc_stations=[SimpleNamespace(name=name), SimpleNamespace(name=name.lower()), SimpleNamespace(name="X")])
+    assert licenses.counts_from_analysis(an2).counts["os_single"] == 2
+
+
+def test_engineering_qty_one_without_es_named_os(demo_an):
+    an2 = _single_an(demo_an)
+    assert not any(o.role == "es" for o in an2.os_projects)
+    assert licenses.counts_from_analysis(an2).counts["es"] == 1
+    eng = [p for p in pricing.build_draft(an2, {}).products if "Engineering Upgrade" in p.desc]
+    assert eng and all(p.qty == 1 for p in eng)
+
+
+def test_no_client_row_without_clients_but_kept_when_role_unknown(demo_an):
+    import copy
+    d = pricing.build_draft(_single_an(demo_an), {})
+    assert not any("OS Client" in p.desc for p in d.products)
+    unk = _single_an(demo_an)
+    c = copy.copy(unk.os_projects[0])
+    c.license_role, c.role, c.role_note = "", "client", "rol proje adından belirlenemedi, client olarak sınıflandırıldı"
+    unk.os_projects = unk.os_projects + [c]
+    cli = [p for p in pricing.build_draft(unk, {}).products if "OS Client/SFC" in p.desc]
+    assert cli and all(p.qty is None for p in cli)                                # satır kalır, adet boş + Teyit
+
+
+def test_sfc_visu_full_license_only_in_full_mode(demo_an):
+    an2 = _single_an(demo_an)
+    d = pricing.build_draft(an2, {})
+    assert not any(p.mlfb in ("6ES7652-0XD78-2YB5", "6ES7652-0XD78-2YH5") for p in d.products)
+    assert any(t == "SFC Visualization lisansı" and "upgrade paketiyle yükseltilir; adet License Information'dan" in a
+               for t, a in d.confirm)
+    full = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam"})
+    assert any(p.mlfb == "6ES7652-0XD78-2YH5" for p in full.products)
+
+
+def test_f_systems_not_in_product_list_only_confirm(demo_an):
+    d = pricing.build_draft(_single_an(demo_an, f_system=True), {})
+    assert not any("F Systems" in p.desc for p in d.products)
+    assert any(t == "S7 F Systems" and "katalogda V6.3→V6.4 paketi yok" in a for t, a in d.confirm)
+
+
+def test_opc_qty_one_single_os_else_blank(demo_an):
+    d1 = pricing.build_draft(_single_an(demo_an), {})
+    opc = [p for p in d1.products if p.mlfb.startswith("6ES7658-0HX78")]
+    assert opc and opc[0].qty == 1
+    assert "OPC lisansı tek istasyon için seçilmiştir." in d1.technical.siemens
+    d2 = pricing.build_draft(_single_an(demo_an, opc_os=2), {})
+    opc2 = [p for p in d2.products if p.mlfb.startswith("6ES7658-0HX78")]
+    assert opc2 and opc2[0].qty is None
+    assert "OPC lisansı tek istasyon için seçilmiştir." not in d2.technical.siemens
+    assert any(t == "OpenPCS 7 adedi" for t, _a in d2.confirm)
+
+
+def test_uncertain_family_written_as_v8x(demo_an):
+    d = pricing.build_draft(_single_an(demo_an, confidence="low"), {})
+    assert any("PCS 7 V8.x projesi" in t for t in d.technical.siemens) and not any("V8.1" in t for t in d.technical.siemens)
+    up = next(e for e in d.engineering if e.id == "proje_upgrade")
+    assert "V8.x → V10.0 SP2" in up.desc and "Single 1" in up.desc
+    d2 = pricing.build_draft(_single_an(demo_an, confidence="high"), {})
+    assert any("PCS 7 V8.1 projesi" in t for t in d2.technical.siemens)
+
+
+def test_template_found_in_sablon_subfolder(tmp_path, monkeypatch):
+    from pcs7_analyzer import settings
+    (tmp_path / "sablon").mkdir()
+    _v11(tmp_path / "sablon" / "Fiyatlama_v11.xlsx")
+    monkeypatch.setattr(settings, "offer_template_dirs", lambda: [tmp_path, tmp_path / "sablon"])
+    assert settings.find_offer_template().name == "Fiyatlama_v11.xlsx"
+    assert "katalog_yolu" not in settings.KEYS

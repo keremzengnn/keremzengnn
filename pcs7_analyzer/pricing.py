@@ -120,9 +120,20 @@ def _fids(an, *check_ids: str) -> list[str]:
 
 
 def _opc_qty(an) -> int | None:
-    """OpenPCS 7 adedi: backup'tan okunamaz (OS projesinde OPC var / yok bilinir, lisans adedi bilinmez) -> None.
-    Ürün satırı adedi ve Teknik Açıklamalar cümlesi bu tek fonksiyondan beslenir."""
-    return None
+    """OpenPCS 7 adedi: OPC yalnız TEK OS projesinde varsa 1 (lisans OPC'nin kullanıldığı istasyon içindir); birden fazla OS'ta
+    OPC varsa lisans adedi bilinmez -> None (Teyit). Ürün satırı adedi ve Teknik Açıklamalar cümlesi bu tek fonksiyondan beslenir."""
+    n = sum(1 for o in an.os_projects if o.opc and o.role not in ("library", "reference"))
+    return 1 if n == 1 else None
+
+
+def _family_label(an) -> str:
+    """Mevcut sürüm etiketi: kesin değilse (WinCC build / block library'den çıkarım) sadece ana sürüm ailesi ('V8.x');
+    V8.1 ve V8.2 aynı STEP 7 5.5 SP4'ü kullanır, WinCC 7.3 / 7.4 .mcp build'inden ayırt edilemeyebilir."""
+    fam = getattr(an, "pcs7_family", None) or ""
+    if fam and getattr(an, "pcs7_family_confidence", "high") != "high":
+        m = re.match(r"V(\d+)", fam)
+        return f"V{m.group(1)}.x" if m else fam
+    return fam
 
 
 def _facts(an, has_pkgs: bool) -> dict:
@@ -253,8 +264,9 @@ def _extra_items(an, facts: dict, existing: list[Product], confirm: list, st: di
                         + ("adedi müşteriyle teyit et." if qty is None else "adedi teyit et.")))
     if facts["has_ind_lib"]:
         add("industry_library_upgrade", None, "Block klasöründe Industry Library block'ları var (ES + RT)")
-    if facts["has_f"]:
-        add("f_systems_upgrade", None, "F-System var; mevcut F Systems sürümü (≤V6.3) teyit edilmeli", cids=("LIB_F_SYSTEM",))
+    if facts["has_f"]:         # F Systems upgrade paketi katalogda yok (V6.3 -> V6.4 paketi bulunamadı): ürün listesine yazılmaz
+        confirm.append(("S7 F Systems", "S7 F Systems: V10.0 SP2 için gereken F Systems sürümü ve upgrade paketi teyit edilmeli "
+                                        "(katalogda V6.3→V6.4 paketi yok)."))
     standby = sum(1 for o in an.os_projects if o.role == "standby")
     if standby:
         row, is_upg = _redundancy_row(want)
@@ -353,6 +365,7 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
     if mode == "tam":
         out.extend(_full_license_rows(an, lic_fids, confirm, st))
     lic_in = licenses.counts_from_analysis(an)
+    confirm.extend(lic_in.confirms)                 # Single Station: redundant çift teyidi vb.
     unsure = next((n for n in lic_in.notes if re.match(r"OS (server / client|client|server) sayısı boş", n, re.I)), "")
     for r in (view.rows if mode == "upgrade" else []):
         mlfb = r[5] if want == "online" else r[4]
@@ -375,6 +388,15 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
     for name, key, cids, why in opts:
         if not facts.get(key):
             continue
+        if key == "has_sfc_visu" and mode != "tam":
+            # Mevcut SFC Visualization lisansı 'OS Client/SFC Visualization Upgrade Package' (katalog s. 16/5-16/6) ile yükselir;
+            # V10 tam SFC Visu lisansı yalnız 'tam' modda yazılır.
+            confirm.append(("SFC Visualization lisansı", "SFC Visualization lisansı: mevcut lisans OS Client/SFC Visualization "
+                                                         "upgrade paketiyle yükseltilir; adet License Information'dan."))
+            continue
+        if key == "has_opc" and _opc_qty(an) is None and sum(1 for o in an.os_projects if o.opc) > 1:
+            confirm.append(("OpenPCS 7 adedi", "OPC birden fazla OS projesinde var; OpenPCS 7 lisans adedi License Information'dan "
+                                               "teyit edilmeli."))
         fk = {"has_opc": "openpcs", "has_sfc_visu": "sfc_visu"}.get(key)
         qty = sfc_os or None if key == "has_sfc_visu" else _opc_qty(an)
         crow = item(fk, want) if fk else None
@@ -460,10 +482,15 @@ def _project_class(an) -> tuple[bool, list[str], bool]:
 def _params(an, facts: dict) -> dict:
     """Analiz parametreleri (mühendislik satırı Description'ına kısa, Dayanak'a tam liste). Saat HESAPLANMAZ: ekip girer."""
     c = licenses.counts_from_analysis(an).counts
-    from .readiness import analysis_station_counts, is_h_station, station_counts_text
+    from .readiness import is_h_station, station_counts_text
     from .report import unique_stations
     h = sum(1 for s in unique_stations(an) if is_h_station(s))
-    sc = analysis_station_counts(an)                 # rapor ('Mevcut mimari') ve envanter ('Mevcut durum') ile aynı sayım / metin
+    from collections import Counter
+    from .readiness import station_counts
+    es_any = any(o.in_es for o in an.os_projects)    # rapor / envanterle aynı sayım; tek fark: 'single' lisans rolü ayrı sayılır
+    sc = station_counts(Counter(licenses.lic_role(o) for o in an.os_projects
+                                if (o.in_es or not es_any) and o.role not in ("library", "reference")),
+                        any(is_h_station(s) for s in an.stations), es_any)
     os_total = sum(sc.get(k) or 0 for k in ("es", "server", "standby", "single", "client"))
     sc_txt = station_counts_text({k: v for k, v in sc.items() if k != "h_os_pc"})
     nonstd, reasons, known = _project_class(an)
@@ -472,7 +499,7 @@ def _params(an, facts: dict) -> dict:
     return {
         "as": f"{facts['as_n']} AS" + (f" ({h} H)" if h else "") if facts["as_n"] else "",
         "os": (f"{os_total} OS istasyonu ({sc_txt})") if os_total else "",
-        "ver": f"{an.pcs7_family} → V10.0 SP2" if an.pcs7_family else "",
+        "ver": f"{_family_label(an)} → V10.0 SP2" if an.pcs7_family else "",
         "sinif": ("proje sınıfı: " + ("Standart dışı" if nonstd else "Standart")
                   + (f" ({'; '.join(reasons[:3])})" if nonstd and reasons else "")) if known else "",
         "custom": ", ".join(x for x in ((f"custom FB {n_fb}" if n_fb > 0 else ""), (f"SIS FB {sis}" if sis else "")) if x),
@@ -490,7 +517,7 @@ _ROW_PARAMS = {"pc_kurulum": ("os",), "proje_upgrade": ("as", "os", "ver", "sini
 
 
 def _technical(an, facts: dict, customer: str) -> Technical:
-    fam = an.pcs7_family
+    fam = _family_label(an)
     sub = {"musteri": customer, "mevcut": f"PCS 7 {fam}" if fam else "PCS 7", "yedek_tarihi": facts.get("backup_date", "")}
     t = _texts().get("technical", {})
 

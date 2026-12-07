@@ -15,11 +15,12 @@ from pathlib import Path
 
 KEYS = ("author", "department", "template", "released", "out_root", "target", "kb_db", "last_source_dir",
         "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_lisans_modu",
-        "teklif_oneri_notlari", "katalog_yolu")
+        "teklif_oneri_notlari")
 BOOL_KEYS = ("teklif_oneri_notlari",)     # true / false (varsayılan true: Mühendislik E sütununa kısa öneri notu)
 DICT_KEYS: tuple = ()     # değeri nesne olan ayarlar (şu an yok; mühendislik saati ekip tarafından girilir, hesaplanmaz)
 TEAM_FILE = "pcs7_analyzer_ayarlar.json"
-_PATH_KEYS = ("template", "released", "out_root", "kb_db", "fiyatlama_sablon", "katalog_yolu")
+_PATH_KEYS = ("template", "released", "out_root", "kb_db", "fiyatlama_sablon")
+OFFER_TEMPLATE_SUBDIR = "sablon"
 OFFER_TEMPLATE_GLOB = "fiyatlama*_v*.xlsx"      # exe / repo yanında aranan şablon deseni (büyük-küçük harf duyarsız)
 
 
@@ -103,12 +104,13 @@ def find_template(explicit: str | None = None) -> Path | None:
 
 
 def offer_template_dirs() -> list[Path]:
-    """Teklif şablonunun otomatik aranacağı klasörler: exe'nin klasörü (donmuş), repo kökü (Baslat.bat yanı)."""
+    """Teklif şablonunun otomatik aranacağı klasörler: exe'nin klasörü (donmuş), repo kökü (Baslat.bat yanı) ve
+    ikisinin 'sablon' alt klasörü. Şablon public repoya konmaz (gizli sayfalarında fiyat verisi var)."""
     dirs: list[Path] = []
     if getattr(sys, "frozen", False):
         dirs.append(Path(sys.executable).resolve().parent)
     dirs.append(Path(__file__).resolve().parents[1])
-    return dirs
+    return dirs + [d / OFFER_TEMPLATE_SUBDIR for d in dirs]
 
 
 def find_offer_template(log=None) -> Path | None:

@@ -41,16 +41,12 @@ def _kb_status() -> str:
 
 
 def _offer_status() -> str:
-    """Teklif şablonu / katalog durumu (tek satır): ayar > exe / repo yanındaki Fiyatlama*_v*.xlsx > şablonsuz."""
-    st = settings.load()
-    sab = st.get("fiyatlama_sablon", "")
+    """Teklif şablonu durumu (tek satır): ayar > exe / repo yanı (+ 'sablon' alt klasörü) Fiyatlama*_v*.xlsx."""
+    sab = settings.load().get("fiyatlama_sablon", "")
     if sab and Path(sab).is_file():
-        t = f"Teklif şablonu: {Path(sab).name}"
-    else:
-        auto = settings.find_offer_template()
-        t = f"Teklif şablonu: {auto.name} (otomatik)" if auto else "Teklif şablonu: yok (şablonsuz taslak)"
-    kat = st.get("katalog_yolu", "")
-    return t + (f" · Katalog: {Path(kat).name}" if kat and Path(kat).is_file() else " · Katalog: yok")
+        return f"Şablon: {Path(sab).name}"
+    auto = settings.find_offer_template()
+    return f"Şablon: {auto.name} (otomatik)" if auto else "Şablon yok: exe yanına Fiyatlama*_v*.xlsx koyun"
 
 
 def _write_error_log(out_dir: Path | None, tb: str) -> Path:
@@ -280,8 +276,7 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     offer_var = tk.StringVar(value=_offer_status())
     tinfo = ttk.Frame(other)
     tinfo.pack(fill="x", pady=(4, 0))
-    ttk.Button(tinfo, text="Teklif şablonu…", command=lambda: pick_offer_template()).pack(side="left")
-    ttk.Button(tinfo, text="Ürün kataloğu…", command=lambda: pick_catalog()).pack(side="left", padx=6)
+    ttk.Button(tinfo, text="Teklif şablonu…", command=lambda: pick_offer_template()).pack(side="left", padx=(0, 6))
     ttk.Label(tinfo, textvariable=offer_var, style="Hint.TLabel").pack(side="left")
 
     # Gelişmiş (opsiyonel): backup dışındaki WinCC export'u, PO, PC station listesi, önceki rapor
@@ -531,15 +526,6 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
                                        filetypes=[("Excel", "*.xlsx"), ("Tümü", "*.*")])
         if t:
             settings.save({"fiyatlama_sablon": t})
-            offer_var.set(_offer_status())
-
-    def pick_catalog():
-        saved = settings.load().get("katalog_yolu", "")
-        t = filedialog.askopenfilename(title="Ürün kataloğu (KG_STPCS7 PDF / xlsx / csv) - bir kez seçilir",
-                                       initialdir=str(Path(saved).parent) if saved else init_dir(),
-                                       filetypes=[("Katalog", "*.pdf *.xlsx *.csv"), ("Tümü", "*.*")])
-        if t:
-            settings.save({"katalog_yolu": t})
             offer_var.set(_offer_status())
 
     def start_kb():
