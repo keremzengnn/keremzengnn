@@ -151,7 +151,7 @@ Müşteri backup'ı ve müşteriye özel beklenen değerler **repoya girmez (rep
 | CAS desteklenmiyor, arşivi PH'ye aktarılamaz, .PCK silinmeli | [1] 4.2, 9.8 | CAS_PH |
 | IM_DRV block'ları update öncesi system chart'tan taşınmalı | [1] 6.1 | IM_DRV |
 | PCS 7 BOX RTX update edilemez | [1] 4.1 | HW_BOX_RTX (blocking) |
-| Basis TCiR sadece CPU 410-5H >= V8.2; APL TCiR ≤V9.1 SP2 -> ≥V10 sadece 410-5H | Basis Readme 5.2, APL Readme 4.4 | HW_CPU410_FW_TCIR (roadmap: "Library update yöntemi (TCiR)"); eşik kararı açık: [1] 4.3 FW ≥ V8.1 der, Readme V8.2 (kullanıcı kararı bekliyor) |
+| Basis TCiR sadece CPU 410-5H >= V8.2; APL TCiR ≤V9.1 SP2 -> ≥V10 sadece 410-5H | Basis Readme 5.2, APL Readme 4.4 | HW_CPU410_FW_TCIR (roadmap: "Library update yöntemi (TCiR)"); eşik **V8.1** ([1] 4.3; kullanıcı kararı 2026-12-07). Hedef sürüm yalnız V10.0 SP2 (V9.1 hedefi yok); v1.0.0 tag'i atılmıyor |
 | V10.0/SP1/SP2'de interface'i değişen block listesi | APL Readme 5.x, Basis Readme 6.x | LIB_INTERFACE (data/block_changes_V10.0SP2.csv) |
 | PCS 7 V8.1 = STEP 7 V5.5 SP4 + WinCC V7.3 | PCS 7 Readme V8.1 SP1, Bölüm 5 | versiyon tespiti (diğer eşlemeler confidence low) |
 | OS limitleri: server / server çifti ≤ 18, OS client ≤ 40, PO: OS server 12.000, single 8.500, AS 2.600 (V9.1 ile aynı) | [7] Licenses V10.0, 7.3 | OS_LIMITS |

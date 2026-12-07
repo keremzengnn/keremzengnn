@@ -966,15 +966,15 @@ def hw_cpu410_fw_tcir(c, an):
             t = _fw_tuple(fw)
             if t is None:
                 unk.append(f"{s.name}: {order}")
-            elif t < (8, 2, 0):
+            elif t < (8, 1, 0):          # kullanıcı kararı (2026-12-07): [1] 4.3 eşiği V8.1 (Readme V8.2.1 değil)
                 bad.append(f"{s.name}: {order} {fw}")
     out = []
     if bad:
-        out.append(_f(c, "CPU 410-5H FW < V8.2: Basis Library TCiR ile güncellenemez: " + _short(bad)
-                         + ". FW >= V8.2'ye yükseltilmeli.", [BASIS_README + ", 5.2"], scope=bad[0].split(":")[0]))
+        out.append(_f(c, "CPU 410-5H FW < V8.1: TCiR ile güncellenemez: " + _short(bad)
+                         + ". FW >= V8.1'e yükseltilmeli.", [f"{SW_UPDATE}, 4.3"], scope=bad[0].split(":")[0]))
     if unk:
         out.append(_f(c, "CPU 410-5H FW okunamadı: " + _short(unk), [], Confidence.LOW,
-                      confirm=f"CPU 410-5H FW'sini ({_short(unk, 3)}) HW Config'ten oku; TCiR için FW >= V8.2 olmalı."))
+                      confirm=f"CPU 410-5H FW'sini ({_short(unk, 3)}) HW Config'ten oku; TCiR için FW >= V8.1 olmalı."))
     return out
 
 
@@ -1349,8 +1349,8 @@ CHECKS: list[Check] = [
           f"{SW_UPDATE}, 7.4", hw_diag_repeater),
     Check("HW_AS_RTX", "AS RTX (WinLC RTX)", "PC tabanlı AS (WinLC / WinAC RTX): V4.6 adımları, BOX RTX ayrımı teyit", M,
           f"{SW_UPDATE}, 9.3.4", hw_as_rtx),
-    Check("HW_CPU410_FW_TCIR", "CPU 410-5H FW (TCiR)", "CPU 410-5H FW < V8.2: Basis TCiR yok", M,
-          f"{BASIS_README}, 5.2", hw_cpu410_fw_tcir),
+    Check("HW_CPU410_FW_TCIR", "CPU 410-5H FW (TCiR)", "CPU 410-5H FW < V8.1: TCiR yok", M,
+          f"{SW_UPDATE}, 4.3", hw_cpu410_fw_tcir),
     Check("HW_CPU_RT_SFC78", "CPU_RT load display", "CPU_RT yük göstergesi (SFC 78) için CPU FW şartı", L,
           f"{BASIS_README}, 5.2", hw_cpu_rt_sfc78),
     Check("HW_APL_S7400_ONLY", "APL / Basis CPU tipi", "APL / Basis block'ları sadece S7-400 AS için", M,
@@ -1493,7 +1493,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "HW_ET200SP_IM": ("IM155-6 PN HF FW >= V3.1 olduğunu teyit et veya modülü uygun IM'e taşı.", "Siemens"),
     "HW_UNSUPPORTED_CP": ("PC station CP'lerini Released Modules'a karşı kontrol et; listede yoksa onaylı CP ile değiştir.", "Siemens + Müşteri"),
     "HW_DIAG_REPEATER": ("6ES7 972-0AB00-0XA0'ı AB01 ile değiştirmeyi planla.", "Siemens + Müşteri"),
-    "HW_CPU410_FW_TCIR": ("CPU FW'sini >= V8.2'ye yükselt.", "Siemens"),
+    "HW_CPU410_FW_TCIR": ("CPU FW'sini >= V8.1'e yükselt.", "Siemens"),
     "HW_CPU_RT_SFC78": ("CPU FW'sini güncelle veya CPU_RT load display beklentisini düzelt.", "Siemens"),
     "HW_APL_S7400_ONLY": ("S7-400 dışı CPU'daki APL / Basis kullanımını teyit et.", "Siemens"),
     "HW_FF_AB7000": ("AB7000 arkasındaki FF cihazlar için alternatif entegrasyon planla.", "Siemens"),

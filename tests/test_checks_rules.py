@@ -69,10 +69,10 @@ def test_cpu_notes_21_14_and_21_12():
 
 
 def test_cpu410_fw_tcir():
-    a = an_([st(cpus=[("6ES7 410-5HX08-0AB0", "V8.1", "CPU 410-5H"), ("6ES7 410-5HX08-0AB0", "", "CPU 410-5H")])])
+    a = an_([st(cpus=[("6ES7 410-5HX08-0AB0", "V8.0", "CPU 410-5H"), ("6ES7 410-5HX08-0AB0", "", "CPU 410-5H")])])
     f = run("HW_CPU410_FW_TCIR", a)
-    assert len(f) == 2 and f[1].confidence == Confidence.LOW
-    ok = an_([st(cpus=[("6ES7 410-5HX08-0AB0", "V8.2.3", "")])])
+    assert len(f) == 2 and f[1].confidence == Confidence.LOW and "V8.1" in f[0].detail
+    ok = an_([st(cpus=[("6ES7 410-5HX08-0AB0", "V8.1", "")])])          # eşik V8.1 ([1] 4.3, kullanıcı kararı)
     assert run("HW_CPU410_FW_TCIR", ok) == []
 
 

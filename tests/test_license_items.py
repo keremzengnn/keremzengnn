@@ -69,5 +69,5 @@ def test_delivery_suffix_dictionary():
     assert "online" in licenses.delivery_text("6ES7651-5AX78-0YK5").lower()
     assert licenses.delivery_text("6ES7651-5AA78-6CE0").startswith("SN ASIA")
     assert licenses.delivery_text("6ES7999-0AA00-0ZZ9") == "" and licenses.delivery_text("") == ""
-    for s in {r["mlfb"][-4:] for r in _rows() if r["katalog_sayfa"] and r["mlfb"].startswith(("6ES7", "6GK"))}:
+    for s in {r["mlfb"][-4:] for r in _rows() if r["katalog_sayfa"] and re.search(r"-\d[A-Z0-9]{3}$", r["mlfb"])}:
         assert s in licenses.DELIVERY, s                              # tablodaki her sonek açıklanmış

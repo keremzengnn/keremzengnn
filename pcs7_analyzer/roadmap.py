@@ -276,17 +276,17 @@ def _tcir_step(an) -> Step | None:
             label = f"{s.name}: {name or order}" + (f" {fw}" if fw else "")
             if re.match(r"6ES7 ?410-", order or ""):
                 m = re.match(r"V(\d+)\.(\d+)", fw or "")
-                if m and (int(m.group(1)), int(m.group(2))) >= (8, 2):
+                if m and (int(m.group(1)), int(m.group(2))) >= (8, 1):          # eşik V8.1 ([1] 4.3, kullanıcı kararı)
                     parts.append(f"{label} → TCiR mümkün")
                 else:
-                    parts.append(f"{label} → FW >= V8.2 değil veya okunamadı: TCiR için FW kontrol edilmeli")
+                    parts.append(f"{label} → FW >= V8.1 değil veya okunamadı: TCiR için FW kontrol edilmeli")
             else:
                 parts.append(f"{label} → TCiR yok (CPU 410-5H değil)")
             scope.append(s.name)
     if not parts:
         return None
     return Step("", "Library update yöntemi (TCiR, CPU bazında)",
-                "Basis Library update TCiR ile sadece CPU 410-5H (FW >= V8.2); APL ≤V9.1 SP2 → ≥V10.0 geçişinde TCiR "
+                "Basis Library update TCiR ile sadece CPU 410-5H (FW >= V8.1, [1] 4.3); APL ≤V9.1 SP2 → ≥V10.0 geçişinde TCiR "
                 "sadece 410-5H'de. " + "; ".join(parts) + ".",
                 owner=OWNER_SIEMENS,
                 scope=sorted(set(scope)), sources=[f"{BASIS_README}, 5.2", "APL Readme V10.0 SP2, 4.4"],

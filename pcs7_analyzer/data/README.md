@@ -27,4 +27,11 @@ status hep listed. MLFB'si olmayan tablolar (SIPLUS, network component, partner 
 (`tools/extract_block_changes.py` ile üretilir). Kolonlar: library, section, name, kind, number, version,
 interface_change (yes/no/new), sfc_contact, code_change.
 
+`license_items_V10.0.csv` — teklif aracının ürün tablosu (Katalog ST PCS 7 2024; fiyat / price group sütunu YOK; tek kaynak,
+eski full_licenses / teklif_kalemleri dosyalarının yerine). Kolonlar: urun, kategori, tip (tam | upgrade | runtime PO | paket),
+from_version, to_version, teslim (online | goods | ASIA | SN ASIA), mlfb, katalog_sayfa (ör. 5/9), kaynak, anahtar (pricing.py
+arama anahtarı; boş = yalnız bilgi). `katalog_sayfa` boş satırlar katalogda bulunamayan teklif örneği / eski paketlerdir
+(kaynak sütununda yazar; ürün listesine otomatik yazılmayanlar: V6.x / V7.1 upgrade paketleri). MLFB sonek anlamları:
+`licenses.DELIVERY`.
+
 `*.dotx` — Word template buraya konabilir (repoya eklenmez).
