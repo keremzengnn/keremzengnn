@@ -119,10 +119,17 @@ def _fids(an, *check_ids: str) -> list[str]:
     return sorted({f.fid for f in an.findings if f.check_id in check_ids and f.fid})
 
 
+def _opc_qty(an) -> int | None:
+    """OpenPCS 7 adedi: backup'tan okunamaz (OS projesinde OPC var / yok bilinir, lisans adedi bilinmez) -> None.
+    Ürün satırı adedi ve Teknik Açıklamalar cümlesi bu tek fonksiyondan beslenir."""
+    return None
+
+
 def _facts(an, has_pkgs: bool) -> dict:
     from .analyze import author_version
     os_n = sum(1 for o in an.os_projects if o.role not in ("library", "reference"))
-    as_n = len(an.stations) or len([b for b in an.as_folders if b.counts])
+    from .report import unique_stations
+    as_n = len(unique_stations(an)) or len([b for b in an.as_folders if b.counts])
     custom_n = sum(len(b.custom_blocks) for b in an.as_folders)
     change = {f.scope for f in an.findings if f.check_id in ("LIB_STD_LIB", "LIB_INTERFACE", "LIB_LEGACY_AUTHOR") and f.scope}
     apl_old = bool(_fids(an, "LIB_APL_V8"))
@@ -153,6 +160,7 @@ def _facts(an, has_pkgs: bool) -> dict:
         "has_opc": any(o.opc for o in an.os_projects) or bool(_fids(an, "OS_OPC", "OPC_3RD_PARTY")),
         "has_f": any("F-System" in b.features for b in an.as_folders) or bool(_fids(an, "LIB_F_SYSTEM")),
         "has_sfc_visu": sfc,
+        "opc_qty_known": _opc_qty(an) is not None,       # 'tek istasyon' cümlesi yalnız adet belliyse (ürün satırı adedi ile aynı kaynak)
         "has_pdm": any(s.pdm_used for s in an.stations),
         "has_ind_lib": any("PCS 7 Industry Library" in b.libraries for b in an.as_folders),
         "has_redconnect": "redconnect" in conn_txt,
@@ -271,7 +279,8 @@ def _extra_items(an, facts: dict, existing: list[Product], confirm: list, st: di
 def _redconnect_info(an) -> str:
     """H-system AS'e bağlı OS PC için Dayanak bilgi satırı (REDCONNECT / CP 1623 / IE General ürün listesine eklenmez)."""
     cnt = licenses.counts_from_analysis(an).counts
-    h_sys = any(re.search(r"-\dH", (o or "").replace(" ", "")) for s in an.stations for o, _, _ in s.cpus)
+    from .readiness import is_h_station
+    h_sys = any(is_h_station(s) for s in an.stations)
     n_pc = (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0)
     if h_sys and n_pc:
         return f"H-AS'e bağlı OS PC: {n_pc} — HARDNET/REDCONNECT ya da IE General seçimi IPC spec'ine göre"
@@ -367,7 +376,7 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
         if not facts.get(key):
             continue
         fk = {"has_opc": "openpcs", "has_sfc_visu": "sfc_visu"}.get(key)
-        qty = sfc_os or None if key == "has_sfc_visu" else None
+        qty = sfc_os or None if key == "has_sfc_visu" else _opc_qty(an)
         crow = item(fk, want) if fk else None
         if crow:
             out.append(Product(crow["mlfb"].strip(), qty, crow["urun"], f"{why}; MLFB: {_item_source(crow)}", _fids(an, *cids), GROUP_SW))
@@ -378,11 +387,11 @@ def _products(an, st: dict, confirm: list) -> list[Product]:
             confirm.append((f"MLFB / adet: {name}", f"{name}: repoda MLFB verisi yok; V10.0 ürününü ve adedini seç, "
                                                     "mevcut lisansla karşılaştır."))
     out.extend(_extra_items(an, facts, out, confirm, st))
-    from . import mlfb_info
+    from .report import module_model
     for m in an.hw_matches:
         if m.kind != "modül" or "bulunamadı" not in str(m.status) or "aksesuar" in (m.note or "").lower():
             continue
-        model = mlfb_info.describe(m.order)[0]
+        model = module_model(an, m.order)
         out.append(Product("", m.count, f"Mevcut {m.order}{' ' + model if model else ''} yerine: halef belirlenemedi",
                            f"Released Modules V10.0 SP2 listesinde bulunamadı ({', '.join(m.stations)})",
                            _fids(an, "HW_RELEASED"), GROUP_HW))
@@ -451,16 +460,18 @@ def _project_class(an) -> tuple[bool, list[str], bool]:
 def _params(an, facts: dict) -> dict:
     """Analiz parametreleri (mühendislik satırı Description'ına kısa, Dayanak'a tam liste). Saat HESAPLANMAZ: ekip girer."""
     c = licenses.counts_from_analysis(an).counts
-    h = sum(1 for s in an.stations if any(re.search(r"-\dH", (o or "").replace(" ", "")) for o, _, _ in s.cpus))
-    parts = [(n, c[k]) for k, n in (("es", "ES"), ("os_server", "Server"), ("os_single", "Single"), ("os_client", "Client"))
-             if c.get(k)]
-    os_total = sum(q for _n, q in parts)
+    from .readiness import analysis_station_counts, is_h_station, station_counts_text
+    from .report import unique_stations
+    h = sum(1 for s in unique_stations(an) if is_h_station(s))
+    sc = analysis_station_counts(an)                 # rapor ('Mevcut mimari') ve envanter ('Mevcut durum') ile aynı sayım / metin
+    os_total = sum(sc.get(k) or 0 for k in ("es", "server", "standby", "single", "client"))
+    sc_txt = station_counts_text({k: v for k, v in sc.items() if k != "h_os_pc"})
     nonstd, reasons, known = _project_class(an)
     sis = sum(1 for b in an.as_folders if "F-System" in b.features for x in b.custom_blocks)
     n_fb = facts["custom_n"] - sis
     return {
         "as": f"{facts['as_n']} AS" + (f" ({h} H)" if h else "") if facts["as_n"] else "",
-        "os": (f"{os_total} OS istasyonu (" + ", ".join(f"{n} {q}" for n, q in parts) + ")") if os_total else "",
+        "os": (f"{os_total} OS istasyonu ({sc_txt})") if os_total else "",
         "ver": f"{an.pcs7_family} → V10.0 SP2" if an.pcs7_family else "",
         "sinif": ("proje sınıfı: " + ("Standart dışı" if nonstd else "Standart")
                   + (f" ({'; '.join(reasons[:3])})" if nonstd and reasons else "")) if known else "",

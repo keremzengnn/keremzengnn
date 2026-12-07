@@ -85,6 +85,26 @@ def test_contra_clients(tmp_path):
 
 
 # ---------------- tek kaynak: çelişkinin kaynağı ----------------
+def test_contra_offer_opc(tmp_path):
+    sent = ["1", "OPC lisansı tek istasyon için seçilmiştir."]
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Teknik Açıklamalar": [["Sıra No", "Müşteri"], sent],
+                                                 "Ürün Listesi": [["MLFB", "Adet", "Ürün"], ["6ES7652-0XX", "-", "OpenPCS 7 V10.0"]]})
+    assert checks(tmp_path)["CONTRA_OFFER_OPC"][0].level == HATA
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Teknik Açıklamalar": [["Sıra No", "Müşteri"], sent],
+                                                 "Ürün Listesi": [["MLFB", "Adet", "Ürün"], ["6ES7652-0XX", "1", "OpenPCS 7 V10.0"]]})
+    assert "CONTRA_OFFER_OPC" not in checks(tmp_path)
+
+
+def test_contra_offer_model(tmp_path):
+    write_xlsx(tmp_path / "rapor.xlsx", {"HW_Moduller": [["MLFB", "Model"], ["6ES7 153-2BA02-0XB0", "IM 153-2"]]})
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Ürün Listesi": [["MLFB", "Ürün"],
+                                                                 ["", "Mevcut 6ES7 153-2BA02-0XB0 ET 200M yerine: halef belirlenemedi"]]})
+    assert checks(tmp_path)["CONTRA_OFFER_MODEL"][0].level == HATA
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Ürün Listesi": [["MLFB", "Ürün"],
+                                                                 ["", "Mevcut 6ES7 153-2BA02-0XB0 IM 153-2 yerine: halef belirlenemedi"]]})
+    assert "CONTRA_OFFER_MODEL" not in checks(tmp_path)
+
+
 def test_h_station_single_source():
     """417-4H / 414-4H da H (eski '5H' kalıbı saymıyordu: rapor 'H: 1', teklif '2 H' çelişkisi)."""
     st = lambda o, n, hs=0: NS(cpus=[(o, "V6.0", n)], h_sync=hs, inventory=Counter(), name=n, project="P")   # noqa: E731

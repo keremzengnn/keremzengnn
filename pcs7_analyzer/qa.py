@@ -683,6 +683,45 @@ def qa_contra_clients(q):
                                             f"referans dışı {sorted(rep_other) or '-'}", "envanter.xlsx/Mevcut durum")
 
 
+_OPC_SENTENCE = re.compile(r"OPC lisansı tek istasyon")
+_OFFER_MODEL = re.compile(r"Mevcut (6ES7[ \d\w-]+?) (\S.*?) yerine")
+
+
+def _offer_lines(q):
+    for sheet, rows in (q.offer or {}).items():
+        for r in rows:
+            yield f"teklif_taslak.xlsx/{sheet}", " | ".join(str(c) for c in r)
+
+
+def qa_contra_offer_opc(q):
+    """Teklif: 'OPC lisansı tek istasyon' cümlesi yalnız OpenPCS 7 adedi belliyse (adet '-' / 'adet belirlenemedi' ise yazılmaz)."""
+    lines = list(_offer_lines(q))
+    sentence = next((w for w, t in lines if _OPC_SENTENCE.search(t)), None)
+    if not sentence:
+        return
+    for w, t in lines:
+        if "OpenPCS 7" in t and not _OPC_SENTENCE.search(t):
+            unknown = bool(re.search(r"adet belirlenemedi", t)) or bool(re.search(r"\|\s*-\s*(\||$)", t))
+            if unknown:
+                yield Issue(HATA, "CONTRA_OFFER_OPC", "OPC cümlesi var ama OpenPCS 7 adedi belirsiz: " + t[:80], sentence)
+                return
+
+
+def qa_contra_offer_model(q):
+    """Teklifteki 'Mevcut <MLFB> <model> yerine' model adı, rapor / envanter Excel'indeki aynı MLFB satırlarında geçmeli."""
+    others = [(n, b) for n, b in [("rapor.xlsx", q.xlsx or {})] + list(q.xlsx_other.items())]
+    for where, t in _offer_lines(q):
+        m = _OFFER_MODEL.search(t)
+        if not m:
+            continue
+        mlfb, model = m.group(1).strip(), m.group(2).strip()
+        key = mlfb.replace(" ", "")
+        rows = [" | ".join(str(c) for c in r) for _n, b in others for rs in b.values() for r in rs
+                if key in " | ".join(str(c) for c in r).replace(" ", "")]
+        if rows and not any(model in r for r in rows):
+            yield Issue(HATA, "CONTRA_OFFER_MODEL", f"{mlfb} model adı teklifte '{model}', rapor/envanterde farklı", where)
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
              qa_forbidden_words, qa_source_paths,
@@ -690,7 +729,8 @@ QA_CHECKS = [qa_unreadable,
              qa_duplicate_as, qa_os_only_assurance, qa_bare_mlfb, qa_word_cell_cut, qa_status_labels,
              # çelişki kontrolleri
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
-             qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients]
+             qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
+             qa_contra_offer_opc, qa_contra_offer_model]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

@@ -192,8 +192,9 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append([tr_upper(mp)] + [_num(vals.get(k)) if vals.get(k) else "eksik" for k in ("as_rt_po", "os_po", "archive_tags")])
     lastr = len(rows)
     rows.append([Cell("Toplam", "bold")] + [Cell(None, "bold_num", f"SUM({c}{first}:{c}{lastr})") for c in "BCD"])
-    rows.append(["Not: V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut lisans key'leri (ALM) ile karşılaştırılmalı. "
-                 "SFC visualization lisans ihtiyacı PCS 7 License Information'dan kontrol edilmeli."])
+    sfc_listed = any(o.sfc.get("filled") and o.role not in ("library", "reference") for o in an.os_projects)   # teklifte SFC Visualization kalemi adetle var
+    rows.append(["Not: V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut lisans key'leri (ALM) ile karşılaştırılmalı."
+                 + ("" if sfc_listed else " SFC visualization lisans ihtiyacı PCS 7 License Information'dan kontrol edilmeli.")])
     rows.append([])
     headers.add(len(rows))
     rows.append(["OS projeleri fark özeti (ENG_SRV1_Farklar)", "Adet", ""])
