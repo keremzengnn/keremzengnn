@@ -734,6 +734,7 @@ def _as_rows(an: Analysis) -> list[list[str]]:
     from . import hw_view
     summary = hw_view.station_summary(hw_view.analysis_rows(an))
     rows = []
+    name_n = Counter((s.name or "").strip().lower() for s in unique_stations(an))
     for s in sorted(unique_stations(an), key=lambda s: _natkey(s.name)):
         cpu = Counter(_mlfb_text(o, fw, n) for o, fw, n in s.cpus)
         cp = Counter(_mlfb_text(o, fw, n) for o, fw, n in s.cps)
@@ -755,7 +756,9 @@ def _as_rows(an: Analysis) -> list[list[str]]:
         b = next((x for x in an.block_folders if x.info.project == s.project and x.counts), None)
         if b and "F-System" in b.features:
             lines.append("F-System")
-        rows.append([s.name, tr_upper(an.mp_of(s.project)) if s.project != "-" else "-",
+        label = s.name if name_n[(s.name or "").strip().lower()] < 2 else \
+            f"{s.name} ({(s.project or '-').rsplit('/', 1)[-1]})"      # aynı varsayılan station adı iki projede
+        rows.append([label, tr_upper(an.mp_of(s.project)) if s.project != "-" else "-",
                      ", ".join(comm) or "-", "\n".join(l for l in lines if l) or "-",
                      summary.get(s.name, "-")])
     return rows
@@ -1323,7 +1326,6 @@ def _netpro_section(an: Analysis, doc: list) -> None:
         return
     doc.append(Heading(1, "Bağlantılar"))
     doc.append(Table(netpro_view.HEADERS, rows, widths=[20, 26, 22, 32, 10]))       # eksiksiz liste (S7 connection'lar)
-    doc.append(Note(f"{len(rows)} bağlantı. Excel: 'Baglantilar'."))
 
 
 def wincc_conn_rows(an: Analysis) -> list[list[str]]:

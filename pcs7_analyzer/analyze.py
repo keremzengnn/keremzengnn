@@ -221,6 +221,7 @@ class OsProject:
     cas_packages: list[str] = field(default_factory=list)
     role_note: str = ""
     role_source: str = ""                               # rol dosyadan okunduysa kaynak (winccom/SETTINGS.OM), adıyla ise boş
+    license_role: str = ""                              # lisans sayımı için rol: 'single' (SETTINGS.OM ProjectType=1) / '' = role ile aynı
     apc_typicals: bool = False                         # @PCS7TypicalsAPC.pdl (iç prosedürde silinir)
     sfc: dict = field(default_factory=dict)            # parsers.wincc.sfc_visualization
     archives: dict = field(default_factory=dict)       # parsers.wincc.archive_files
@@ -774,6 +775,23 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
     return res
 
 
+def _dedupe_as_labels(an: Analysis) -> None:
+    """Aynı AS etiketi birden çok dolu block klasöründe (ör. iki projede varsayılan 'SIMATIC H-Station' veya aynı H station'da
+    iki S7 program) tablolarda yinelenen satır yaratır: etikete proje adı, o da aynıysa klasör no eklenir."""
+    groups: dict[str, list] = defaultdict(list)
+    for b in an.block_folders:
+        if b.counts:
+            groups[b.as_label.strip().lower()].append(b)
+    for lst in groups.values():
+        if len(lst) < 2:
+            continue
+        projects = {b.info.project for b in lst}
+        for b in lst:
+            pname = (b.info.project or "-").rsplit("/", 1)[-1] or "-"
+            tag = pname if len(projects) == len(lst) else f"{pname} · {b.info.path.rsplit('/', 1)[-1]}"
+            b.as_label = f"{b.as_label} ({tag})"
+
+
 def _map_block_folders(an: Analysis, symtabs: list[tuple[str, dict]]) -> None:
     # 0) ID zinciri (blockmap): S7 program -> block klasörü -> CPU -> station; symbol table doğrudan
     # 1) yoksa symbol table <-> block klasörü: FB seti benzerliği (Jaccard, heuristic)
@@ -902,6 +920,7 @@ def _analyze_os(src: Source, d: DiscoveryResult, an: Analysis) -> None:
                 ev = None
             if ev is not None and ev.confidence == "high" and ev.role in ("single", "server", "client"):
                 op.role = "client" if ev.role == "client" else "server"     # single station = tek başına server işlevi
+                op.license_role = "single" if ev.role == "single" else ""   # lisans: OS Single Station paketi (rol 'server' kalır)
                 op.role_source = f"{ev.source_rel} (ProjectType={ev.project_type})"
                 op.role_note = ""
         if op.role == "?":
@@ -1544,6 +1563,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     symtabs: list = []
     _stage(an, "Symbol table", log, lambda: symtabs.extend(_symbol_tables(src, d, an)))
     _stage(an, "Block klasörü ↔ AS eşlemesi", log, _map_block_folders, an, symtabs)
+    _stage(an, "AS etiketleri", log, _dedupe_as_labels, an)
     _stage(an, "XUTILS çağrı ağacı", log, _analyze_xutils, src, d, an, log)
 
     log("OS projeleri...")
