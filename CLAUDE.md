@@ -139,7 +139,8 @@ Müşteri backup'ı ve müşteriye özel beklenen değerler **repoya girmez (rep
 ## Manuel'den doğrulanan kurallar -> kontrol (yanlış bilgi vermemek için kaynaklı)
 | Kural | Kaynak | Check |
 |---|---|---|
-| V7.1 SP4+ proje V10.0 SP2'ye update edilebilir; V9.1'den eski software doğrudan güncellenemez (PC sıfırdan kurulum) | [1] 4.3 | rapor: Proje migration notu |
+| V7.1 SP4+ proje V10.0 SP2'ye update edilebilir | [1] 4.3 | rapor: Proje migration notu |
+| Software (PC kurulumu): yalnız V9.1 SP2 ve V10.0 doğrudan V10.0 SP2'ye güncellenir; V9.1 SP2'den eski (V9.1, V9.1 SP1 dahil) PC sıfırdan kurulur | PCS 7 Readme 4.4.1.3 | `report.DIRECT_UPDATE_RULE` |
 | V9.0 SP3+ proje AS library update'siz update edilebilir | [1] dokümantasyon tablosu | rapor: version_note |
 | V10.0 SP2 faceplate'leri sadece APL V9.0.x / V9.1.x ile mixed operation | [1] 9.10.4 | LIB_APL_V8 |
 | Logic Matrix: upgrade without new functionality desteklenmez | [1] 9.9.4 | LIB_LOGIC_MATRIX |
