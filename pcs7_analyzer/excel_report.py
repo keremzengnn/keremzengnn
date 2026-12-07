@@ -411,6 +411,11 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows += [[Cell(r[0]), Cell(r[1], "red" if r[1] == "VERİ YOK" else ""), Cell(r[2])] for r in quote_rows(an)[0]]
     _no_data(rows, "teklif girdisi üretilemedi")
     wb.add_sheet("Teklif_Girdileri", rows, header_rows={0}, freeze=1, widths=[36, 70, 40])
+    from .report import ister_rows
+    ir = ister_rows(an)
+    if ir:                                    # yalnız müşteri isterleri formu verildiyse
+        wb.add_sheet("Musteri_Isterleri", [["Konu", "Cevap"]] + [[Cell(a), Cell(b)] for a, b in ir], header_rows={0},
+                     freeze=1, widths=[36, 60])
     # Lisans_Upgrade: kademe zinciri x paket (fiyatsız), mevcut lisans girildiyse karşılığı + gereken
     from . import licenses as _lic
     lv = _lic.build_view(an)

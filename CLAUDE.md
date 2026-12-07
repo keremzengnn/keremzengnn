@@ -140,7 +140,7 @@ Müşteri backup'ı ve müşteriye özel beklenen değerler **repoya girmez (rep
 | Kural | Kaynak | Check |
 |---|---|---|
 | V7.1 SP4+ proje V10.0 SP2'ye update edilebilir | [1] 4.3 | rapor: Proje migration notu |
-| Software (PC kurulumu): yalnız V9.1 SP2 ve V10.0 doğrudan V10.0 SP2'ye güncellenir; V9.1 SP2'den eski (V9.1, V9.1 SP1 dahil) PC sıfırdan kurulur | PCS 7 Readme 4.4.1.3 | `report.DIRECT_UPDATE_RULE` |
+| Software (PC kurulumu): yalnız V9.1 SP2 ve V10.0 yerinde güncellenir; V9.1 SP2'den eski (V9.1, V9.1 SP1 dahil) kurulumlarda Windows ve PCS 7 V10.0 SP2 sıfırdan kurulur, proje upgrade edilir, lisanslar kademeli upgrade paketleriyle yükseltilir ("upgrade yapılamaz" denmez) | PCS 7 Readme 4.4.1.3; [1] 4.3 | `report.DIRECT_UPDATE_RULE` |
 | V9.0 SP3+ proje AS library update'siz update edilebilir | [1] dokümantasyon tablosu | rapor: version_note |
 | V10.0 SP2 faceplate'leri sadece APL V9.0.x / V9.1.x ile mixed operation | [1] 9.10.4 | LIB_APL_V8 |
 | Logic Matrix: upgrade without new functionality desteklenmez | [1] 9.9.4 | LIB_LOGIC_MATRIX |
@@ -301,6 +301,11 @@ Acik_Konular_Kaynak); Word'e Tablo 4 WinCC yapısı; HTML'e upgrade hazırlık l
 - Rapor hizalaması: lisans bölümü = teklif Ürün listesi satırları (`OfferInputs`), envanter Mevcut durum'a istasyon sayıları satırı, tek opsiyon/add-on tablosu.
 - Ekip anketi kuralları: `COMM_HIDDEN`, `PROJ_STANDARD` (`an.project_class`), `data/required_setups.json` (Excel `Setup_Addon`); Safety Matrix yalnız Installed Software'den; Drive ES block kalıbı yok.
 - Doküman sayfa referansı: `docrefs.py` + `data/doc_pages.json`; kaynakta "s. NN" serbest.
+
+## Müşteri isterleri formu (`isterler.py`)
+- Standart Excel formu program içinden üretilir (`isterler-formu -o`, pencerede "Boş ister formu oluştur"; repoya .xlsx girmez). `FIELDS` tek tanım; fiyat / FAT / SAT / eğitim alanı yok. `--isterler <form>` (analiz + `teklif`), pencerede "Müşteri isterleri…" (yalnız oturum, ayara kaydedilmez); kullanılan form çıktıya `musteri_isterleri_kullanilan.xlsx` kopyalanır.
+- İlke: araç yalnız bildiğine (backup + katalog) göre karar verir, varsayılan = mevcut sistem aynen upgrade. Hedef konfigürasyon (`os_mimarisi = değişecek` + `hedef_*`), yeni opsiyon, PC yenileme YALNIZ formdan; cevap boşsa çıktı formsuzla aynı (test). Değişecekse: upgrade paketi `min(mevcut, hedef)`, artan istasyon tam lisans; Dayanak'ta "mevcut (backup) → hedef (ister)".
+- Form 'Mevcut lisanslar' sayfası `--manual` JSON'unun yerine geçer (JSON dolu değerleri ezer). Cevaplanan konular teyitten düşer (`isterler.ANSWERED_DROPS`); ister ↔ backup farkları bulgu değil "Teyit edilecek noktalar" maddesi (`isterler.diff_items`, konu "İster farkı: …"). `an.isterler` düz attribute (rapor.json'a girmez).
 
 ## Belirsizlik dili
 Kullanıcı çıktısında (rapor, Excel, HTML, Word) "KANIT / ÇIKARIM / heuristic / belirsiz" etiketi ve belirsizlik dili yok:

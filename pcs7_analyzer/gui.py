@@ -274,6 +274,28 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     if team:
         ttk.Label(info, text=f"   Ekip ayarları: {team}", style="Hint.TLabel").pack(side="left")
     offer_var = tk.StringVar(value=_offer_status())
+    ister_var = tk.StringVar(value="Müşteri isterleri: seçilmedi (mevcut sistem aynen upgrade edilir)")
+    ister = {"path": ""}                      # yalnız oturum boyunca (her proje farklı): ayarlara kaydedilmez
+    iinfo = ttk.Frame(other)
+    iinfo.pack(fill="x", pady=(4, 0))
+
+    def pick_ister():
+        p = filedialog.askopenfilename(title="Müşteri isterleri formu (.xlsx)", initialdir=init_dir(),
+                                       filetypes=[("Excel", "*.xlsx"), ("Tümü", "*.*")])
+        if p:
+            ister["path"] = p
+            ister_var.set(f"Müşteri isterleri: {Path(p).name}")
+
+    def make_blank_form():
+        p = filedialog.asksaveasfilename(title="Boş ister formu", defaultextension=".xlsx", initialfile="musteri_isterleri.xlsx",
+                                         filetypes=[("Excel", "*.xlsx")])
+        if p:
+            from .isterler import write_form
+            write_form(Path(p))
+            messagebox.showinfo("Müşteri isterleri", f"Boş form oluşturuldu:\n{p}")
+    ttk.Button(iinfo, text="Müşteri isterleri…", command=pick_ister).pack(side="left", padx=(0, 6))
+    ttk.Button(iinfo, text="Boş ister formu oluştur", command=make_blank_form).pack(side="left", padx=(0, 6))
+    ttk.Label(iinfo, textvariable=ister_var, style="Hint.TLabel").pack(side="left")
     tinfo = ttk.Frame(other)
     tinfo.pack(fill="x", pady=(4, 0))
     ttk.Button(tinfo, text="Teklif şablonu…", command=lambda: pick_offer_template()).pack(side="left", padx=(0, 6))
@@ -379,7 +401,8 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
                 from .pricing import run_pricing
                 out = default_out_dir(Path(src), out_root())
                 q.put(("out", out))
-                files = run_pricing(Path(src), out, Path(b) if b else None, cust_var.get().strip() or None, log)
+                files = run_pricing(Path(src), out, Path(b) if b else None, cust_var.get().strip() or None, log,
+                                     Path(ister["path"]) if ister["path"] else None)
                 q.put(("done", files[0]))
                 return
             if job == "compare":
@@ -399,6 +422,7 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
             p = run(Path(src), out, log=log, author=author_var.get().strip(), department=dept_var.get().strip(),
                     customer=cust_var.get().strip() or None, inventory=job == "inventory", manual=manual_inputs(),
                     exports=exports, collect=job == "collect",
+                    isterler=Path(ister["path"]) if ister["path"] else None,
                     compare_to=Path(prev_var.get().strip()) if prev_var.get().strip() else None)
             q.put(("done", p))
         except Exception as e:  # noqa: BLE001 - pencerede kısa mesaj, traceback log.txt'ye

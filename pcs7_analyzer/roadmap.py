@@ -205,9 +205,9 @@ def _phase1(an) -> list:
     ]
     if v is None or v < (9, 1):
         steps.append(_generic("ES / OS PC'ler: temiz kurulum",
-                              "V9.1 SP2'den eski PCS 7 software'i V10.0 SP2'ye doğrudan güncellenemez (V9.1 SP2 ve V10.0 "
-                              "doğrudan güncellenebilir); PC'ler desteklenen OS ile sıfırdan "
-                              "kurulur. Desteklenen OS: Windows 10 Enterprise LTSC 2019/2021, Windows 11 Enterprise LTSC "
+                              "V9.1 SP2'den eski kurulumlarda PC yazılımı yerinde güncellenemez: Windows ve PCS 7 V10.0 SP2 "
+                              "sıfırdan kurulur, proje upgrade edilir; lisanslar kademeli upgrade paketleriyle yükseltilir "
+                              "(V9.1 SP2 ve V10.0 yerinde güncellenir). Desteklenen OS: Windows 10 Enterprise LTSC 2019/2021, Windows 11 Enterprise LTSC "
                               "2024, Windows Server 2019/2022/2025; SQL Server 2019. OS server, BATCH, Route Control, Web "
                               "server, PH ve central ES için server OS."
                               + (" Mevcut versiyon okunamadı: adım bu nedenle listelendi." if v is None else ""),
@@ -215,9 +215,9 @@ def _phase1(an) -> list:
     else:
         if v == (9, 1):
             steps.append(_generic("V9.1 servis paketi kontrolü",
-                                  "V9.1 için servis paketini SIMATIC Manager'dan kontrol et: V9.1 SP2 ise doğrudan V10.0 SP2'ye "
-                                  "güncellenebilir; V9.1 ve V9.1 SP1 doğrudan güncellenemez, PC'ler desteklenen OS ile sıfırdan "
-                                  "kurulur.", sources=["PCS 7 Readme, 4.4.1.3"], owner=OWNER_CUSTOMER))
+                                  "V9.1 için servis paketini SIMATIC Manager'dan kontrol et: V9.1 SP2 ise PC yazılımı yerinde "
+                                  "güncellenir; V9.1 ve V9.1 SP1 kurulumlarında PC yazılımı yerinde güncellenemez: Windows ve "
+                                  "PCS 7 V10.0 SP2 sıfırdan kurulur, proje upgrade edilir.", sources=["PCS 7 Readme, 4.4.1.3"], owner=OWNER_CUSTOMER))
         steps.append(_generic("ES / OS PC'ler: OS ve SQL Server gereksinimi",
                               "Desteklenen OS (Windows 10 Enterprise LTSC 2019/2021, Windows 11 Enterprise LTSC 2024, "
                               "Windows Server 2019/2022/2025) ve SQL Server 2019 gerekir.",

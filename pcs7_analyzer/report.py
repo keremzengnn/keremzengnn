@@ -297,6 +297,11 @@ def confirm_items(an: Analysis) -> list[ConfirmItem]:
     """Teyit bölümü maddeleri: confirm.collect + doğrulanmamış bulguların aksiyonları + rapor katmanı maddeleri (tekrarsız)."""
     items: list[ConfirmItem] = list(confirm.collect(an))       # doğrulanmamış bulgular + açık konular + durum belirsizlikleri
     items += confirm.prune(an, _extra_confirm(an))
+    ist = getattr(an, "isterler", None)
+    if ist is not None:                                        # müşteri isterleri: farklar eklenir, cevaplanan konular düşer
+        from .isterler import diff_items, drop_answered
+        items += [ConfirmItem(t, a) for t, a in diff_items(an, ist)]
+        items = drop_answered(ist, items, topic=lambda i: i.topic)
     seen, out = set(), []
     for it in items:
         k = it.action.strip().lower()
@@ -491,10 +496,12 @@ def no_as_data(an: Analysis) -> bool:
 
 
 # PCS 7 Readme 4.4.1.3: V9.1 SP2 ve V10.0 doğrudan V10.0 SP2'ye güncellenebilir; V9.1 SP2'den eski kurulum güncellenemez.
-DIRECT_UPDATE_RULE = ("V9.1 SP2'den eski PCS 7 software'i V10.0 SP2'ye doğrudan güncellenemez; V9.1 SP2 ve V10.0 "
-                      "doğrudan güncellenebilir [PCS 7 Readme, 4.4.1.3].")
-SP_CHECK_ACTION = ("V9.1 için servis paketini SIMATIC Manager'dan kontrol et: V9.1 SP2 ise doğrudan güncellenebilir; "
-                   "V9.1 ve V9.1 SP1 doğrudan güncellenemez, PC'ler sıfırdan kurulur [PCS 7 Readme, 4.4.1.3].")
+DIRECT_UPDATE_RULE = ("V9.1 SP2'den eski kurulumlarda PC yazılımı yerinde güncellenemez: Windows ve PCS 7 V10.0 SP2 "
+                      "sıfırdan kurulur, proje upgrade edilir; lisanslar kademeli upgrade paketleriyle yükseltilir "
+                      "[PCS 7 Readme, 4.4.1.3; 1, Bölüm 4.3].")
+SP_CHECK_ACTION = ("V9.1 için servis paketini SIMATIC Manager'dan kontrol et: V9.1 SP2 ise PC yazılımı yerinde güncellenir; "
+                   "V9.1 ve V9.1 SP1 kurulumlarında PC yazılımı yerinde güncellenemez: Windows ve PCS 7 V10.0 SP2 sıfırdan "
+                   "kurulur, proje upgrade edilir [PCS 7 Readme, 4.4.1.3; 1, Bölüm 4.3].")
 
 
 def version_note(fam: str) -> str:
@@ -505,7 +512,7 @@ def version_note(fam: str) -> str:
     major, minor = int(m.group(1)), int(m.group(2))
     notes = []
     if (major, minor) < (9, 1):
-        notes.append(f"{DIRECT_UPDATE_RULE} PC'ler desteklenen OS ile sıfırdan kurulur.")
+        notes.append(DIRECT_UPDATE_RULE)
     elif (major, minor) == (9, 1):
         notes.append(SP_CHECK_ACTION)
     if (major, minor) >= (9, 0):
@@ -845,7 +852,7 @@ def prep_list(an: Analysis) -> list[str]:
                "2019/2022/2025; SQL Server 2019 [1, Bölüm 4.3]. OS server, BATCH, Route Control, Web server, PH ve "
                "central ES için server OS.")
     if not m or (int(m.group(1)), int(m.group(2))) < (9, 1):
-        items.append(f"PC'ler: {DIRECT_UPDATE_RULE} Bu durumda temiz kurulum. {_os_txt}")
+        items.append(f"PC'ler: {DIRECT_UPDATE_RULE} {_os_txt}")
     elif (int(m.group(1)), int(m.group(2))) == (9, 1):
         items.append(f"PC'ler: {SP_CHECK_ACTION} {_os_txt}")
     items.append("License key'ler update öncesi yedeklenmeli [1, Bölüm 4.3]. Software update konfigürasyon "
@@ -1101,14 +1108,15 @@ _OFFER_CACHE: dict = {}
 def offer_inputs(an: Analysis):
     """Teklif girdileri (offer.rules.build_offer_inputs; teklif taslağı ile aynı ayar ve kalemler). Tek kaynak: rapor ve
     Excel lisans / opsiyon tabloları buradan beslenir. Import / çalışma hatasında None (eski lisans görünümü, çökme yok)."""
-    key = (id(an), id(getattr(an, "manual", None)), getattr(an, "pcs7_family", None), len(getattr(an, "findings", None) or []))
+    key = (id(an), id(getattr(an, "manual", None)), id(getattr(an, "isterler", None)), getattr(an, "pcs7_family", None),
+           len(getattr(an, "findings", None) or []))
     hit = _OFFER_CACHE.get("v")
     if hit is not None and hit[0] == key and hit[1] is an:
         return hit[2]
     try:
         from . import settings
         from .offer.rules import build_offer_inputs
-        oi = build_offer_inputs(an, settings.load(), None)
+        oi = build_offer_inputs(an, settings.load(), None, getattr(an, "isterler", None))
         list(oi.items)
     except Exception as e:  # noqa: BLE001 - teklif paketi hatası raporu engellemez
         oi = None
@@ -1274,6 +1282,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
         _netpro_section(an, doc)
         _wincc_conn_section(an, doc)
         license_section(an, doc, an_all)
+        _ister_section(an, doc)
         _open_section(an, doc)
         _readiness_section(an, doc)
         if an.diag is not None:
@@ -1347,6 +1356,25 @@ def _wincc_conn_section(an: Analysis, doc: list) -> None:
     doc.append(Heading(1, "WinCC bağlantıları"))
     doc.append(Table(["OS projesi", "Tür dağılımı", "Bağlantı adları"], rows, widths=[20, 30, 50]))
     doc.append(Note(f"{sum(1 for _ in rows)} OS projesi. IP / parametre dizesi listelenmez."))
+
+
+def ister_rows(an: Analysis) -> list[list[str]]:
+    """Müşteri isterleri formunda cevaplanan alanlar [Konu, Cevap]; form yoksa boş."""
+    ist = getattr(an, "isterler", None)
+    return ist.summary_rows() if ist is not None else []
+
+
+def _ister_section(an: Analysis, doc: list) -> None:
+    """HTML / MD (full): 'Müşteri isterleri' (yalnız cevaplanan alanlar). İster <-> backup farkları 'Teyit edilecek noktalar'da."""
+    rows = ister_rows(an)
+    if not rows:
+        return
+    doc.append(Heading(1, "Müşteri isterleri"))
+    doc.append(Table(["Konu", "Cevap"], rows, widths=[35, 65]))
+    ist = an.isterler
+    if ist.target_counts():
+        from .isterler import plan_text, target_plan
+        doc.append(Note("Hedef konfigürasyon, mevcut (backup) → hedef (ister): " + plan_text(target_plan(an, ist)) + "."))
 
 
 def _open_section(an: Analysis, doc: list) -> None:

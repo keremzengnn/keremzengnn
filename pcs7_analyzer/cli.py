@@ -44,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="WinCC Configuration Studio export klasörü/dosyası (backup dışındaysa); birden fazla verilebilir")
     p.add_argument("--manual", type=Path, help="Manuel girişler JSON (PO, archive tag, PC station listesi…); "
                                               "şablon: data/manuel_giris_ornek.json")
+    p.add_argument("--isterler", type=Path, metavar="FORM.xlsx",
+                   help="Müşteri isterleri formu (boş form: `isterler-formu -o dosya.xlsx`); teklif, rapor ve teyit listesi buna göre")
     p.add_argument("--collect", action="store_true",
                    help="Paketle: sadece analiz için gereken dosyaları küçük bir zip'e topla (paylaşım için); "
                         "paket bu programla orijinal backup gibi analiz edilir")
@@ -138,7 +140,7 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
         discover_only: bool = False, log=print, template: Path | None = None, author: str | None = None,
         department: str | None = None, customer: str | None = None, inventory: bool = False,
         manual=None, exports: list[Path] | None = None, with_inventory: bool = True, collect: bool = False,
-        profile: str = "teklif", compare_to: Path | None = None) -> Path:
+        profile: str = "teklif", compare_to: Path | None = None, isterler: Path | None = None) -> Path:
     """Analizi (veya envanteri) çalıştırır, çıktıları yazar ve ana HTML dosyasının yolunu döndürür.
     with_inventory: analizle birlikte envanter (envanter.xlsx, Mevcut durum sayfası) de üretilir; kaynak bir kez açılır."""
     from . import settings
@@ -191,9 +193,18 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
                       department=department if department is not None else st.get("department", ""),
                       customer=customer or "")
     from .analyze import ManualInputs
+    from . import isterler as ister_mod
+    try:
+        ist = ister_mod.load_optional(isterler)
+    except ValueError as e:
+        raise UsageError(str(e)) from e
+    if ist is not None:
+        manual = ister_mod.merge_manual(ist.to_manual(), manual)      # form 'Mevcut lisanslar'; JSON / pencere girdisi öncelikli
+        meta.customer = meta.customer or str(ist.get("musteri_adi") or "")
     with open_source(source, log) as src:
         src.label = leaf_name(src.label)              # çıktılarda mutlak yol yok (analiz içinde tam path kalır)
         an = analyze_source(src, target, released, log, manual if manual is not None else ManualInputs(), exports)
+        an.isterler = ist
         from .report_ir import input_hash
         src_hash = input_hash(src.entries)
         for attr in ("installed_sw_files",):          # yazılan rapor.json'da yalnız dosya adı (yolda PC / müşteri adı olabilir)
@@ -214,6 +225,8 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
                 import traceback as _tb
                 log(f"UYARI: envanter üretilemedi ({type(e).__name__}: {e})")
                 log(_tb.format_exc())
+    if ist is not None and isterler is not None and not isinstance(isterler, ister_mod.Isterler):
+        ister_mod.copy_used(Path(isterler), out_dir, log)         # izlenebilirlik: kullanılan form çıktı klasörüne
     kb_db = settings.find_kb()
     if kb_db:
         try:
@@ -294,7 +307,7 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
 
     def pricing_files():
         from .pricing import write_outputs as write_pricing
-        write_pricing(an, out_dir, st, customer, None, log)
+        write_pricing(an, out_dir, st, customer, None, log, ist)
     out("fiyatlama_taslak.xlsx", pricing_files)
 
     def qa():
@@ -329,7 +342,8 @@ def _revision(ir: dict, compare_to: Path, out_dir: Path, log) -> None:
     log(f"Revizyon r{rev}: {len(d['new'])} yeni, {len(d['closed'])} kapanan, {len(d['changed'])} değişen (revizyon.md)")
 
 
-SUBCOMMANDS = ("compare", "kb", "diag", "qa", "learn", "extract-style", "release-check", "teklif", "fiyatlama")
+SUBCOMMANDS = ("compare", "kb", "diag", "qa", "learn", "extract-style", "release-check", "teklif", "fiyatlama",
+               "isterler-formu")
 
 
 def _support_bundle(folder: Path, dest: Path | None) -> int:
@@ -369,6 +383,13 @@ def _sub_main(argv: list[str]) -> int:
     if cmd == "extract-style":
         from .docx_style import main as style_main
         return style_main(rest)
+    if cmd == "isterler-formu":
+        ip = argparse.ArgumentParser(prog="pcs7_analyzer isterler-formu", description="Boş 'Müşteri isterleri' Excel formu üretir")
+        ip.add_argument("-o", "--out", type=Path, default=Path("musteri_isterleri.xlsx"), help="Çıktı .xlsx (varsayılan: musteri_isterleri.xlsx)")
+        ia = ip.parse_args(rest)
+        from .isterler import write_form
+        print(write_form(ia.out))
+        return 0
     if cmd in ("teklif", "fiyatlama"):          # 'fiyatlama' = takma ad
         fp = argparse.ArgumentParser(prog=f"pcs7_analyzer {cmd}",
                                      description="Backup'tan teklif taslağı (fiyat yok); --template ile kendi şablonunuzu doldurur")
@@ -376,7 +397,10 @@ def _sub_main(argv: list[str]) -> int:
         fp.add_argument("--template", type=Path, help="Boş fiyatlama şablonu (.xlsx); doldurulmuş kopya teklif_taslak.xlsx")
         fp.add_argument("-o", "--out-dir", type=Path)
         fp.add_argument("--customer", help="Teknik açıklamalarda müşteri adı (varsayılan: 'Müşteri')")
+        fp.add_argument("--isterler", type=Path, metavar="FORM.xlsx", help="Müşteri isterleri formu")
         fa = fp.parse_args(rest)
+        if fa.isterler and not fa.isterler.is_file():
+            fp.error(f"ister formu bulunamadı: {fa.isterler}")
         if not fa.source.exists():
             fp.error(f"bulunamadı: {fa.source}")
         if fa.template and not fa.template.is_file():
@@ -388,7 +412,10 @@ def _sub_main(argv: list[str]) -> int:
         def flog(msg):
             print(msg, file=sys.stderr)
         from .pricing import run_pricing
-        files = run_pricing(fa.source, out, fa.template, fa.customer, flog)
+        try:
+            files = run_pricing(fa.source, out, fa.template, fa.customer, flog, fa.isterler)
+        except ValueError as e:
+            fp.error(str(e))
         for p in files:
             print(p)
         return 0
@@ -556,7 +583,7 @@ def _main(argv: list[str] | None = None) -> int:
         out = run(src, args.out_dir, TARGET, args.released, args.discover, log, args.template,
                   args.author, args.department, args.customer, args.inventory, manual, args.exports,
                   with_inventory=not args.no_inventory, collect=args.collect, profile=args.profile,
-                  compare_to=args.compare_to)
+                  compare_to=args.compare_to, isterler=args.isterler)
     except UsageError as e:
         parser.error(str(e))
     except Exception as e:  # noqa: BLE001

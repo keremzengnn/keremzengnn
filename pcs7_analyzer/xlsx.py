@@ -82,9 +82,12 @@ class Workbook:
                        filter_last=len(rows), freeze=1, widths=widths)
 
     def add_sheet(self, name: str, rows: list[list], header_rows: set[int] | None = None, filter_row: int | None = None,
-                  filter_last: int | None = None, freeze: int = 0, widths: list[int] | None = None) -> None:
+                  filter_last: int | None = None, freeze: int = 0, widths: list[int] | None = None,
+                  validations: list[tuple] | None = None) -> None:
+        """validations: [(sqref, seçenekler | None, katı_mı)]: seçenekler = açılır liste; None = 0 veya üzeri tam sayı."""
         self.sheets.append({"name": self._name(name), "rows": rows, "headers": header_rows or set(),
-                            "filter": filter_row, "filter_last": filter_last, "freeze": freeze, "widths": widths})
+                            "filter": filter_row, "filter_last": filter_last, "freeze": freeze, "widths": widths,
+                            "validations": validations or []})
 
     @property
     def names(self) -> list[str]:
@@ -113,9 +116,21 @@ class Workbook:
         if s["filter"] is not None:
             last = s["filter"] + (s["filter_last"] if s["filter_last"] is not None else len(rows) - 1 - s["filter"])
             af = f'<autoFilter ref="A{s["filter"] + 1}:{_col(ncol - 1)}{max(s["filter"] + 1, last + 1)}"/>'
+        dv = []
+        for sq, opts, strict in s.get("validations") or []:
+            es = "" if strict else ' errorStyle="warning"'
+            if opts is None:
+                dv.append(f'<dataValidation type="whole" operator="greaterThanOrEqual" allowBlank="1" showErrorMessage="1"{es} '
+                          f'sqref="{sq}"><formula1>0</formula1></dataValidation>')
+            else:
+                lst = ",".join(o.replace('"', "'") for o in opts)
+                if len(lst) <= 250:
+                    dv.append(f'<dataValidation type="list" allowBlank="1" showErrorMessage="1"{es} sqref="{sq}">'
+                              f'<formula1>"{escape(lst)}"</formula1></dataValidation>')
+        dvx = f'<dataValidations count="{len(dv)}">{"".join(dv)}</dataValidations>' if dv else ""
         return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-                f"{view}<cols>{cols}</cols><sheetData>{''.join(out)}</sheetData>{af}</worksheet>")
+                f"{view}<cols>{cols}</cols><sheetData>{''.join(out)}</sheetData>{af}{dvx}</worksheet>")
 
     def _styles_xml(self) -> str:
         hc = self.header_color

@@ -45,6 +45,11 @@ yazıyor; mesajları dağınık olabilir, niyeti çıkar, belirsizse **tek** net
   Son tur: HW ağacı (hOmSave7), PO (OS: Info.LicCount; AS RT PO: MELDOM driver hariç), lisans upgrade zinciri, NetPro S7
   bağlantı listesi, envanter Hardware özeti + V10.0 SP2 sütunu, rapor temizliği. (O tarihte ~726 test; 2026-12-07'de ~890.) Ajan kuralı: dosyaları yalnız
   Edit/Write ile yaz (kod tarama hook'u yalnız onları tarar; Bash/Python ile yazma ihlali iki kez görüldü).
+- **Durum eki (2026-12-07, bulut oturumu kapanışı):** CI yeşil, ~955 test. Bu oturumda: katalog lisans MLFB tablosu
+  (`license_items_V10.0.csv`), müşteri isterleri formu (`isterler.py`; hedef konfigürasyon yalnız isterlerden, varsayılan
+  mevcut sistemin aynen upgrade'i), 10 QA çelişki kontrolü, WinCC `.mdf` kullanıcı tablosu zinciri (gerçekte denenmedi),
+  TCiR V8.1. Teklif şablonu repoya girmez (fiyat verisi): exe yanı / `sablon` klasörü. Güncel açık işler: `docs/ACIK_ISLER.md`.
+  Dosya adı kuralı: catalog/katalog/price/fiyat/offer_eval geçmez (.gitignore).
 - **Durum eki (2026-12-06, son commit `119f447`):**
   - **Çok oturumlu geliştirme:** bulut oturumu da geliştiriyor; yerel agent'lar işe başlamadan `git pull` ile senkronize olmalı, commit'i koordinatör yapar. Branch `claude/...` hâlâ ana çalışma dalı.
   - **Yeni:** `pcs7_analyzer/offer/` paketi (FAZ 2, devam ediyor: `xlsxread`, `mlfb_lookup`, `rules` = `OfferInputs` tek kaynak, `excel`, `eval`); çıktılar `teklif_taslak.xlsx` + `teklif_dayanak.xlsx`. Ayrıca `docrefs.py`, `licenses._step_rows`, `an.project_class`, `an.net_structure`.

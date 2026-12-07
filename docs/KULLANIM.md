@@ -53,6 +53,15 @@ teknik açıklamaları doldurur.
 - Şablonda yer kalmayan satırlar uyarı olarak dayanak dosyasında listelenir. Şablonun kendi `#REF!` hataları düzeltilmez, uyarılır.
 - Gerçek teklif ile karşılaştırma (geliştirici): `python tools/teklif_degerlendir.py <gerçek_teklif.xlsx> [--backup <klasör|zip>]` -> `offer_eval.md` (repoya girmez).
 
+## 5c. Müşteri isterleri formu
+Müşteriden gelen istekler standart bir Excel formuna işlenir; araç teklif taslağını, raporu ve teyit listesini buna göre üretir.
+1. Boş form: `python -m pcs7_analyzer isterler-formu -o musteri_isterleri.xlsx` (pencerede **Boş ister formu oluştur**).
+2. 'Isterler' sayfasında yalnız **Cevap** sütununu doldurun (seçimli alanlarda liste açılır). 'Mevcut lisanslar' sayfası `--manual` JSON'unun yerini alır (adet + sürüm, PO, PC station listesi).
+3. Kullanım: `python -m pcs7_analyzer <backup> --isterler musteri_isterleri.xlsx` veya `... teklif <backup> --isterler ...`; pencerede **Müşteri isterleri…** (seçim yalnız o oturum için geçerli).
+4. Boş bırakılan soru = backup'taki mevcut sistem aynen upgrade edilir; araç tahmin etmez. OS mimarisi / istasyon adetleri değişecekse 'Hedef konfigürasyon' bölümünde **OS mimarisi = değişecek** seçip hedef adetleri girin: upgrade paketi mevcut adedi geçmez, artan istasyon tam lisans olarak yazılır (Dayanak: mevcut (backup) → hedef (ister)).
+5. Çıktı: teklif (lisans modu, lokasyon, OPC adedi, NTP, ekran revizyonu, müşteri sorumlulukları…), raporda "Müşteri isterleri" bölümü, ister ↔ backup farkları "Teyit edilecek noktalar"da. Kullanılan form çıktı klasörüne `musteri_isterleri_kullanilan.xlsx` olarak kopyalanır.
+Formda fiyat, FAT / SAT ve eğitim alanı yoktur; saat hesabı ekipte kalır.
+
 ## 6. Uyarı: müşteri verisi
 Müşteri backup'ı, rapor çıktıları ve destek paketleri müşteri verisi içerebilir. Bunları **repoya commit etmeyin,
 e-postayla göndermeyin**; yalnızca kurumun onaylı kanallarıyla paylaşın.
