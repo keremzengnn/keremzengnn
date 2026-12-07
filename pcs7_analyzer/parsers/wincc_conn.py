@@ -12,7 +12,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-MAX_MDF = 128 * 1024 * 1024
+MAX_MDF = 256 * 1024 * 1024
 _CONN_NC = (12, 14)          # sütun sayısı WinCC sürümüne göre değişir (12 / 14)
 _UNIT_NAMES = ("internal tag", "mpi", "profibus", "industrial ethernet", "slot plc", "tcp/ip", "named connections",
                "soft plc", "opc", "simatic", "system info", "profinet")

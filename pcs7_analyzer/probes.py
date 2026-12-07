@@ -98,11 +98,11 @@ def activex_markers(d: bytes) -> dict:
             "clsid": len(set(_CLSID.findall(t))), "progids": prog}
 
 
-def wincc_deep_probe(src, max_mdf: int = 128 * 1024 * 1024) -> list[str]:
+def wincc_deep_probe(src, max_mdf: int = 256 * 1024 * 1024) -> list[str]:
     """Faz 2 (PDL içerik analizi) için format teyidi: PDL OLE başlığı / stream adları (maskeli), ActiveX izleri,
     .mdf tablo adları. Sadece sayı / yapı kodu; değer ve müşteri metni yok. Kendi hatasını yakalar."""
     out: list[str] = []
-    for fn in (_pdl_deep, _mdf_deep):
+    for fn in (_pdl_deep, _mdf_deep, _script_deep):
         try:
             out += fn(src, max_mdf) if fn is _mdf_deep else fn(src)
         except Exception as ex:  # noqa: BLE001
@@ -133,7 +133,7 @@ def _pdl_deep(src) -> list[str]:
     return lines
 
 
-def wincc_mdf_probe(src, max_mdf: int = 128 * 1024 * 1024) -> list[str]:
+def wincc_mdf_probe(src, max_mdf: int = 256 * 1024 * 1024) -> list[str]:
     """.mdf tablo adı / satır sayısı / sütun sayısı listesi (değer yok). Tablo adı çözümü ÇIKARIM (sysschobjs)."""
     try:
         return _mdf_deep(src, max_mdf)
@@ -141,22 +141,55 @@ def wincc_mdf_probe(src, max_mdf: int = 128 * 1024 * 1024) -> list[str]:
         return [f"- wincc_mdf_probe: okunamadı ({type(ex).__name__})"]
 
 
+def _script_deep(src) -> list[str]:
+    """İkili script (.bac / .bmo / .pas) biçim teyidi: ilk 3 ikili dosyanın ilk 16 baytı (hex) + OLE imzası. İçerik yok."""
+    from .parsers.wincc_scripts import decode_text
+    exts = (".bac", ".bmo", ".pas")
+    cand = sorted((e for e in src.entries if e.name.lower().endswith(exts) and "wincproj" in e.rel.lower()),
+                  key=lambda e: e.rel)
+    lines: list[str] = []
+    n_bin = 0
+    for e in cand:
+        try:
+            d = src.read_head(e.rel, 4096)
+        except Exception as ex:  # noqa: BLE001
+            lines.append(f"  - {e.name.rsplit('.', 1)[-1].lower()}: okunamadı ({type(ex).__name__})")
+            continue
+        if decode_text(d) is not None:
+            continue
+        n_bin += 1
+        if n_bin <= 3:
+            lines.append(f"  - ikili script örnek {n_bin} (.{e.name.rsplit('.', 1)[-1].lower()}, {e.size} bayt): "
+                         f"ilk 16 bayt={d[:16].hex().upper()}; OLE imzası (D0CF11E0): "
+                         f"{'var' if d[:4] == bytes.fromhex('D0CF11E0') else 'yok'}")
+    return [f"- Script dosyaları (.bac/.bmo/.pas): {len(cand)}, ikili: {n_bin}"] + lines
+
+
 def _mdf_deep(src, max_mdf: int) -> list[str]:
     from .parsers.wincc_mdf import scan_mdf
     mdfs = [e for e in src.entries if e.name.lower().endswith(".mdf") and "wincproj" in e.rel.lower()]
-    lines = [f"- .mdf tablo adları (sysschobjs çıkarımı; wincproj altında .mdf: {len(mdfs)})"]
-    for e in mdfs:
+    # önce ana proje .mdf'leri (ArchiveManager dışı), arşiv segmentleri en sona ve en çok 5 adet
+    main = sorted((e for e in mdfs if "archivemanager" not in e.rel.lower()), key=lambda e: e.rel)
+    seg = sorted((e for e in mdfs if "archivemanager" in e.rel.lower()), key=lambda e: e.rel)
+    lines = [f"- .mdf kullanıcı tabloları (allocation unit zinciri, ÇIKARIM; wincproj altında .mdf: {len(mdfs)}, "
+             f"ana proje: {len(main)}, ArchiveManager: {len(seg)})"]
+    for e in main + seg[:5]:
         if e.size > max_mdf:
             lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): çok büyük, taranmadı")
             continue
         sc = scan_mdf(src.read_bytes(e.rel))
         lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): sayfa={sc.n_pages}, adı çözülen tablo={len(sc.tables)}, "
+                     f"kullanıcı tablosu={len(sc.user_tables)}, zincir={'çözüldü' if sc.chain_ok else 'çözülemedi'}, "
+                     f"syscolpars sütun teyidi={'geçti' if sc.schema_ok else 'geçmedi'}, "
                      f"Tag Management doğrulaması={'geçti' if sc.validated else 'geçmedi'}")
-        for t in sorted(sc.tables.values(), key=lambda t: (-t.rows, t.name))[:60]:
+        shown = [sc.tables[n] for n in sc.user_tables if n in sc.tables]
+        for t in sorted(shown, key=lambda t: (-t.rows, t.name))[:400]:
             lines.append(f"    - {t.name}: satır={t.rows}, sütun={t.ncols if t.ncols is not None else '?'}")
-        if not sc.tables and sc.objects:
+        if not sc.user_tables and sc.objects:
             for oid, (rows, nc) in sorted(sc.objects.items(), key=lambda kv: -kv[1][0])[:30]:
                 lines.append(f"    - nesne {oid}: satır={rows}, sütun={nc if nc is not None else '?'} (ad çözülemedi)")
+    if seg[5:]:
+        lines.append(f"  - ArchiveManager segmentlerinden {len(seg) - 5} tanesi taranmadı (örnekleme)")
     return lines
 
 
@@ -164,7 +197,7 @@ _CONN_MARKERS = ("MCPTCONNECTION", "MCPTCHANNELUNIT", "CONNECTIONNAME", "CHANNEL
                  "Named Connections", "Industrial Ethernet", "TCP/IP", "OPC", "Internal Tag")
 
 
-def wincc_conn_probe(src, max_mdf: int = 128 * 1024 * 1024) -> list[str]:
+def wincc_conn_probe(src, max_mdf: int = 256 * 1024 * 1024) -> list[str]:
     """WinCC Tag Management bağlantıları prob'u: .mdf dosyalarında tablo/kanal adı işaretçileri (UTF-16LE) ve
     bağlantı benzeri satır (14 sütun, 2 nvarchar) biçim kodları. Ad / adres yazılmaz; sadece sayı ve ham sabit alan baytları."""
     try:

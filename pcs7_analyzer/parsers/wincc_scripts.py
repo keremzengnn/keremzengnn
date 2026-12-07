@@ -66,6 +66,8 @@ class ScriptInfo:
     progids_3rd: list[str] = field(default_factory=list)       # ön ek listesi dışındakiler (3rd party adayı, ÇIKARIM)
     skipped: list[str] = field(default_factory=list)           # okunmayan dosya adları (büyük / ikili)
     n_read: int = 0
+    n_binary: int = 0                                          # ikili (düz metin olmayan) script sayısı
+    binary_bytes: int = 0                                      # ikili script toplam boyutu
 
     @property
     def n_files(self) -> int:
@@ -181,8 +183,10 @@ def analyze_scripts(entries, os_dir: str, read_bytes, os_name: str, unknown=None
             continue
         if text is None:
             info.skipped.append(name)
+            info.n_binary += 1
+            info.binary_bytes += e.size
             if unknown is not None:
-                unknown.add("wincc_scripts", e.rel, "script düz metin değil (ikili biçim?): içerik analiz edilmedi")
+                unknown.add("wincc_scripts", e.rel, "script düz metin değil (ikili biçim); içerik analiz edilmedi")
             continue
         n_lines, counts, progids = scan_text(text)
         info.n_read += 1

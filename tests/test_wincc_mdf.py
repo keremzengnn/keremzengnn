@@ -149,3 +149,61 @@ def test_deep_and_mdf_probe_no_values():
     assert "FOO_TAGS: satır=2, sütun=4" in out and "geçti" in out
     assert "FOO_TAGS" in "\n".join(wincc_mdf_probe(src))
     assert "okunamadı" in "\n".join(wincc_deep_probe(SimpleNamespace(entries=None)))
+
+
+def _alloc(auid: int, owner: int, typ: int = 1) -> bytes:
+    return _row(12, struct.pack("<QBQ", auid, typ, owner) + bytes(20), [])
+
+
+def _rowset(rid: int, obj: int) -> bytes:
+    return _row(18, struct.pack("<QBii", rid, 1, obj, 0) + bytes(20), [])
+
+
+def _schobj(oid: int, name: str, typ: str = "U ") -> bytes:
+    return _row(12, struct.pack("<iiBi", oid, 1, 0, 0) + typ.encode("latin1") + bytes(20), [name])
+
+
+def _col(oid: int, n: int, name: str) -> bytes:
+    return _row(16, struct.pack("<ihi", oid, n, n) + bytes(30), [name])
+
+
+def _chain_mdf(rows_a: int = 6, rows_b: int = 3) -> bytes:
+    """Kullanıcı tabloları sayfa başlığında object_id DEĞİL, allocation unit zinciriyle çözülür."""
+    def auid(obj, idx=1):
+        return (idx << 48) | (obj << 16)
+    pgs = [bytes(8192 * 2)]
+    pgs.append(_page([_schobj(900, "MCPTCONNECTION"), _schobj(901, "MCPTCHANNELUNIT"), _schobj(902, "ALG_THING"),
+                      _schobj(5, "sysrowsets", "S ")], 34))
+    pgs.append(_page([_alloc(auid(7000), 111), _alloc(auid(7001), 112), _alloc(auid(7002), 113),
+                      _alloc(auid(7002, 3), 114), _alloc(auid(7003), 115, 2)], 7))
+    pgs.append(_page([_rowset(111, 900), _rowset(112, 901), _rowset(113, 902), _rowset(114, 902)], 5))
+    cols = [_col(7, i, n) for i, n in enumerate(["auid", "type", "ownerid", "status"])]
+    cols += [_col(5, i, n) for i, n in enumerate(["rowsetid", "ownertype", "idmajor"])]
+    cols += [_col(34, i, n) for i, n in enumerate(["id", "name", "nsid", "type"])]
+    pgs.append(_page(cols, 41))
+    pgs.append(_page([_unit(0, "Internal Tag"), _unit(2, "TCP/IP")], 7001))
+    pgs.append(_page([_row(4, bytes(8), []) for _ in range(rows_a)], 7002))
+    pgs.append(_page([_row(4, bytes(8), []) for _ in range(rows_b)], 7002, idx=3))     # nonclustered: sayılmaz
+    pgs.append(_page([_row(4, bytes(8), [])], 7000))
+    return b"".join(pgs)
+
+
+def test_scan_allocation_unit_chain():
+    sc = scan_mdf(_chain_mdf(6))
+    assert sc.chain_ok and sc.schema_ok and sc.validated
+    assert sc.tables["ALG_THING"].rows == 6 and sc.tables["ALG_THING"].ncols == 4
+    assert sc.tables["MCPTCONNECTION"].rows == 1 and sc.tables["MCPTCHANNELUNIT"].rows == 2
+    assert "ALG_THING" in sc.user_tables and "SYSROWSETS" not in sc.user_tables
+
+
+def test_probe_lists_user_tables_main_first():
+    d = _chain_mdf(4)
+    files = {"OS1/wincproj/P/ArchiveManager/X/seg.mdf": d, "OS1/wincproj/P/P.mdf": d}
+    src = SimpleNamespace(entries=[SimpleNamespace(rel=r, name=r.rsplit("/", 1)[-1], size=len(x)) for r, x in files.items()],
+                          read_bytes=lambda rel: files[rel])
+    out = wincc_mdf_probe(src)
+    txt = "\n".join(out)
+    assert "kullanıcı tabloları" in txt and "ALG_THING: satır=4, sütun=4" in txt and "zincir=çözüldü" in txt
+    first = [l for l in out if l.startswith("  - ")]
+    assert len(first) == 2 and "ArchiveManager: 1" in out[0]
+    assert wincc_mdf_probe(SimpleNamespace(entries=list(reversed(src.entries)), read_bytes=src.read_bytes))[1] == first[0]

@@ -107,3 +107,17 @@ def test_collect_needs_library_sources_and_pdl_heads(tmp_path):
     assert not needed("P/wincproj/O/Library/x.h", 3_000_000)
     ents = _src({f"P/wincproj/O/GraCS/{n}.pdl": b"x" for n in ("b", "@s", "a", "c", "d")}).entries
     assert [e.name for e in pick_pdl_samples(ents)] == ["a.pdl", "b.pdl", "c.pdl"]
+
+
+def test_binary_script_message_and_probe():
+    from pcs7_analyzer.probes import wincc_deep_probe
+    blob = bytes.fromhex("D0CF11E0A1B11AE1") + b"\x00\x81\x82\x83\x84" * 40
+    files = {"OS1/wincproj/P/ScriptLib/a.bmo": blob}
+    src = _src(files)
+    src.read_head = lambda rel, n: files[rel][:n]
+    unk = UnknownRecorder()
+    info = analyze_scripts(src.entries, "OS1/wincproj/P", src.read_bytes, "OS1", unk)
+    assert info.n_binary == 1 and info.binary_bytes == len(blob)
+    assert all("?" not in e.reason for e in unk.entries) and any("ikili biçim); içerik" in e.reason for e in unk.entries)
+    out = "\n".join(wincc_deep_probe(src))
+    assert "ikili: 1" in out and "D0CF11E0A1B11AE1" in out and "OLE imzası (D0CF11E0): var" in out
