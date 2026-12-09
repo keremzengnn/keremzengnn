@@ -37,7 +37,7 @@ def test_diff_sections_and_zip_input(tmp_path):
     z = tmp_path / "a.zip"
     with zipfile.ZipFile(z, "w") as zf:                     # kullanıcı çıktıyı zip olarak verir (iç klasörlü)
         for f in a.iterdir():
-            zf.write(f, f"Soda_rapor/{f.name}")
+            zf.write(f, f"Rapor_A/{f.name}")
     rows, _ = compare_outputs(z, b)
     got = {(r.section, r.key, r.kind) for r in rows}
     assert ("Mevcut durum", "Genel / İstasyon sayıları", "farklı") in got

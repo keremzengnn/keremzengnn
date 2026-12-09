@@ -226,9 +226,9 @@ class PackageSource(ZipSource):
         self.original_label = orig
         self.entries = sorted((Entry(r, size, mtime) for r, size, mtime, _ in rows), key=lambda e: e.rel)
         self._included = {r for r, _, _, inc in rows if inc and r in self._info}
-        self.warnings.append(f"Paket okunuyor (orijinal backup: {orig}); büyük dosyaların sadece adı/boyutu/tarihi var")
-        if progress:
-            progress(f"Paket: {len(self.entries)} dosya ({len(self._included)} içerikli)")
+        if progress:      # rapora uyarı olarak yazılmaz: orijinal yol kullanıcı adı / müşteri klasörü içerir (yalnız log)
+            progress(f"Paket: {len(self.entries)} dosya ({len(self._included)} içerikli); büyük dosyaların sadece "
+                     "adı / boyutu / tarihi var")
 
     def materialize(self, rel: str) -> Path:
         if rel not in self._included:

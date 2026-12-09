@@ -210,7 +210,7 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
 - `.s7h` adı = station ID (hex); station listesinde olmayan .s7h silinmiş station kaydı, sayılmaz (`blockmap.orphan_s7h`).
 - NetPro "Partner backup'ta" sütunu (eski "Aynı proje" multiproject'te hep Hayır çıkıyordu).
 
-## Kullanıcı geri bildirimi (2026-12-09, Soda turu)
+## Kullanıcı geri bildirimi (2026-12-09 turu)
 - İç prosedür yolu `analyze.STAGED_PATH`: **V8.2 SP1 → V9.1 SP2 → V10.0 SP2** (8.2.4 / V9.1 yazılmaz).
 - `TECHN71` (DIG_MON, RATIO_P, STATEREP …) = PCS 7 Library V7.1; `RED_IO52` = Siemens Redundant IO library (custom değil).
   Library etiketi "PCS 7 Library V7.1" (COMM eki yok). Tanınmayan author'lu şifreli block kategorisi "Şifreli, tanınmayan author".
