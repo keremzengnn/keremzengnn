@@ -203,7 +203,7 @@ def backup_coverage(an) -> list[list[str]]:
     from .licenses import effective_existing
     has_ex = bool(effective_existing(m))
     rows.append(["Mevcut lisanslar (upgrade paketi adetleri)", VAR if has_ex else VERI_YOK, "manuel giriş" if has_ex else "-",
-                 "-" if has_ex else "Mevcut lisans girilmedi: ALM erişimi yok, manuel giriş (existing_licenses) gerekli; "
+                 "-" if has_ex else "Mevcut lisans girilmedi: ALM erişimi yok, müşteri isterleri formunun Mevcut lisanslar sayfasına girilmeli; "
                  "paket adetleri girdi sayımına göre"])
     rows.append(["Compatibility Tool çıktısı", VERI_YOK, "-",
                  "3rd party / add-on yazılım uyumu teyit edilemez; tesis PC'lerinde çalıştırılmalı"])
@@ -289,7 +289,7 @@ def quote_inputs(an) -> list[list[str]]:
     from .licenses import build_view
     lv = build_view(an)
     ex_txt = "; ".join(f"{r[0]} {r[1]}" + (f" ({r[2]})" if r[2] else "") for r in lv.existing_rows if r[1] != "" or r[2])
-    rows.append(["Mevcut lisanslar", ex_txt or VERI_YOK, "manuel giriş (existing_licenses)" if ex_txt else "Mevcut lisans girilmedi"])
+    rows.append(["Mevcut lisanslar", ex_txt or VERI_YOK, "müşteri isterleri formu (Mevcut lisanslar)" if ex_txt else "Mevcut lisans girilmedi"])
     cnt = lv.inputs.counts
     rows.append(["Lisans upgrade istasyon sayıları (ES / OS single station / OS server / OS client)",
                  " / ".join(str(cnt[k]) if cnt.get(k) is not None else "-" for k in ("es", "os_single", "os_server", "os_client")),
