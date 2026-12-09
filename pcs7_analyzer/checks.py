@@ -322,12 +322,12 @@ def blk_know_how(c, an):
     out = []
     for b in an.as_folders:
         if b.protected:
-            out.append(_f(c, f"{b.as_label}: {len(b.protected)} Siemens dışı know-how protected block: "
-                          + _short(b.protected, 8)
-                          + ". Update / recompile için şifre veya üreticiden yeni sürüm gerekir "
+            out.append(_f(c, f"{b.as_label}: Know-how protected block'lar ({_short(b.protected, 8)}) upgrade'i tek başına engellemez; "
+                          "içerikleri incelenemez. Değişen library block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste "
                           "(şifreli Siemens library block'ları normaldir, listelenmedi).", [b.info.dbf],
                           Confidence.LOW, scope=b.as_label,
-                          confirm=f"{b.as_label}: know-how protected block'ların ({_short(b.protected, 4)}) şifresini veya yeni sürümünü üreticiden iste."))
+                          confirm=f"Know-how protected block'lar ({_short(b.protected, 4)}) upgrade'i tek başına engellemez; "
+                                  "içerikleri incelenemez. Değişen library block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste."))
     return out
 
 
@@ -1225,15 +1225,8 @@ def lic_pdm_tags(c, an):
 
 
 def hw_cpu_props(c, an):
-    labels = [b.as_label for b in an.as_folders if b.counts and ({"APL", "Basis"} & set(b.features))]
-    if not labels:
-        return []
-    return [_f(c, f"{_short(labels, 6)}: block update sonrası CPU properties kontrol edilmeli. Güncellenen block'lar daha fazla "
-                  "bellek ister: Local Data (priority classes) boyutu yetmezse plant download hatalanır. Ayrıca Diagnostics/Clock "
-                  "('In AS' = As slave, 'On MPI' = None), Cycle/Clock Memory ('Update OB1 process image cyclically', OB85 = "
-                  "'Only for incoming and outgoing errors') ayarları gözden geçirilmeli [1, Bölüm 9.3.3].",
-               [f"{SW_UPDATE}, 9.3.3"], Confidence.LOW, scope=labels[0],
-               confirm=f"{_short(labels, 3)}: CPU properties'te Local Data boyutunu ve Clock / OB85 ayarlarını HW Config'ten kontrol et.")]
+    """Bulgu üretmez (teyit listesine / risk tablosuna girmez); yol haritasında bilgi adımı (roadmap._phase3)."""
+    return []
 
 
 def lib_apl_basis_pair(c, an):
@@ -1517,7 +1510,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "BLK_SYMBOL_MISMATCH": ("Symbol table ile block klasörünü SIMATIC Manager'da karşılaştır.", "Siemens"),
     "PROJ_MIN_VERSION": ("Projenin PCS 7 sürümünü teyit et; V7.1 SP4 öncesiyse belgelenmiş geçiş yolu için Siemens desteğine danış.", "Siemens"),
     "BLK_FC_SIZE": ("Büyük runtime group'ları dry-run öncesi böl; compile sonucunu kontrol et.", "Siemens"),
-    "BLK_KNOW_HOW": ("Korumalı block'ların şifresini veya üreticinin V10 sürümünü müşteriden iste.", "Müşteri"),
+    "BLK_KNOW_HOW": ("Know-how protected block'lar değişen library block'larını çağırıyorsa üreticiden V10.0 SP2 uyumlu sürüm iste.", "Müşteri"),
     "COMM_STD": ("Bağlantı parametrelerini (ID, R_ID, IP, port) ve NetPro'yu kontrol et; karşı tarafı teyit et.", "Siemens + Müşteri"),
     "COMM_AS_AS": ("Karşı taraf AS / sistemleri ve haberleşme şeklini müşteriyle teyit et.", "Müşteri"),
     "COMM_HIDDEN": ("Karşı CPU/sistemleri müşteriyle teyit et; sahada haberleşme testi planla.", "Siemens + Müşteri"),

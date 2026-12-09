@@ -79,6 +79,13 @@ def test_read_connections_summary_no_params(tmp_path):
     assert big == [] and unk.entries
 
 
+def test_archive_manager_segments_skipped_silently():
+    big = bytes(8192 * 4)
+    src = _src({"OS1/wincproj/P/ArchiveManager/TagLogging1/seg.mdf": big, "OS1/wincproj/P/ArchiveManager/ALG/a.mdf": big})
+    unk = UnknownRecorder()
+    assert read_wincc_connections(src, unk, ["OS1"], max_mdf=100) == [] and not unk.entries
+
+
 def test_report_rows_and_stage_isolation():
     from pcs7_analyzer.analyze import Analysis, _analyze_wincc_conn
     from pcs7_analyzer.parsers.wincc_conn import WinccConn
@@ -95,4 +102,4 @@ def test_report_rows_and_stage_isolation():
 def test_collect_needs_mdf():
     from pcs7_analyzer.collect import needed
     assert needed("OS/wincproj/P/P.mdf", 1000)
-    assert not needed("OS/wincproj/P/P.mdf", 200 * 1024 * 1024)
+    assert not needed("OS/wincproj/P/P.mdf", 300 * 1024 * 1024)

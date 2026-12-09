@@ -78,7 +78,7 @@ def test_unverified_finding_not_in_main_tables(an):
     shown = {x for ids in risk.row_ids for x in ids}
     assert not shown & {f.fid for f in unsure}
     md = render_markdown(an, doc)
-    ekc = md[md.index("## Ek C"):md.index("## Ek D")]
+    ekc = md[md.index("## Ek C"):]
     assert not any(f"| {f.fid} |" in ekc for f in unsure)
 
 

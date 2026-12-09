@@ -50,8 +50,9 @@ def test_no_finding_lost(big):
     assert sorted(x for ids in risk.row_ids for x in ids) == sorted(f.fid for f in sure)
     assert all(r[3] for r in risk.rows)                                     # aksiyon sütunu dolu
     md = render_markdown(big, doc)
-    ekc = md[md.index("## Ek C"):md.index("## Ek D")]
+    ekc = md[md.index("## Ek C"):]
     assert all(f"| {f.fid} |" in ekc for f in sure)                         # tam metin Ek C'de
+    assert "Ek D" not in md and "Analiz edilemeyenler" not in md            # kullanıcı çıktısında yok (unknown.log'da)
 
 
 def test_long_lists_capped(big):
@@ -63,8 +64,6 @@ def test_long_lists_capped(big):
     assert "**86 listede**" in hw and "Excel 'HW_Moduller'" in hw
     assert hw.count("bulunamadı, teyit edilmeli") <= 16
     assert "dosya_39" not in md and "Excel 'Acik_Konular_Kaynak'" in md
-    ekd = md[md.index("## Ek D"):]
-    assert "| hwconfig | format tanınmadı | 30 |" in ekd                     # aynı modül + neden tek satır
     for t in (b for b in build_document(big, full=True) if isinstance(b, Table) and not b.caption.startswith("Tablo")):
         if t.headers[0] != "ID":                                            # Ek C: tüm bulgular kalır
             assert len(t.rows) <= max(FULL_LIST_MAX, 15) + 1, t.headers
@@ -83,7 +82,7 @@ def test_html_first_screen_and_folds(an):
     for h in ("Sonuç:", "Tablo 2: AS envanteri", "Tablo 3: OS yapısı", "Tablo 6: Zorluklar ve etkileri",
               "Aksiyon (sorumlu)"):
         assert h in first
-    for h in ("Ek A: Detaylar", "Ek B: Keşif", "Ek C: Bulgular", "Ek D: Analiz edilemeyenler",
+    for h in ("Ek A: Detaylar", "Ek B: Keşif", "Ek C: Bulgular",
               "Backup içeriği ve yeterlilik", "Teklif için girdiler"):
         m = re.search(r'<section id="s\d+" class="fold"><details><summary><h2>' + re.escape(h), html)
         assert m, h
@@ -97,8 +96,8 @@ def test_warning_not_repeated_from_unknown(an):
     a.warnings.append("Block↔AS zinciri: blockmap | P/hrs/S7RESOFF.DBF | yok: liste okunamadı")
     md = render_markdown(a, build_document(a, full=True))
     ekb = md[md.index("## Ek B"):md.index("## Ek C")]
-    assert "S7RESOFF.DBF" not in ekb and "Ek D'de" in ekb
-    assert "P/hrs/S7RESOFF.DBF" in md[md.index("## Ek D"):]
+    assert "S7RESOFF.DBF" not in ekb and "unknown.log'da" in ekb
+    assert "P/hrs/S7RESOFF.DBF" not in md                                   # Ek D yok: yol kullanıcı çıktısında görünmez
 
 
 def test_manual_and_open_items_not_duplicated(an):

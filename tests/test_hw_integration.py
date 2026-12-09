@@ -264,7 +264,22 @@ def test_hsync_submodules_listed_as_accessory_no_interface_rows():
     nodes += [node("submodule", "6ES7 960-1AA06-0XA0", "H-Sync", 4) for _ in range(4)]
     nodes += [node("submodule", "", "X1"), node("submodule", "", "PN-IO")]
     rows = hw_view.hw_summary_rows(nodes)
-    acc = [r for r in rows if r[1] == "Aksesuar"]
-    assert len(acc) == 1 and acc[0][2].startswith("6ES7 960-1AA") and acc[0][5] == 4
-    assert "uyumluluk sorunu değildir" in acc[0][6]
+    assert not [r for r in rows if r[1] == "Aksesuar" or r[2].startswith("6ES7 960")]   # aksesuar Hardware satırı değil
     assert not any(r[1] in ("submodule", "interface") or r[2] in ("-", "") for r in rows)
+
+
+def test_s7_300_station_only_in_s7h_in_report_and_inventory(tmp_path):
+    """S7-300 station (hOmSave7/s7hslntx, ağaç okuyamıyor): analiz ve envanter Hardware aynı .s7h kaynağından CPU satırı verir."""
+    proj = tmp_path / "AS_315"
+    (proj / "hOmSave7" / "s7hslntx").mkdir(parents=True)
+    (proj / "hOmSave7" / "s7hstatx").mkdir(parents=True)
+    (proj / "AS_315.s7p").write_bytes(b"x")
+    (proj / "hOmSave7" / "s7hstatx" / "5.s7h").write_bytes(_s7h([("6ES7 315-2AH14-0AB0", "V3.3"),
+                                                                  ("6GK7 342-5DA03-0XE0", "V4.0")]))
+    an = analyze(tmp_path)
+    rows = hw_view.analysis_rows(an)
+    assert any(r[1] == "CPU" and r[2] == "6ES7 315-2AH14-0AB0" for r in rows)
+    inv = build_inventory(tmp_path)
+    inv_rows = inv.sheet("Hardware").rows
+    assert any(r[1] == "CPU" and r[2] == "6ES7 315-2AH14-0AB0" for r in inv_rows)
+    assert {r[0] for r in rows if r[1] == "CPU"} == {r[0] for r in inv_rows if r[1] == "CPU"}

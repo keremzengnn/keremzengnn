@@ -340,7 +340,7 @@ def coverage_rows(an: Analysis) -> tuple[list[list[str]], list[list[str]]]:
 
 
 def _confirm_line(it: ConfirmItem) -> str:
-    return f"**{it.topic}:** {it.action}" + (f" ({it.where})" if it.where else "")
+    return f"**{it.topic}:** {it.action}"          # kaynak yolu metne eklenmez (Excel 'Nerede' sütununda kalır)
 
 
 def _confirm_section(an: Analysis, doc: list) -> None:
@@ -921,6 +921,10 @@ def license_section(an: Analysis, doc: list, an_all: Analysis | None = None) -> 
             if len(part) > LICENSE_ROWS_MAX:
                 doc.append(Note(_more(len(part) - LICENSE_ROWS_MAX, "Lisans_Upgrade", "paket")))
         doc.append(Note("Excel: 'Lisans_Upgrade'."))
+    n_client = sum(1 for o in an.os_projects if o.role == "client")
+    shown = (offer[0] if offer is not None else v.rows) or []
+    if n_client and not any("client" in str(c).lower() for r in shown for c in r):
+        doc.append(Note(f"OS Client: {n_client} proje — adet teyit"))        # tablo satırı yok: görüntü tutarlılığı
     if v.existing_rows:
         doc.append(Table(licenses.EXISTING_COLUMNS, [[str(c) if c != "" else "-" for c in r] for r in v.existing_rows],
                          widths=[24, 8, 10, 28, 30]))
@@ -967,9 +971,23 @@ def manual_items(an: Analysis) -> list[list[str]]:
     return rows
 
 
+COMM_STATION_TEXT = "haberleşme station'ı (chart yok)"
+
+
+def as_kind(b) -> str:
+    """Block klasörü türü (analyze `as_kind`: proses / haberleşme / boş); alan yoksa 'proses'."""
+    return getattr(b, "as_kind", "proses")
+
+
 def _software_rows(an: Analysis, full: bool = True) -> list[list[str]]:
     rows = []
     for b in sorted((b for b in an.block_folders if b.counts), key=lambda b: _natkey(b.as_label)):
+        kind = as_kind(b)
+        if kind == "boş":                        # boş AS: satır yok
+            continue
+        if kind == "haberleşme":
+            rows.append([b.as_label, COMM_STATION_TEXT, "—"])
+            continue
         libs = []
         for lib, short in (("APL", "APL"), ("Basis Library", "Basis Library")):
             vs = sorted({author_version(a) or a for a in b.libraries.get(lib, {})})
@@ -1282,7 +1300,6 @@ def build_document(an: Analysis, full: bool = True) -> list:
         _netpro_section(an, doc)
         _wincc_conn_section(an, doc)
         license_section(an, doc, an_all)
-        _ister_section(an, doc)
         _open_section(an, doc)
         _readiness_section(an, doc)
         if an.diag is not None:
@@ -1356,25 +1373,6 @@ def _wincc_conn_section(an: Analysis, doc: list) -> None:
     doc.append(Heading(1, "WinCC bağlantıları"))
     doc.append(Table(["OS projesi", "Tür dağılımı", "Bağlantı adları"], rows, widths=[20, 30, 50]))
     doc.append(Note(f"{sum(1 for _ in rows)} OS projesi. IP / parametre dizesi listelenmez."))
-
-
-def ister_rows(an: Analysis) -> list[list[str]]:
-    """Müşteri isterleri formunda cevaplanan alanlar [Konu, Cevap]; form yoksa boş."""
-    ist = getattr(an, "isterler", None)
-    return ist.summary_rows() if ist is not None else []
-
-
-def _ister_section(an: Analysis, doc: list) -> None:
-    """HTML / MD (full): 'Müşteri isterleri' (yalnız cevaplanan alanlar). İster <-> backup farkları 'Teyit edilecek noktalar'da."""
-    rows = ister_rows(an)
-    if not rows:
-        return
-    doc.append(Heading(1, "Müşteri isterleri"))
-    doc.append(Table(["Konu", "Cevap"], rows, widths=[35, 65]))
-    ist = an.isterler
-    if ist.target_counts():
-        from .isterler import plan_text, target_plan
-        doc.append(Note("Hedef konfigürasyon, mevcut (backup) → hedef (ister): " + plan_text(target_plan(an, ist)) + "."))
 
 
 def _open_section(an: Analysis, doc: list) -> None:
@@ -1504,6 +1502,8 @@ def _appendix(an: Analysis, doc: list) -> None:
         if b.info.is_empty and not b.error:
             empty.append(b.info.path)
             continue
+        if as_kind(b) == "boş":
+            continue
         c = b.counts
         cnt = f"{c.get('FB', 0)}/{c.get('FC', 0)}/{c.get('DB', 0)}/{c.get('OB', 0)}" if c else "-"
         sure = b.mapping_confidence == Confidence.HIGH.value
@@ -1569,7 +1569,7 @@ def _appendix(an: Analysis, doc: list) -> None:
 
     doc.append(Heading(1, "Ek B: Keşif ve uyarılar", fold=True))
     unk = {(e.path, e.reason) for e in an.unknown.entries if e.path and e.path != "-"}
-    warns = [w for w in an.warnings if not any(p in w and r in w for p, r in unk)]   # Ek D'de olanlar tekrar edilmez
+    warns = [w for w in an.warnings if not any(p in w and r in w for p, r in unk)]   # unknown.log'da olanlar tekrar edilmez
     items = [f"Kaynak: {an.source} — {d.n_files} dosya, {d.total_bytes / 1e9:.2f} GB",
              f"Block klasörü: {len(d.block_folders)} ({sum(1 for b in d.block_folders if b.is_empty)} boş); "
              f".cfg: {len(d.cfg_exports)}, .s7h: {len(d.s7h_files)}, symbol table: {len(d.symbol_tables)}, "
@@ -1580,7 +1580,7 @@ def _appendix(an: Analysis, doc: list) -> None:
     if len(warns) > FULL_LIST_MAX:
         items.append(_more(len(warns) - FULL_LIST_MAX, "Acik_Konular_Kaynak", "uyarı") + " (log.txt)")
     if len(warns) < len(an.warnings):
-        items.append(f"{len(an.warnings) - len(warns)} okuma uyarısı Ek D'de.")
+        items.append(f"{len(an.warnings) - len(warns)} okuma uyarısı unknown.log'da.")
     doc.append(Bullets(items))
 
     from .readiness import findings_rows
@@ -1589,22 +1589,6 @@ def _appendix(an: Analysis, doc: list) -> None:
     keep = [i for i, c in enumerate(FINDINGS_COLUMNS) if c != "Güven"]     # güven etiketi kullanıcı çıktısında yok
     doc.append(Table([FINDINGS_COLUMNS[i] for i in keep], [[r[i] for i in keep] for r in findings_rows(an)],
                      badge_cols=[2, 3], widths=[5, 12, 8, 7, 38, 16, 14]))
-
-    doc.append(Heading(1, f"Ek D: Analiz edilemeyenler ({len(an.unknown)})", fold=True))
-    if len(an.unknown):
-        ur = an.unknown.rows()
-        if len(ur) > FULL_LIST_MAX:   # aynı modül + neden tek satır (dosya sayısı + örnek)
-            grp: dict[tuple, list] = defaultdict(list)
-            for r in ur:
-                grp[(r[0], r[2])].append(r[1])
-            g = sorted(grp.items(), key=lambda kv: -len(kv[1]))
-            doc.append(Table(["Modül", "Neden", "Dosya sayısı", "Örnek dosya"],
-                             _cap_rows([[m, why, str(len(fs)), _fmt_list(fs, 2)] for (m, why), fs in g],
-                                       "Analiz_Edilemeyenler"), widths=[10, 44, 10, 36]))
-        else:
-            doc.append(Table(["Modül", "Dosya", "Neden", "Alan", "Ham değer"], ur, widths=[10, 34, 40, 8, 8]))
-    else:
-        doc.append(Para("Kayıt yok."))
 
 
 # ---------------------------------------------------------------------------

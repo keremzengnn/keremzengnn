@@ -331,6 +331,10 @@ def _phase3(an) -> list:
         _from_checks(an, "Custom block'lar: source + compile", ["BLK_CUSTOM", "BLK_KNOW_HOW"]),
         _from_checks(an, "Symbol table ↔ block klasörü / kullanılmayan block'lar", ["BLK_SYMBOL_MISMATCH", "BLK_UNUSED"]),
         _from_checks(an, "Büyük AS: compile / test süresi", ["AS_SIZE"]),
+        _generic("Update sonrası CPU properties (bilgi)",
+                 "Update sonrası CPU properties'te Local Data boyutu, Diagnostics/Clock ('In AS' = As slave, 'On MPI' = None), "
+                 "OB1 process image ve OB85 ayarlarına bak.",
+                 sources=(f"{SW_UPDATE}, 9.3.3",)),
     ]
 
 

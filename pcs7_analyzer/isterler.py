@@ -474,7 +474,8 @@ def diff_items(an, ist: Isterler | None) -> list[tuple[str, str]]:
     if ist.no("yeni_haberlesme") and comm:
         add("Haberleşme", f"İsterde yeni haberleşme yok; backup'ta PUT/GET / 3rd party haberleşme var ({', '.join(comm[:4])}): "
                           "mevcut haberleşmenin upgrade kapsamında korunduğunu müşteriyle doğrula.")
-    has_opc = any(o.opc for o in an.os_projects) or bool(_fids(an, "OS_OPC", "OPC_3RD_PARTY"))
+    from .analyze import opc_in_use
+    has_opc = opc_in_use(an)
     if ist.get("opc") == "yok" and has_opc:
         add("OPC", "İsterde OPC yok; backup'ta OPC konfigürasyonu var: OpenPCS 7 satırı yazılmadı, OPC'nin kaldırılıp "
                    "kaldırılmayacağını müşteriyle doğrula.")

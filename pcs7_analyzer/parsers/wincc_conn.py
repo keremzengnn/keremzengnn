@@ -83,6 +83,8 @@ def read_wincc_connections(src, unknown, os_project_paths: list[str], max_mdf: i
         for e in src.entries:
             if not e.name.lower().endswith(".mdf") or not e.rel.startswith(pref) or "wincproj" not in e.rel.lower():
                 continue
+            if "archivemanager" in e.rel.lower().split("/"):   # segment .mdf'leri: bağlantı tablosu yok, sessizce atlanır
+                continue
             if e.size > max_mdf:
                 unknown.add("wincc_conn", e.rel, f".mdf {e.size} bayt > {max_mdf}: bağlantılar okunmadı")
                 continue

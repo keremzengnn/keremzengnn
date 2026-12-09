@@ -72,15 +72,14 @@ def test_confirm_items_have_actions(demo_inv):
     assert len(inv.confirm) == len(set(inv.confirm))                  # tekrar yok
 
 
-def test_without_export_hardware_sheet_not_written_but_confirm_item(tmp_path):
+def test_without_export_hardware_sheet_from_s7h_no_confirm_item(tmp_path):
     bk = build_demo_project(tmp_path / "d")
     shutil.rmtree(bk / "exports")
     inv = build_inventory(bk)
-    assert not inv.has("Hardware")
-    hw_conf = [c for c in inv.confirm if c.topic == "Hardware"]
-    assert len(hw_conf) == 1 and ".cfg" in hw_conf[0].action
+    assert inv.has("Hardware")
+    assert not [c for c in inv.confirm if c.topic == "Hardware"]
     cur = {(r[0], r[1]): r[2] for r in inv.sheet("Mevcut durum").rows}
-    assert cur[("Hardware", "-")] == "HW Config export yok"
+    assert ("Hardware", "AS01") in cur
     assert [t for t in _sheet_texts(inv) if not confirm.is_clean(t)] == []
     assert inv.sheets[-1].name == confirm.SHEET_INVENTORY
 

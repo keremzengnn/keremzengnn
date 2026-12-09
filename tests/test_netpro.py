@@ -54,6 +54,22 @@ def test_connections_and_partners(tmp_path):
     assert all(c.station for c in n.connections)
 
 
+def test_same_project_by_station_name(tmp_path):
+    """Partner station aynı projenin station listesinde -> Evet (REMPRJNAME .s7p adından farklı olsa da); yoksa Hayır; bilinmiyorsa None."""
+    stations = [
+        {"name": "AS_ONE", "tables": [[
+            {"name": "C_same", "partner_project": "InternalProjName", "partner_station": "AS_TWO"},
+            {"name": "C_other", "partner_project": "InternalProjName", "partner_station": "AS_FAR"},
+            {"name": "C_unknown", "partner_project": "InternalProjName", "partner_station": ""}]]},
+        {"name": "AS_TWO", "tables": []},
+    ]
+    root = tmp_path / "mp"
+    write_netpro_project(root / "ProjDir", stations, project_name="PROJ_A")
+    n, _u = _read(root)
+    by = {c.name: c.local_project_same for c in n.connections}
+    assert by == {"C_same": True, "C_other": False, "C_unknown": None}
+
+
 def test_distributions_are_raw_codes(tmp_path):
     n, _ = _read(_build(tmp_path)[0])
     assert n.art_dist == {0: 5, 7: 1}

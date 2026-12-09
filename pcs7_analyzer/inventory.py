@@ -65,6 +65,7 @@ class Inventory:
     blockmap: object = None                              # blockmap.BlockMap (bir kez çözülür)
     projects_meta: list = field(default_factory=list)    # [(ad, proje klasörü, en yeni dosya tarihi)]
     hw_stations: list = field(default_factory=list)      # HW export: [dict(name, rel, f_capable, pdm, used_s7, items)]
+    hw_tree_rejected: set = field(default_factory=set)    # ağaç station'ı reddedilen proje klasörleri (.s7h taramasına düşer)
     hw_scan: list = field(default_factory=list)          # ham tarama: [(proje klasörü, rel, yöntem, mlfb, fw, adet)]
     hw_tree: list = field(default_factory=list)          # hOmSave7 ağacı düğümleri (HW export yok, doğrulanmış station'lar)
     hw_tree_stations: list = field(default_factory=list)  # hw_view.TreeStation (kabul edilenler)
@@ -184,13 +185,15 @@ def _hw_tree(src: Source, pdirs: list[str], inv: Inventory) -> None:
         if hw_view.accepted(ts):
             inv.hw_tree_stations.append(ts)
             inv.hw_tree += ts.nodes
+        else:
+            inv.hw_tree_rejected.add(ts.project)        # analiz ile aynı: reddedilen station .s7h taramasından gelir
 
 
 def _hw_internal(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     """Export olmadan backup içinden HW: .s7h (MLFB + ardışık FW) ve hOmSave7 DBF'lerindeki MLFB'ler (ham tarama)."""
     pdirs = _proj_dirs(d)
     _hw_tree(src, pdirs, inv)
-    tree_proj = {t.project for t in inv.hw_tree_stations}
+    tree_proj = {t.project for t in inv.hw_tree_stations} - inv.hw_tree_rejected
     seen: dict = defaultdict(list)             # proje -> okunan .s7h içerikleri (özdeş kopya ikinci kez sayılmaz)
     for rel in d.s7h_files:
         proj = owner_project(rel.rsplit("/", 1)[0], pdirs)
@@ -257,13 +260,19 @@ def _hardware(inv: Inventory) -> None:
     tree_sts = [t for t in inv.hw_tree_stations if t.project not in stale]
     for name, c in hw_view.tree_items([n for t in tree_sts for n in t.nodes]).items():
         by_station.setdefault(name, Counter()).update(c)
+    scan_sts = _scan_stations(inv, stale)          # ağaç yok / reddedildi: .s7h taraması (analizle aynı kaynak)
+    for name, items in scan_sts.items():
+        if name in by_station:
+            name = f"{name} (.s7h)"
+        by_station[name] = items
     sh.rows = hw_view.rows_from_items(by_station, released)
-    # Export'u olmayan projeler: backup içi HW dosyaları tablo yapılmaz, tek teyit maddesi (HW Config export'u iste)
-    missing = [Path(p).name or p or "-" for p in _scan_by_project(inv, stale)]
+    # Export'u / .s7h'si olmayan projeler: ham DBF taraması tablo yapılmaz, tek teyit maddesi (HW Config export'u iste)
+    shown = {p for p, items in _scan_by_project(inv, stale).items() if any(v[2] == SRC_S7H for v in items.values())}
+    missing = [Path(p).name or p or "-" for p in _scan_by_project(inv, stale) if p not in shown]
     if missing:
         inv.add_confirm("Hardware", f"{len(missing)} projede HW Config export'u (.cfg) yok ({_short_list(sorted(missing), 8)}): "
                         "CPU / CP / modül listesi için SIMATIC Manager'da HW Config > Station > Export ile .cfg alın", "HW Config")
-    elif not inv.hw_stations and not inv.hw_tree_stations:
+    elif not inv.hw_stations and not inv.hw_tree_stations and not scan_sts:
         inv.add_confirm("Hardware", "HW Config export'u (.cfg) yok: CPU / CP / modül listesi için SIMATIC Manager'da "
                         "HW Config > Station > Export ile .cfg alın", "HW Config")
     inv.sheets.append(sh)
@@ -271,6 +280,17 @@ def _hardware(inv: Inventory) -> None:
         inv.add_confirm("Hardware", line, "hOmSave7")
     if released is not None and any("FW okunamadı" in str(r[6]) for r in sh.rows):
         inv.add_confirm("Hardware", "Bazı modüllerin firmware sürümü okunamadı; HW Config'ten firmware kontrol edilmeli", "HW Config")
+
+
+def _scan_stations(inv: Inventory, stale: set) -> dict:
+    """{station adı (proje adı): {(tür, mlfb, model, fw): adet | None}} — yalnız .s7h taraması (aksesuar yazılmaz).
+    Ağaçtan / export'tan gelmeyen projeler (ör. S7-300 station, ağaç reddedildi); adet güvenilmezse None."""
+    out: dict = {}
+    for proj, items in _scan_by_project(inv, stale).items():
+        its = {(k, m, _model(m), fw): v[0] for (k, m, fw), v in items.items() if v[2] == SRC_S7H and k != "Aksesuar"}
+        if its:
+            out[Path(proj).name or proj or "-"] = its
+    return out
 
 
 def _scan_by_project(inv: Inventory, stale: set) -> dict:
@@ -1311,7 +1331,10 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         rows.append(["Hardware", st["name"], _hw_line(st["items"], extra)])
     for ts in sorted((t for t in inv.hw_tree_stations if t.project not in stale), key=lambda t: t.name.lower()):
         rows.append(["Hardware", ts.name, ts.line])
-    if not inv.hw_stations and not inv.hw_tree_stations:   # export'u olmayan proje: ham HW dosyaları tablo yapılmaz (teyit: _hardware)
+    scan_sts = _scan_stations(inv, stale)
+    for name, items in sorted(scan_sts.items(), key=lambda x: x[0].lower()):
+        rows.append(["Hardware", name, _hw_line(items, [])])
+    if not inv.hw_stations and not inv.hw_tree_stations and not scan_sts:   # export'u olmayan proje: ham HW dosyaları tablo yapılmaz (teyit: _hardware)
         rows.append(["Hardware", "-", "HW Config export yok"])
 
     # 4) OS: proje başına tek satır

@@ -99,7 +99,8 @@ def test_os_details(an):
     assert not hasattr(srv, "custom_typicals")           # '@' ile başlayan hiçbir dosya custom değil
     assert srv.pictures.get("typicals", 0) >= 1 and "custom_typicals" not in srv.pictures
     assert srv.f_faceplates == ["@PG_SWC_MOS1.pdl"]
-    assert srv.opc == ["opc/dataaccess"]
+    assert srv.opc_folder == ["opc/dataaccess"]          # klasör kanıt değil
+    assert srv.opc == ["OPC bağlantısı ×2 (tag export)"]  # kanıt: export'taki OPC bağlantıları
 
 
 def test_expected_checks(an):

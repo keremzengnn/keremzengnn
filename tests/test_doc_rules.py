@@ -135,8 +135,8 @@ def test_pdm_tags():
 # ---- CPU properties (Software update 9.3.3) / APL-Basis (8.7)
 def test_cpu_props_only_with_library_blocks():
     assert run("HW_CPU_PROPS", an_(as_folders=[bf(features=[])])) == []
-    f = run("HW_CPU_PROPS", an_(as_folders=[bf(features=["APL"]), bf("AS02", features=["Basis"])]))
-    assert len(f) == 1 and "Local Data" in f[0].detail and "9.3.3" in f[0].sources[-1]
+    # bulgu üretmez (teyit / risk tablosuna girmez); bilgi adımı yol haritasında
+    assert run("HW_CPU_PROPS", an_(as_folders=[bf(features=["APL"]), bf("AS02", features=["Basis"])])) == []
 
 
 def test_apl_basis_pair():

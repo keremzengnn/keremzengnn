@@ -11,7 +11,7 @@ Analiz Excel'i (rapor.xlsx) — 8 sayfa, Siemens renkleri (header #009999), Aria
   6 OS_WinCC             A) OS projeleri  B) connection ve tag sayıları (+MP toplamları)  C) alarm class  D) SFC / LM
   7 ENG_SRV1_Farklar     picture/script, tag, alarm, alarm metni farkları tek listede (Kategori sütunu)
   8 Acik_Konular_Kaynak  müşteri soruları, eksik veriler, açık konular, kaynaklar (tekrarsız; "kontrol edilemedi" Bulgular'da)
-  9-11 Backup_Yeterlilik, Teklif_Girdileri, Bulgular (Finding ID, durum renkleri), 12 Analiz_Edilemeyenler
+  9-11 Backup_Yeterlilik, Teklif_Girdileri, Bulgular (Finding ID, durum renkleri)
 Sıkı tutulur: aynı bilgi iki sayfada detaylı tekrar edilmez (Ozet bulgu detayı yok -> Bulgular).
 """
 from __future__ import annotations
@@ -33,8 +33,7 @@ from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
 SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "HW_Ozet", "Custom_Blocklar", "Instance_Sayilari", "Setup_Addon", "OS_WinCC",
-          "Baglantilar", "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular",
-          "Analiz_Edilemeyenler"]
+          "Baglantilar", "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular"]
 # DIAGNOSTICS arşivi varsa ayrıca "Diagnostics" sayfası eklenir.
 DIFF_CATEGORIES = ["Picture / script", "Connection", "Tag", "Tag adres", "Alarm", "Alarm metni", "Alarm class"]
 
@@ -235,8 +234,13 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
             if c.as_label:
                 conns_by_as.setdefault(c.as_label, []).append(f"{w.name}:{c.name}")
     for b in sorted((b for b in an.block_folders if b.counts), key=lambda b: _natkey(b.as_label)):
+        kind = getattr(b, "as_kind", "proses")
+        if kind == "boş":                                  # boş AS: satır yok
+            continue
         st = next((s for s in unique_stations(an) if s.project == b.info.project), None)
         apl = ", ".join(f"{a} ({n})" for a, n in sorted(b.libraries.get("APL", {}).items()))
+        if kind == "haberleşme":
+            apl = ""
         rows.append([b.as_label, tr_upper(an.mp_of(b.info.project)), ", ".join(conns_by_as.get(b.as_label.upper(), [])),
                      "; ".join(cpu_label(st.cpus)) if st else "",
                      "; ".join(_mlfb_text(o, fw, n) for o, fw, n in st.cps) if st else "",
@@ -244,7 +248,8 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                      (st.field_io or ", ".join(f"{k} ×{v}" for k, v in st.slaves.items())) if st else "",
                      ("" if st.field_io else ", ".join(f"{k} ×{v}" for k, v in st.gsd.items())) if st else "",
                      b.counts.get("FB", 0), b.counts.get("FC", 0), b.counts.get("DB", 0), b.counts.get("OB", 0),
-                     apl, ", ".join(x for x in b.features if x not in ("APL", "Basis")),
+                     apl, ("haberleşme station'ı (chart yok)" if kind == "haberleşme"
+                           else ", ".join(x for x in b.features if x not in ("APL", "Basis"))),
                      b.info.path + (f" ({b.mapping})" if b.mapping_confidence == Confidence.HIGH.value and b.mapping != "-" else "")])
     n = len(rows)
     if n > 1:
@@ -411,11 +416,6 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows += [[Cell(r[0]), Cell(r[1], "red" if r[1] == "VERİ YOK" else ""), Cell(r[2])] for r in quote_rows(an)[0]]
     _no_data(rows, "teklif girdisi üretilemedi")
     wb.add_sheet("Teklif_Girdileri", rows, header_rows={0}, freeze=1, widths=[36, 70, 40])
-    from .report import ister_rows
-    ir = ister_rows(an)
-    if ir:                                    # yalnız müşteri isterleri formu verildiyse
-        wb.add_sheet("Musteri_Isterleri", [["Konu", "Cevap"]] + [[Cell(a), Cell(b)] for a, b in ir], header_rows={0},
-                     freeze=1, widths=[36, 60])
     # Lisans_Upgrade: kademe zinciri x paket (fiyatsız), mevcut lisans girildiyse karşılığı + gereken
     from . import licenses as _lic
     lv = _lic.build_view(an)
@@ -457,9 +457,6 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append(cells)
     _no_data(rows, "bulgu yok ve kontrol edilemeyen kontrol yok")
     wb.add_sheet("Bulgular", rows, header_rows={0}, filter_row=0, freeze=1, widths=[8, 28, 10, 10, 100, 60, 50])
-    rows = [["Modül", "Dosya (backup içi tam yol)", "Neden", "Alan / ofset", "Ham değer"]] + an.unknown.rows()
-    _no_data(rows, "okunamayan / tanınmayan dosya kaydı yok")
-    wb.add_sheet("Analiz_Edilemeyenler", rows, header_rows={0}, filter_row=0, freeze=1, widths=[14, 70, 90, 14, 20])
     if getattr(an, "wincc_conn", None):
         rows = [["OS projesi", "Bağlantı", "Tür", "Kanal birimi", "Kaynak"]]
         rows += [[c.os_project, c.name, c.kind, c.channel, c.source] for c in an.wincc_conn]

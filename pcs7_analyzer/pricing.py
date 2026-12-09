@@ -145,7 +145,9 @@ def _facts(an, has_pkgs: bool, ist=None) -> dict:
     ist = ist or Isterler()
     os_n = sum(1 for o in an.os_projects if o.role not in ("library", "reference"))
     from .report import unique_stations
-    as_n = len(unique_stations(an)) or len([b for b in an.as_folders if b.counts])
+    from .analyze import opc_in_use, proses_stations     # yalnız proses AS sayılır (haberleşme için konmuş station'lar ayrı)
+    as_n = len(proses_stations(an, unique_stations(an))) or len(
+        [b for b in an.as_folders if b.counts and getattr(b, "as_kind", "proses") == "proses"])
     custom_n = sum(len(b.custom_blocks) for b in an.as_folders)
     chg_ids = ("LIB_INTERFACE",) if ist.no("apl_gecisi") else ("LIB_STD_LIB", "LIB_INTERFACE", "LIB_LEGACY_AUTHOR")
     change = {f.scope for f in an.findings if f.check_id in chg_ids and f.scope}
@@ -178,7 +180,7 @@ def _facts(an, has_pkgs: bool, ist=None) -> dict:
         "no_f": not has_f, "backup_date": _backup_date(an), "has_backup_date": bool(_backup_date(an)),
         "always": True, "as_n": as_n, "os_n": os_n, "custom_n": custom_n, "klasor_n": len(change),
         "apl_update": apl_old, "has_old_std_lib": old_std, "block_change": bool(change) or apl_old or old_std,
-        "has_opc": any(o.opc for o in an.os_projects) or bool(_fids(an, "OS_OPC", "OPC_3RD_PARTY")),
+        "has_opc": opc_in_use(an),
         "has_f": any("F-System" in b.features for b in an.as_folders) or bool(_fids(an, "LIB_F_SYSTEM")),
         "has_sfc_visu": sfc,
         "opc_qty_known": _opc_qty(an) is not None,       # 'tek istasyon' cümlesi yalnız adet belliyse (ürün satırı adedi ile aynı kaynak)
@@ -693,7 +695,9 @@ def _params(an, facts: dict) -> dict:
     c = licenses.counts_from_analysis(an).counts
     from .readiness import is_h_station, station_counts_text
     from .report import unique_stations
-    h = sum(1 for s in unique_stations(an) if is_h_station(s))
+    from .analyze import comm_stations, proses_stations
+    h = sum(1 for s in proses_stations(an, unique_stations(an)) if is_h_station(s))
+    n_comm = len(comm_stations(an, unique_stations(an)))
     from collections import Counter
     from .readiness import station_counts
     es_any = any(o.in_es for o in an.os_projects)    # rapor / envanterle aynı sayım; tek fark: 'single' lisans rolü ayrı sayılır
@@ -706,7 +710,8 @@ def _params(an, facts: dict) -> dict:
     sis = sum(1 for b in an.as_folders if "F-System" in b.features for x in b.custom_blocks)
     n_fb = facts["custom_n"] - sis
     return {
-        "as": f"{facts['as_n']} AS" + (f" ({h} H)" if h else "") if facts["as_n"] else "",
+        "as": (f"{facts['as_n']} AS" + (f" ({h} H)" if h else "")
+               + (f"; haberleşme için {n_comm} station" if n_comm else "")) if facts["as_n"] else "",
         "os": (f"{os_total} OS istasyonu ({sc_txt})") if os_total else "",
         "ver": f"{_family_label(an)} → V10.0 SP2" if an.pcs7_family else "",
         "sinif": ("proje sınıfı: " + ("Standart dışı" if nonstd else "Standart")

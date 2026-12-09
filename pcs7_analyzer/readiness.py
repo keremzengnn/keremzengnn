@@ -66,7 +66,7 @@ def analysis_station_counts(an) -> dict:
     """Analysis -> station_counts (ES içindeki OS projeleri; sadece-OS girdide hepsi; library / referans hariç)."""
     es_any = any(o.in_es for o in an.os_projects)
     roles = Counter(o.role for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference"))
-    h = any(is_h_station(s) for s in an.stations)
+    h = any(is_h_station(s) for s in an.stations if getattr(s, "as_kind", "proses") == "proses")
     return station_counts(roles, h, es_any)
 
 
@@ -181,17 +181,20 @@ def quote_inputs(an) -> list[list[str]]:
     """[girdi, değer, kaynak / güven] — teklif hazırlığı için sayılar. Süre / fiyat üretilmez."""
     from .report import unique_stations       # rapor 'Mevcut mimari' ile aynı station kümesi
     rows = []
-    sts = unique_stations(an)
+    all_sts = unique_stations(an)
+    sts = [s for s in all_sts if getattr(s, "as_kind", "proses") == "proses"]      # yalnız proses AS
+    n_comm = len(all_sts) - len(sts)
     cpus = Counter()
     for s in sts:
         for o, fw, n in s.cpus:
             cpus[(describe(o)[0] or n or o) + (f" {fw}" if fw else "")] += 1
     h = sum(1 for s in sts if is_h_station(s))
-    rows.append(["AS (HW station)", f"{len(sts)} station, {h} H-system" if sts else VERI_YOK,
-                 f"HW Config / .s7h ({KANIT})" if sts else "HW bulunamadı"])
+    rows.append(["AS (HW station)",
+                 (f"{len(sts)} station, {h} H-system" + (f"; haberleşme için {n_comm} station (AS sayısına dahil değil)" if n_comm else "")) if all_sts else VERI_YOK,
+                 f"HW Config / .s7h ({KANIT})" if all_sts else "HW bulunamadı"])
     if cpus:
         rows.append(["CPU tipleri", ", ".join(f"{k} ×{n}" for k, n in sorted(cpus.items())), KANIT])
-    progs = [b for b in an.as_folders if b.counts]
+    progs = [b for b in an.as_folders if b.counts and getattr(b, "as_kind", "proses") == "proses"]
     rows.append(["S7 program (dolu block klasörü)", str(len(progs)), f"ombstx ({KANIT})"])
     es_any = any(o.in_es for o in an.os_projects)
     os_pool = [o for o in an.os_projects if o.in_es or not es_any]       # sadece-OS girdide hepsi

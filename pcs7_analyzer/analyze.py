@@ -130,6 +130,8 @@ class Station:
     field_io: str = ""                                                   # hwtree: 'ET 200M ×5 (IM 153-2) · GSD ×2 · PN ×1'
     low_nodes: int = 0                                                   # hwtree: doğrulanamayan düğüm sayısı
     names: dict = field(default_factory=dict)                            # {MLFB: HW Config adı} (.cfg) -> model sütunları
+    as_kind: str = "proses"                                              # 'proses' | 'haberleşme' (block klasörü / chart yok); `_classify_as_kind`
+    as_kind_reason: str = ""                                             # sınıflandırma kanıtı (haberleşme ise dolu)
 
 
 @dataclass
@@ -206,6 +208,8 @@ class BlockFolderResult:
     fc_callers: dict = field(default_factory=dict)
     callers_source: str = ""                                # XUTILS CT dosyası + eşleme yöntemi
     callers_confidence: str = ""                            # "low" (XUTILS varsa)
+    as_kind: str = "proses"                                 # 'proses' | 'haberleşme' | 'boş' (AS tablolarına yalnız 'proses')
+    as_kind_reason: str = ""                                # sınıflandırma kanıtı (proses dışı ise dolu)
     error: str = ""
 
 
@@ -217,7 +221,8 @@ class OsProject:
     pictures: Counter = field(default_factory=Counter)
     f_faceplates: list[str] = field(default_factory=list)
     scripts: list[str] = field(default_factory=list)
-    opc: list[str] = field(default_factory=list)
+    opc: list[str] = field(default_factory=list)       # OPC KULLANIM kanıtı (OPC bağlantısı / kanal birimi); klasör varlığı değil
+    opc_folder: list[str] = field(default_factory=list)  # varsayılan 'opc' klasörü (her WinCC projesinde var): kanıt DEĞİL, sadece bilgi
     cas_packages: list[str] = field(default_factory=list)
     role_note: str = ""
     role_source: str = ""                               # rol dosyadan okunduysa kaynak (winccom/SETTINGS.OM), adıyla ise boş
@@ -384,6 +389,7 @@ class Analysis:
     net_structure: object = None                                     # {proje: parsers.netze.NetStructure} (netpro_view)
     project_class: object = None                                     # ProjectClass (AS block klasörü yoksa None)
     required_setups: list = field(default_factory=list)              # list[RequiredSetup]
+    opc_pc_stations: list = field(default_factory=list)              # NetPro'da OPC / OpenPCS 7 adlı PC station (OPC kullanım kanıtı)
     global_features: list = field(default_factory=list)              # proje geneli özellikler (ör. 'Safety Matrix': Installed Software'den)
 
     @property
@@ -686,6 +692,7 @@ def _symbol_tables(src: Source, d: DiscoveryResult, an: Analysis) -> list[tuple[
 def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolderResult:
     res = BlockFolderResult(info=info, as_label=info.label, mapping="-", mapping_confidence=Confidence.LOW.value)
     if info.is_empty:
+        res.as_kind, res.as_kind_reason = "boş", "SUBBLK.DBF 0 kayıt (kullanılmayan S7 program)"
         return res
     if info.dbt:
         try:
@@ -772,7 +779,31 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
     if any(is_f_block_name(n) for n in names_up) and "F-System" not in feat:
         feat.append("F-System")
     res.features = feat
+    res.as_kind, res.as_kind_reason = _block_folder_kind(res, bf, info)
     return res
+
+
+# Proses (CFC / uygulama) block'u sayılan library'ler; bunların dışında kalanlar (Siemens standart / sistem, Modbus / haberleşme
+# add-on) tek başına proses AS kanıtı değildir.
+_PROCESS_LIBS = ("APL", "Basis Library", "CFC ELEMENTA", "CFC generated", "Logic Matrix", "SFC system",
+                 "S7 F Systems Failsafe Blocks", "PCS 7 Industry Library", "custom", "custom/unknown")
+EMPTY_MAX_RECORDS = 10        # bu kadar (veya daha az) kayıt ve hiç FB / FC yok -> 'boş' S7 program
+
+
+def _block_folder_kind(res: BlockFolderResult, bf, info: BlockFolderInfo) -> tuple[str, str]:
+    """Block klasörü sınıfı: 'boş' (<= EMPTY_MAX_RECORDS kayıt ve FB / FC yok) | 'haberleşme' (CFC / library / custom block yok:
+    yalnız sistem / standart haberleşme block'ları) | 'proses' (CFC'nin ürettiği FC / DB (ES_MAP), APL / Basis / ELEMENTA / custom
+    ... block'u var). Emin olunamayan (kayıt sayısı okunamadı) 'proses' kalır. -> (sınıf, kanıt)"""
+    n_rec = info.n_records if info.n_records is not None else len(getattr(bf, "blocks", ()) or ())
+    fbfc = (res.counts.get("FB", 0) or 0) + (res.counts.get("FC", 0) or 0)
+    if n_rec <= EMPTY_MAX_RECORDS and fbfc == 0:
+        return "boş", f"SUBBLK.DBF {n_rec} kayıt, FB / FC yok (S7 program boş / yalnız alt kayıt)"
+    libs = {b.library for b in bf.blocks}
+    hit = sorted(libs & set(_PROCESS_LIBS))
+    if hit:
+        return "proses", ""
+    return "haberleşme", (f"SUBBLK.DBF {n_rec} kayıt; CFC (ES_MAP) / APL / Basis / custom block yok, yalnız sistem / standart block'lar"
+                          " (ÇIKARIM: haberleşme için konmuş AS)")
 
 
 def _dedupe_as_labels(an: Analysis) -> None:
@@ -790,6 +821,90 @@ def _dedupe_as_labels(an: Analysis) -> None:
             pname = (b.info.project or "-").rsplit("/", 1)[-1] or "-"
             tag = pname if len(projects) == len(lst) else f"{pname} · {b.info.path.rsplit('/', 1)[-1]}"
             b.as_label = f"{b.as_label} ({tag})"
+
+
+def _project_dir(info: BlockFolderInfo) -> str:
+    """Block klasörünün proje klasörü (rel): .s7p'nin klasörü; yoksa ombstx'in iki üstü."""
+    if info.project and info.project != "-":
+        return info.project.rsplit("/", 1)[0] if "/" in info.project else ""
+    low = info.path.lower().split("/")
+    i = next((k for k, x in enumerate(low) if x == "ombstx"), None)
+    return "/".join(info.path.split("/")[:i]) if i else ""
+
+
+def _classify_as_kind(src: Source, an: Analysis) -> None:
+    """AS sınıflandırması (kullanıcı geri bildirimi: haberleşme için konmuş AS'ler 'proses AS' sayılmasın).
+    Block klasörü: `_block_folder_kind` ('proses' / 'haberleşme' / 'boş'); projede s7cfc içeriği (CFC chart) varsa ve projenin tek S7
+    programı 'haberleşme' görünüyorsa 'proses' (chart var). Station: eşlenen block klasörü(leri)nden (proses > haberleşme); eşlenen
+    klasör yoksa YALNIZ projedeki tüm block klasörleri başka station'lara eşlenmişse (zincir çözülmüş) 'haberleşme'; aksi halde
+    belirsiz -> 'proses' (sayı düşürülmez). Kanıt `as_kind_reason` ve unknown.log / Analiz_Edilemeyenler."""
+    s7cfc_files: Counter = Counter()
+    for e in src.entries:
+        low = e.rel.lower()
+        i = low.find("/s7cfc/")
+        if i >= 0:
+            s7cfc_files[e.rel[:i]] += 1
+    for b in an.as_folders:
+        if b.as_kind == "haberleşme" and b.info.n_programs == 1 and s7cfc_files.get(_project_dir(b.info)):
+            b.as_kind, b.as_kind_reason = "proses", ""
+        if b.as_kind != "proses":
+            an.unknown.add("as_kind", b.info.path, f"AS sınıfı '{b.as_kind}': {b.as_kind_reason}", where="SUBBLK.DBF")
+    bm = an.blockmap
+    # station anahtarı (proje klasörü, ad) -> eşlenen block klasörleri
+    mapped: dict[tuple[str, str], list[BlockFolderResult]] = defaultdict(list)
+    proj_folders: dict[str, list[BlockFolderResult]] = defaultdict(list)
+    for b in an.as_folders:
+        pd = _project_dir(b.info)
+        proj_folders[pd].append(b)
+        link = bm.for_folder(b.info.path) if bm else None
+        names = set()
+        if link and link.station_name:
+            names.add(link.station_name.casefold())
+        base = re.sub(r"\s*\([^)]*\)\s*$", "", b.as_label).strip().casefold()
+        if base and not (link and link.station_name):
+            names.add(base)
+        for n in names:
+            mapped[(pd.lower(), n)].append(b)
+    all_mapped_names = {pd: {n for (p, n) in mapped if p == pd} for pd in {p for p, _ in mapped}}
+    for st in an.stations:
+        pd = (st.project or "-")
+        key = ((pd if pd != "-" else "").lower(), (st.name or "").strip().casefold())
+        folders = mapped.get(key)
+        if folders is None and pd == "-":       # proje çözülemedi: ada göre (tüm projelerde)
+            folders = [b for (p, n), bs in mapped.items() if n == key[1] for b in bs] or None
+        if folders:
+            if any(b.as_kind == "proses" for b in folders):
+                st.as_kind, st.as_kind_reason = "proses", ""
+            else:
+                st.as_kind = "haberleşme"
+                st.as_kind_reason = "; ".join(dict.fromkeys(b.as_kind_reason for b in folders if b.as_kind_reason)) \
+                    or "block klasörü boş / yalnız sistem block'ları"
+            continue
+        # eşlenen klasör yok
+        if pd == "-":
+            continue
+        pf = proj_folders.get(pd, [])
+        chain_complete = bool(pf) and all(
+            any(b in bs for bs in mapped.values()) for b in pf)          # projedeki her klasör bir station'a eşlendi
+        others = all_mapped_names.get(pd.lower(), set())
+        if chain_complete and others and key[1] not in others:
+            st.as_kind = "haberleşme"
+            st.as_kind_reason = ("projedeki tüm block klasörleri başka station'lara eşlendi; bu station'a bağlı S7 program / "
+                                 "block klasörü yok")
+    seen = set()
+    for st in an.stations:
+        if st.as_kind != "proses" and (st.project, st.name) not in seen:
+            seen.add((st.project, st.name))
+            an.unknown.add("as_kind", st.source or st.name, f"AS sınıfı 'haberleşme' ({st.name}): {st.as_kind_reason}")
+
+
+def proses_stations(an: Analysis, stations: list | None = None) -> list:
+    """Proses AS station'ları (haberleşme için konmuş olanlar hariç). `stations` verilmezse an.stations."""
+    return [s for s in (an.stations if stations is None else stations) if getattr(s, "as_kind", "proses") == "proses"]
+
+
+def comm_stations(an: Analysis, stations: list | None = None) -> list:
+    return [s for s in (an.stations if stations is None else stations) if getattr(s, "as_kind", "proses") == "haberleşme"]
 
 
 def _map_block_folders(an: Analysis, symtabs: list[tuple[str, dict]]) -> None:
@@ -947,7 +1062,8 @@ def _analyze_os(src: Source, d: DiscoveryResult, an: Analysis) -> None:
                 op.scripts.append(display.get(rel, rel))
         opc = sorted({"/".join(r.split("/")[:2]) for r in lst if r.startswith("opc/")} |
                      {r.split("/")[0] for r in lst if r.split("/")[0] in ("opc", "opcua", "opc_ua")})
-        op.opc = [o for o in opc if "/" in o] or opc
+        # 'opc' klasörü her WinCC projesinde vardır: OPC KULLANIM kanıtı değil (op.opc `_derive_opc` ile gerçek konfigürasyondan)
+        op.opc_folder = [o for o in opc if "/" in o] or opc
         an.os_projects.append(op)
 
     # ES <-> OS PC kopyası (aynı isimli proje, biri .s7p içinde, diğeri dışında)
@@ -1102,6 +1218,64 @@ def _analyze_wincc_conn(src: Source, d, an: Analysis) -> None:
     paths = [o.path for o in d.os_projects if not o.is_library]
     if paths:
         an.wincc_conn = read_wincc_connections(src, an.unknown, paths)
+
+
+_OPC_PC_RE = re.compile(r"openpcs|\bopc\b|opc[_ -]?(server|ua|da)", re.I)
+
+
+def _derive_opc(an: Analysis) -> None:
+    """OPC kullanım kanıtı yalnız gerçek konfigürasyondan: OS .mdf'te OPC kanal birimi bağlantısı (wincc_conn), Configuration
+    Studio export'unda OPC bağlantısı, NetPro'da OPC / OpenPCS 7 adlı PC station. 'opc' klasörü tek başına kanıt DEĞİL."""
+    def key(x: str) -> str:
+        return (x or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].casefold()
+    per: dict[str, list[str]] = defaultdict(list)
+    for c in an.wincc_conn or []:
+        if getattr(c, "kind", "") == "opc":
+            per[key(c.os_project)].append(c.source)
+    exp: dict[str, int] = {}
+    for name, w in (an.wincc or {}).items():
+        n = sum(1 for cn in w.connections if cn.kind == "opc")
+        if n:
+            exp[key(name)] = n
+    for op in an.os_projects:
+        k = {key(op.info.name), key(op.info.path)}
+        n_mdf = sum(len(v) for kk, v in per.items() if kk in k)
+        n_exp = max((n for kk, n in exp.items() if kk in k), default=0)
+        ev = []
+        if n_mdf:
+            ev.append(f"OPC bağlantısı ×{n_mdf} (.mdf Tag Management)")
+        if n_exp:
+            ev.append(f"OPC bağlantısı ×{n_exp} (tag export)")
+        op.opc = ev
+    pcs = sorted({str(getattr(p, "name", "")) for p in (getattr(an.netpro, "pc_stations", None) or [])
+                  if _OPC_PC_RE.search(str(getattr(p, "name", "")))})
+    an.opc_pc_stations = pcs
+
+
+def opc_in_use(an: Analysis) -> bool:
+    """OPC gerçekten kullanılıyor mu (OPC bağlantısı / OPC PC station / OPC_3RD_PARTY bulgusu); 'opc' klasörü sayılmaz."""
+    return (any(o.opc for o in an.os_projects) or bool(getattr(an, "opc_pc_stations", None))
+            or any(f.check_id in ("OS_OPC", "OPC_3RD_PARTY") for f in an.findings))
+
+
+def _reconcile_roles(an: Analysis) -> None:
+    """ProjectType=1 (single station) görünen ama client / standby olan bir ES'te server yoksa: Single Station'ın client'ı
+    olamaz -> server (lisans: OS Server). Lisans sayımının 'Single' yanlış okumasını düzeltir (ÇIKARIM, role_source'a yazılır)."""
+    pool = [o for o in an.os_projects if o.role not in ("library", "reference")]
+    es_any = any(o.in_es for o in pool)
+    pool = [o for o in pool if o.in_es or not es_any]
+    singles = [o for o in pool if o.license_role == "single"]
+    if not singles:
+        return
+    has_dep = any(o.role in ("client", "standby") and not o.license_role for o in pool)
+    real_srv = any(o.role == "server" and o.license_role != "single" for o in pool)
+    if has_dep and not real_srv:
+        for o in singles:
+            o.license_role = ""
+            o.role_source = (o.role_source + "; " if o.role_source else "") + \
+                "ProjectType=1 ama projede client / standby var ve başka server yok: server sayıldı"
+            an.unknown.add("OS rolü", o.info.path or o.info.name,
+                           "ProjectType=1 (single) ama client / standby projeleri var: server olarak sayıldı (ÇIKARIM)")
 
 
 def _analyze_wincc_mdf(src: Source, d, an: Analysis) -> None:
@@ -1564,6 +1738,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Symbol table", log, lambda: symtabs.extend(_symbol_tables(src, d, an)))
     _stage(an, "Block klasörü ↔ AS eşlemesi", log, _map_block_folders, an, symtabs)
     _stage(an, "AS etiketleri", log, _dedupe_as_labels, an)
+    _stage(an, "AS sınıflandırması", log, _classify_as_kind, src, an)
     _stage(an, "XUTILS çağrı ağacı", log, _analyze_xutils, src, d, an, log)
 
     log("OS projeleri...")
@@ -1578,6 +1753,8 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Kurulu yazılım / lisans export'ları", log, _analyze_software, src, d, an)
     _stage(an, "PO sayımı", log, _analyze_po, src, an)
     _stage(an, "NetPro bağlantıları", log, _analyze_netpro, src, d, an)
+    _stage(an, "OPC kullanım kanıtı", log, _derive_opc, an)
+    _stage(an, "OS rol uzlaştırma", log, _reconcile_roles, an)
     _stage(an, "Versiyon tespiti", log, _versions, an)
     _stage(an, "Gerekli setup / add-on", log, _analyze_required_setups, an)
     _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)

@@ -10,8 +10,9 @@ Dosya yapısı (gerçek projelerin şeması + sayımlarıyla gözlendi; anlamı 
   T = (TOBJTYP 1331969, TOBJID = n). Sahipten HRELATI/UNITID zinciriyle station'a çıkılır (hwtree ile aynı kural).
 
 Çıkarım yok: ART / TYPE kodlarının anlamı belgelenmemiştir; sayısal kod ve dağılım ham tutulur, etiket verilmez.
-`local_project_same`: HOMTABV5.REMPRJNAME boş veya projenin .s7p adına eşit = aynı proje; farklı ad = farklı proje;
-proje adı (.s7p) bulunamadıysa ve REMPRJNAME doluysa None (belirsiz).
+`local_project_same` (sıra önemli; GUID / REMPRJGUID KULLANILMAZ: gerçek projede hep dolu, 'farklı' sonucu veriyordu):
+1) partner station adı aynı projenin hOmSave7 station adları arasında = aynı proje; 2) REMPRJNAME boş veya .s7p adına eşit =
+aynı proje; 3) projenin station listesi okunmuş ve partner station adı listede yok = farklı proje; 4) diğer = None (belirsiz).
 VERBTAB.ANZVERB ile HOMOVERB kayıt sayısı tutmazsa `unknown`'a yazılır (gerçek projelerde ANZVERB = 0 iken kayıt
 bulunan tablolar görüldü).
 Okuma sadece; bozuk DBF çökertmez.
@@ -241,6 +242,8 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
     elif conn["co"]:
         _unk(unknown, prefix or "-", "VERBTAB.DBF yok: bağlantı sayısı doğrulanamadı", "CONN/VERBTAB.DBF")
     per_station: dict[str, dict] = {}
+    local_stations = {_s(o.get("NAME")).lower() for o in (h.objs.values() if h is not None else [])
+                      if _int(o.get("OBJLEVEL")) == hwtree.LVL_STATION and _s(o.get("NAME"))}
     for n in sorted(set(conn["co"]) | set(vt_rows)):
         files = conn["co"].get(n, {})
         if not files and not (_int(vt_rows.get(n, {}).get("ANZVERB")) or 0):
@@ -283,7 +286,15 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
             rid = _int(r.get("ID"))
             r4, r5 = v4.get(rid, {}), v5.get(rid, {})
             rp = _s(r5.get("REMPRJNAME"))
-            same = True if not rp else (rp.lower() == proj_name.lower() if proj_name else None)
+            ps = _s(r5.get("REMSSNAME"))
+            if ps and ps.lower() in local_stations:
+                same = True
+            elif not rp or (proj_name and rp.lower() == proj_name.lower()):
+                same = True
+            elif ps and local_stations:
+                same = False
+            else:
+                same = None
             c = Connection(
                 station=st_name, name=_s(r.get("NAME")), partner_project=rp, partner_station=_s(r5.get("REMSSNAME")),
                 local_project_same=same, type_code=_int(r.get("TYPE")), art_code=_int(r.get("ART")),

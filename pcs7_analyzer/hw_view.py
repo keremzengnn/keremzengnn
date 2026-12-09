@@ -266,6 +266,8 @@ def rows_from_items(by_station: dict, released=None) -> list[list]:
                                                  key=lambda x: (order.get(x[0][0], 99), x[0][1], x[0][3])):
             if not mlfb and kind != "Rack":
                 continue
+            if kind == "Aksesuar":
+                continue                 # H-Sync vb. aksesuar Hardware satırı değil (rapordaki aksesuar notu analizde kalır)
             if kind == "GSD":
                 model = "GSD cihazı" + (f" {model}" if model and model != mlfb else "")
             rows.append([st, kind, mlfb or "-", model or "-", fw or "-", n, v10_status(kind, mlfb, fw, released)])

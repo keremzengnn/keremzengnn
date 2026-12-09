@@ -70,7 +70,9 @@ def needed(rel: str, size: int) -> bool:
         return True
     # PO (performans/lisans) okuma girdileri: Info.LicCount, WinCC TRANSFER.LOG, OS compile TransferLog zip'i
     if in_wincc and name.endswith(".mdf"):
-        return size <= 128 * 1024 * 1024              # Tag Management bağlantıları (parsers.wincc_conn)
+        if "/archivemanager/" in f"/{low}":
+            return False                              # arşiv segmentleri: bağlantı / tablo okuması yok (yalnız dosya listesi)
+        return size <= 256 * 1024 * 1024              # Tag Management bağlantıları + tablo sayıları (wincc_conn / wincc_mdf)
     if in_wincc and name == "settings.om" and low.rsplit("/", 2)[-2:-1] == ["winccom"]:
         return size <= 64 * 1024                      # OS rolü (parsers.wincc_role: [Properties] ProjectType)
     if in_wincc and name in ("info.liccount", "transfer.log"):

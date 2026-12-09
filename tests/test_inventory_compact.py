@@ -70,17 +70,15 @@ def test_current_state_compact(inv_out):
     assert len(opt) == 1 and "Advanced Process Library (APL)" in opt[0] and "analiz raporu" in opt[0]
 
 
-def test_hardware_without_export_has_no_scan_rows_but_confirm_item(tmp_path):
+def test_hardware_without_export_comes_from_s7h_scan_same_as_analysis(tmp_path):
     bk = build_demo_project(tmp_path)
     shutil.rmtree(bk / "exports")
     inv = build_inventory(bk)
-    assert inv.hw_scan                                          # dahili okuma var (tanı), ana sayfada gösterilmez
-    assert not inv.has("Hardware")                              # boş sayfa yazılmaz
+    assert inv.hw_scan
+    assert inv.has("Hardware")                                  # .s7h station'ı analizdeki gibi Hardware'de (CPU satırı)
+    assert any(r[0] == "AS01" and r[1] == "CPU" for r in inv.sheet("Hardware").rows)
     cur = {(r[0], r[1]): r[2] for r in inv.sheet("Mevcut durum").rows}
-    assert cur[("Hardware", "-")] == "HW Config export yok"
-    assert not any(r[0] == "Hardware" and r[1] != "-" for r in inv.sheet("Mevcut durum").rows)
-    hw = [c for c in inv.confirm if c.topic == "Hardware"]
-    assert hw and ".cfg" in hw[0].action
+    assert "CPU 414-5H" in cur[("Hardware", "AS01")]
     assert ("Yazılım", "STEP 7") not in cur
 
 

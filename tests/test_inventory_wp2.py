@@ -25,8 +25,8 @@ def test_s7h_repeated_cpu_in_one_file_is_unreliable_adet_blank():
     assert I._scan_by_project(inv, set())["P"][("CPU", MLFB_CPU, "V6.0")][0] is None     # H çifti mi, tekrar mı?
     inv.hw_stations = []
     I._hardware(inv)
-    assert not inv.sheets or not inv.has("Hardware") or not inv.sheet("Hardware").rows   # tarama tablo yapılmaz
-    assert any(c.topic == "Hardware" and ".cfg" in c.action for c in inv.confirm)
+    row = next(r for r in inv.sheet("Hardware").rows if r[1] == "CPU")                  # .s7h station'ı tabloda, adet boş
+    assert row[0] == "P" and row[5] is None
 
 
 def test_dbf_scan_adet_blank():

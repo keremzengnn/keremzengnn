@@ -285,7 +285,7 @@ def test_diff_items_and_report(an):
     ci = confirm_items(a)
     assert any(i.topic == "İster farkı: Sanallaştırma" for i in ci)
     md = render_markdown(a, build_document(a))
-    assert "Müşteri isterleri" in md and "Sanallaştırma" in md
+    assert "## Müşteri isterleri" not in md and "İster farkı: Sanallaştırma" in md     # ayrı bölüm yok, fark teyit maddesi
     plain = render_markdown(an, build_document(an))
     assert "## Müşteri isterleri" not in plain and "İster farkı" not in plain
 
@@ -313,12 +313,12 @@ def test_drop_answered_helper():
     assert isterler.drop_answered(None, items) == items
 
 
-def test_excel_sheet_only_with_ister(an, tmp_path):
+def test_excel_has_no_ister_sheet(an, tmp_path):
     from pcs7_analyzer.excel_report import build_workbook
     assert "Musteri_Isterleri" not in build_workbook(an).names
     a = dataclasses.replace(an)
     a.isterler = Isterler(values={"lokasyon": "Bursa"})
-    assert "Musteri_Isterleri" in build_workbook(a).names
+    assert "Musteri_Isterleri" not in build_workbook(a).names
 
 
 # ---------------- cli ----------------
@@ -347,7 +347,7 @@ def test_cli_run_copies_form(tmp_path):
     out = tmp_path / "rapor"
     cli.run(src, out, log=lambda m: None, isterler=filled, with_inventory=False)
     assert (out / "musteri_isterleri_kullanilan.xlsx").is_file()
-    assert "Müşteri isterleri" in (out / "rapor.md").read_text(encoding="utf-8")
+    assert "## Müşteri isterleri" not in (out / "rapor.md").read_text(encoding="utf-8")
     assert "0 hata" in (out / "qa_report.md").read_text(encoding="utf-8")
     with pytest.raises(cli.UsageError):
         bad = tmp_path / "bad.xlsx"
