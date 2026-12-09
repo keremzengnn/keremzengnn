@@ -128,7 +128,7 @@ def _b(name="", author="", kind="FB", nr=1):
     ("MotL", "AdvLib91", False, "", None),
     ("IL_BS", "AdvLibIL", False, "", None),
     ("SEL_R", "DRIVER91", False, "", None),
-    ("SFC_FB", "ES_SFC", False, "", "SFC"),
+    ("SFC_FB", "ES_SFC", False, "", None),              # SFC system block'u özel değil (kullanıcı)
     ("R_TRIG", "", False, "", None),
     ("TSEND", "", False, "", "Haberleşme"),
     ("PUT", "SIMATIC", False, "", "Haberleşme"),

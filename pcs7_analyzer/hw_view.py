@@ -184,10 +184,12 @@ def kind_of(mlfb: str, header: bool = False, gsd: bool = False) -> str:
 
 
 def model_of(mlfb: str, fallback: str = "") -> str:
-    """Model: Released Modules açıklaması (kesin); yoksa HW Config adı."""
+    """Model: Released Modules açıklaması (kesin); yoksa projedeki HW Config adı / katalog adı; o da yoksa MLFB ailesi."""
     from .mlfb_info import SRC_FAMILY, describe
     desc, dsrc = describe(mlfb)
-    return desc if desc and dsrc != SRC_FAMILY else fallback
+    if desc and dsrc != SRC_FAMILY:
+        return desc
+    return fallback or desc
 
 
 def load_released(target: str = "V10.0SP2"):
@@ -235,7 +237,7 @@ def tree_items(nodes: list) -> dict:
         if n.role == "submodule":
             # sadece Aksesuar kalıbındaki (H-Sync vb.) submodule yazılır; interface satırları yazılmaz
             if n.mlfb and kind_of(n.mlfb) == "Aksesuar":
-                out.setdefault(n.station, Counter())[("Aksesuar", n.mlfb, model_of(n.mlfb, n.family), _fw_text(n.fw))] += 1
+                out.setdefault(n.station, Counter())[("Aksesuar", n.mlfb, model_of(n.mlfb, n.family or n.name), _fw_text(n.fw))] += 1
             continue
         if (n.role != "head" and n.subsys in ("DP", "PN") and n.mlfb
                 and head_mlfb.get((n.station, n.subsys, n.dp_system, n.slave)) == n.mlfb):
@@ -251,9 +253,9 @@ def tree_items(nodes: list) -> dict:
                 c[("GSD", n.gsd, n.family or "", "")] += 1
         elif n.role == "rack":
             if n.mlfb or n.family:
-                c[("Rack", n.mlfb or "", model_of(n.mlfb, n.family), _fw_text(n.fw))] += 1
+                c[("Rack", n.mlfb or "", model_of(n.mlfb, n.family or n.name), _fw_text(n.fw))] += 1
         elif n.mlfb:
-            c[(kind_of(n.mlfb, header=n.role == "head"), n.mlfb, model_of(n.mlfb, n.family), _fw_text(n.fw))] += 1
+            c[(kind_of(n.mlfb, header=n.role == "head"), n.mlfb, model_of(n.mlfb, n.family or n.name), _fw_text(n.fw))] += 1
     return out
 
 
@@ -262,7 +264,15 @@ def rows_from_items(by_station: dict, released=None) -> list[list]:
     order = {k: i for i, k in enumerate(KIND_ORDER)}
     rows = []
     for st in sorted(by_station, key=lambda s: str(s).lower()):
-        for (kind, mlfb, model, fw), n in sorted(by_station[st].items(),
+        items = Counter(by_station[st])
+        with_fw = Counter()
+        for (kind, mlfb, model, fw), n in items.items():
+            if fw and mlfb and isinstance(n, int):
+                with_fw[(kind, mlfb)] += n
+        for key in [k for k in items if not k[3] and k[1] and isinstance(items[k], int) and items[k]
+                    and with_fw.get((k[0], k[1])) == items[k]]:
+            del items[key]          # aynı cihazın FW'siz ana kaydı + FW'li arayüz kaydı: aynı adet -> tek satır (FW'li)
+        for (kind, mlfb, model, fw), n in sorted(items.items(),
                                                  key=lambda x: (order.get(x[0][0], 99), x[0][1], x[0][3])):
             if not mlfb and kind != "Rack":
                 continue

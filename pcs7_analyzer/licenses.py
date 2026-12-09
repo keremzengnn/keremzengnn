@@ -416,6 +416,8 @@ def counts_from_analysis(an) -> LicenseInputs:
         notes.append("OS Server sayısı boş: rol kesinleşmedi (" + ", ".join(unsure_srv[:6]) + "); adet manuel girilmeli.")
     else:      # server / standby rolü bilinen projeler: adet yazılır (redundant: server + standby = 2 paket)
         n_srv, n_stby = roles.get("server", 0), roles.get("standby", 0)
+        if n_srv or n_stby or roles.get("client"):   # HW Config PC station'ları (WinCC Appl. / (stby)): PC başına paket
+            n_srv, n_stby = max(n_srv, len(pcev["master"])), max(n_stby, len(pcev["standby"]))
         if n_srv or n_stby:
             counts["os_server"] = n_srv + n_stby
             notes.append(f"OS Server: {n_srv} server + {n_stby} standby = {n_srv + n_stby} paket"
@@ -424,8 +426,10 @@ def counts_from_analysis(an) -> LicenseInputs:
         notes.append("OS Client sayısı boş: rol proje adından kesinleşmedi (" + ", ".join(unsure_cli[:6])
                      + "); adet manuel girilmeli.")
     elif roles.get("client"):
-        counts["os_client"] = roles["client"]
-        notes.append(f"OS Client: {roles['client']}.")
+        n_cli = max(roles["client"], len(pcev["client"]))   # client projesi tek, PC'ler 'WinCC Appl. Client Ref.'
+        counts["os_client"] = n_cli
+        notes.append(f"OS Client: {n_cli}" + (f" (HW Config client PC station: {', '.join(pcev['client'][:8])})"
+                                              if n_cli > roles["client"] else "") + ".")
     singles = [o for o in pool if lic_role(o) == "single"]
     if singles:
         by_name: dict[str, list] = {}

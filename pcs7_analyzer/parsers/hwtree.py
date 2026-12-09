@@ -59,6 +59,7 @@ class HwNode:
     address_src: str = ""          # adresin kaynağı (S7Netze dosyası: node)
     address_conf: str = ""         # high | '' (okunamadıysa address da boş)
     head_key: tuple | None = None  # DP slave head (OBJTYP, ID); slave'in modülleri head'in adresini taşır
+    name: str = ""                 # HW Config'teki nesne adı (HOBJECT1.NAME; ör. 'XC206-2SFP', PN cihaz adı olabilir)
 
 
 def _load_codes() -> dict:
@@ -366,7 +367,8 @@ def _build_project(src, prefix, dirs, index, codes, station_types, station_names
             mlfb_src=msrc if (mlfb or ct) else "", fw=fw, fw_src=fw_src, gsd=gsd, confidence="high" if high else "low",
             source=f"{o['_rel']}: ID {oid}", ct=ct, slave=slave, role=role, confirm=confirm, obj_id=oid,
             dp_system=(_int(o.get("DPSUBSN")) - 21) if subsys == "DP" and (_int(o.get("DPSUBSN")) or 0) > 21 else None,
-            head_key=(_int(rack_or_head["OBJTYP"]), _int(rack_or_head["ID"])) if subsys == "DP" and rack_or_head is not None else None))
+            head_key=(_int(rack_or_head["OBJTYP"]), _int(rack_or_head["ID"])) if subsys == "DP" and rack_or_head is not None else None,
+            name=_s(o.get("NAME"))))
         if gsd_cont:
             nodes[-1].family = "-->"
     prev: dict[tuple, str] = {}

@@ -58,7 +58,19 @@ WINCC_TO_PCS7 = {
     "07.03": ("WinCC V7.3", "V8.1", True),     # PCS 7 Readme V8.1 SP1, Bölüm 5
     "07.02": ("WinCC V7.2", "V8.0", False), "07.04": ("WinCC V7.4", "V8.2", False),
     "07.05": ("WinCC V7.5", "V9.x", False), "08.00": ("WinCC V8.0", "V10.x", False),
+    "07.04.01": ("WinCC V7.4 SP1", "V9.0", False),   # PCS 7 V9.0 / SP1-SP3 = WinCC V7.4 SP1 (V8.2 = V7.4); build 3. hanesi SP
 }
+
+
+def wincc_family(build: str) -> tuple[str, str | None, bool]:
+    """.mcp build ('V07.04.01.13') -> (WinCC adı, PCS 7 ailesi, doğrulandı mı): önce major.minor.SP, sonra major.minor."""
+    mm = re.match(r"V0?(\d+)\.(\d\d)(?:\.(\d\d))?", build or "")
+    if not mm:
+        return f"WinCC {build}", None, False
+    k2 = f"{int(mm.group(1)):02d}.{mm.group(2)}"
+    if mm.group(3) and f"{k2}.{mm.group(3)}" in WINCC_TO_PCS7:
+        return WINCC_TO_PCS7[f"{k2}.{mm.group(3)}"]
+    return WINCC_TO_PCS7.get(k2, (f"WinCC {build}", None, False))
 
 # İç prosedür: kademeli yol
 STAGED_PATH = ["V8.2 SP1", "V9.1 SP2", "V10.0 SP2"]     # iç prosedür (kullanıcı: 8.2.1 ve 9.1.2)
@@ -1599,9 +1611,7 @@ def _versions(an: Analysis) -> None:
         if not b or b in seen or op.role == "library":
             continue
         seen.add(b)
-        mm = re.match(r"V0?(\d+)\.(\d\d)", b)
-        key = f"{int(mm.group(1)):02d}.{mm.group(2)}" if mm else ""
-        wn, fam, ok = WINCC_TO_PCS7.get(key, (f"WinCC {b}", None, False))
+        wn, fam, ok = wincc_family(b)
         others = [x for x in op.info.build_candidates if x != b]
         if b.endswith(".00.00"):
             # 'Vxx.00.00.00' .mcp format sürümü de olabilir (proje B: V08.00.00.00 + gerçek build V07.03.20.04;
@@ -1616,7 +1626,7 @@ def _versions(an: Analysis) -> None:
         if fam:
             cands.append((fam, "WinCC", ok))
     libs = Counter()
-    apl_fams = Counter()
+    apl_fams, basis_fams = Counter(), Counter()
     for bfr in an.block_folders:
         for lib in ("APL", "Basis Library", "S7 F Systems Failsafe Blocks"):
             for a, n in bfr.libraries.get(lib, {}).items():
@@ -1626,6 +1636,8 @@ def _versions(an: Analysis) -> None:
                 libs[(lib, label or a, bfr.as_label)] += n
                 if lib == "APL" and author_version_confirmed(a):
                     apl_fams[author_version_confirmed(a)] += n
+                elif lib == "Basis Library" and author_version_confirmed(a):
+                    basis_fams[author_version_confirmed(a)] += n
     per_lib = defaultdict(lambda: defaultdict(list))
     for (lib, v, asl), n in libs.items():
         per_lib[lib][v].append(asl)
@@ -1635,17 +1647,22 @@ def _versions(an: Analysis) -> None:
         an.versions.append(VersionInfo(lib, val, "block header author (SUBBLK.DBF)"))
     if apl_fams:
         cands.append((apl_fams.most_common(1)[0][0], "APL", False))
+    elif basis_fams:            # APL yoksa Basis Library author'ı (DRIVER90 -> V9.0) aynı öncelikte
+        cands.append((basis_fams.most_common(1)[0][0], "APL", False))
 
-    # Öncelik: doğrulanmış WinCC > APL çoğunluğu > diğer WinCC > STEP 7
-    order = sorted(cands, key=lambda c: (0 if c[1] == "WinCC" and c[2] else 1 if c[1] == "APL" else 2 if c[1] == "WinCC" else 3))
+    # Öncelik (kullanıcı, 2026-12-09): WinCC sürümü PCS 7 sürümünü göstermeyebilir (Update Collection / yalnız WinCC
+    # yükseltilmiş). AS library author'ı (APL / Basis, projenin derlendiği library) > STEP 7 (HW export) > WinCC.
+    order = sorted(cands, key=lambda c: (0 if c[1] == "APL" else 1 if c[1] == "STEP 7" else 2 if c[2] else 3))
     an.pcs7_family = order[0][0] if order else None
     fams = {c[0] for c in cands}
     sw_fam = _installed_versions(an)
     if len(fams) > 1:
-        an.open_items.append("Versiyon kaynakları çelişiyor: " + ", ".join(f"{k}: {f}" for f, k, _ in cands)
-                             + f" -> '{an.pcs7_family}' esas alındı; gerçek sürümü SIMATIC Manager'dan kontrol et")
-    an.pcs7_family_confidence = (Confidence.HIGH.value if order and (order[0][1] == "WinCC" and order[0][2]
-                                                                   or len(fams) == 1 and len(cands) > 1)
+        an.open_items.append("Versiyon kaynakları farklı: " + ", ".join(f"{'library' if k == 'APL' else k}: {f}"
+                                                                    for f, k, _ in cands)
+                             + f" -> '{an.pcs7_family}' esas alındı (WinCC Update Collection ile ya da ayrı yükseltilmiş "
+                               "olabilir); kurulu PCS 7 sürümünü Installed Software / License Information'dan al")
+    # yüksek güven: en az iki farklı kaynak türü aynı aileyi gösteriyor (tek kaynak = teyit)
+    an.pcs7_family_confidence = (Confidence.HIGH.value if len(fams) == 1 and len({k for _f, k, _ in cands}) > 1
                                  else Confidence.LOW.value)
     if sw_fam:
         # Installed Software export'u KESİN kaynak: diğer kaynaklarla çelişirse açık konu, sürüm export'tan

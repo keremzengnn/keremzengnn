@@ -1005,6 +1005,8 @@ def _format_probe(src: Source, max_records: int = 200_000) -> list[str]:
             except Exception as ex:  # noqa: BLE001
                 out.append(f"- .mcp okunamadı ({type(ex).__name__})")
     out += ["", "## .mcp içindeki versiyon dizileri", ", ".join(f"{k}×{v}" for k, v in toks.most_common(20)) or "-"]
+    from .probes import version_probe   # PCS 7 sürümü için WinCC dışı kaynak adayları (maskeli yol)
+    out += ["", "## Proje dosyalarındaki sürüm yazıları (WinCC hariç)"] + version_probe(src)
     from .probes import wincc_probe   # WinCC klasör yapısı (sadece sayı/kod, maskeli yol)
     out += wincc_probe(src)
     from .probes import wincc_conn_probe   # Tag Management bağlantıları (.mdf): sayı + ham sabit bayt, ad / adres yok
@@ -1229,7 +1231,7 @@ def _station_counts_line(inv: Inventory, stale: set) -> str:
 
 def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     """Tek bakışta mevcut durum (≤ ~30 satır): genel, yazılım, library, hardware (station başına 1 satır), OS, not."""
-    from .analyze import STEP7_TO_PCS7, WINCC_TO_PCS7, author_version
+    from .analyze import STEP7_TO_PCS7, author_version, wincc_family
     sh = Sheet("Mevcut durum", ["Bölüm", "Konu", "Değer"],
                note="Backup'ta bulunanların özeti. Versiyonlar proje dosyalarından (analizi yapan PC'nin yazılımı değil). "
                     "Yalnız kesin okunanlar; doğrulanamayanlar son sayfada. Detay: diğer sayfalar.")
@@ -1264,9 +1266,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
             builds[o.wincc_build].append(o)
     fams, wincc_vals, wincc_src = [], [], ""
     for b, os_list in sorted(builds.items()):
-        mm = re.match(r"V0?(\d+)\.(\d\d)", b)
-        key = f"{int(mm.group(1)):02d}.{mm.group(2)}" if mm else ""
-        wn, fam, ok = WINCC_TO_PCS7.get(key, (f"WinCC {b}", None, False))
+        wn, fam, ok = wincc_family(b)
         wincc_src = wincc_src or f"{os_list[0].path}/{os_list[0].mcp}"
         if b.endswith(".00.00"):     # format dizisi olabilir (bkz. analyze._versions): aile için kullanılmaz
             wincc_vals.append(f"build okunamadı ({len(os_list)} OS projesi)")

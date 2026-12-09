@@ -219,6 +219,15 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
 - Etiketlerde "AS01 (As01 · 00000001)" parantezi yok; AS satırında SFC = o AS'in FB300 instance sayısı (OS chart sayısı yinelenmez).
 - Opsiyon tablosu `SETUP_HEADERS` = Ürün | Mevcut sürüm | Teklifte (Adet yok); tanınmayan author'lar tek satır.
 - Etki: `LIB_APL_V8` Düşük (rutin library update), `BLK_CUSTOM` Yüksek (en zor kalem).
+- PC uygulamaları ada göre de tanınır: 'WinCC Appl. Client (Ref.)' -> client, 'WinCC Appl. (stby)' -> standby (kodları gerçek
+  projede görülmedi). Server / client yapısında Server = 'WinCC Appl.' PC'leri, Client = client PC'leri (client projesi tek olsa da);
+  '…CLNTES' = ES üzerindeki client (ES sayılır). Lisans sayımı da aynı kanıtla.
+- PCS 7 sürümü önceliği: Installed Software > AS library author (APL, yoksa Basis) > STEP 7 (.cfg) > WinCC (Update Collection /
+  ayrı yükseltme yanıltır). Kaynaklar farklıysa açık konu; yüksek güven yalnız iki farklı kaynak türü aynı sürümü gösterirse.
+  WinCC V7.4 SP1 (build 07.04.01) = PCS 7 V9.0 (`analyze.wincc_family`). `probes.version_probe`: yapi_tanisi'nde proje dosyalarındaki
+  sürüm yazıları (yeni kaynak bulmak için; tam backup'ta anlamlı).
+- ES_SFC (SFC system) block'ları özel değil. HW model adı: Released listesi > HW Config adı (HOBJECT1.NAME / katalog) > MLFB ailesi
+  (SCALANCE X, SFP, CFU PA eklendi). Aynı MLFB'nin FW'siz + FW'li aynı adetli satırı tek satır.
 - `fark` alt komutu (`outdiff.py`): iki çıktı klasörü / zip'i -> `cikti_farki.md/.json` (Mevcut durum, Station, OS, Block klasörü,
   Bulgu, Teklif, QA). Analizde `--compare-to <önceki çıktı>` revizyon.md'ye ek olarak cikti_farki.md de yazar.
 

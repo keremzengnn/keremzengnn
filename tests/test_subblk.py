@@ -184,7 +184,7 @@ def test_block_category_siemens_protected_not_listed():
     assert sb.block_category(H("", "TON"), False) is None and sb.block_category(H("", "F_TRIG"), False) is None
     assert sb.block_category(H("", "TCON"), False) == sb.CAT_COMM
     assert sb.block_category(H("", "", "FB"), False, "F_CH_DI") == sb.CAT_FSYS
-    assert sb.block_category(H("AdvLibLM"), False) == sb.CAT_LM and sb.block_category(H("ES_SFC"), False) == sb.CAT_SFC
+    assert sb.block_category(H("AdvLibLM"), False) == sb.CAT_LM and sb.block_category(H("ES_SFC"), False) is None   # SFC system: özel değil
     assert sb.block_category(H("COMM71"), False) == sb.CAT_V71
     assert sb.block_category(H("", "", "FB"), False, "MB_CPCLI") == sb.CAT_MODBUS
     assert sb.unknown_authors([H("ZZINTEG"), H("MANAR"), H("AdvLib81"), H("AdvLibMK"), H("")]) == ["AdvLibMK", "ZZINTEG"]

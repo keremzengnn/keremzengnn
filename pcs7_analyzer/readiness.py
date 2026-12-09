@@ -38,22 +38,28 @@ def unverified_findings(an) -> list:
 STATION_KEYS = (("es", "ES"), ("server", "Server"), ("standby", "Standby"), ("single", "Single"), ("client", "Client"),
                 ("ph", "Process Historian"), ("h_os_pc", "H-AS'e bağlı OS PC"))
 
-_ES_NAME = re.compile(r"^(es|eng)(?![a-z])", re.I)
+_ES_NAME = re.compile(r"^(es|eng)(?![a-z])|(clnt|client|osc)_?es\d*$", re.I)    # ES01, ENG; ES üzerindeki client (ör. OSCLNTES)
 
 
 def pc_station_evidence(netpro) -> dict[str, list[str]]:
-    """NetPro / HW Config PC station'larından PC rolleri (PcStation.apps): {'es', 'os', 'ph'} -> PC station adları.
-    'os' = WinCC Appl. veya WinCC Appl. Ref. taşıyan, adı ES / ENG ile başlamayan PC (ES üzerindeki OS ES lisansındadır);
-    'es' = adı ES / ENG ile başlayan PC; 'ph' = Process Historian uygulaması olan PC."""
-    out: dict[str, list[str]] = {"es": [], "os": [], "ph": []}
+    """HW Config PC station'larından PC rolleri (PcStation.apps) -> PC station adları:
+    'es' = adı ES / ENG ile başlayan ya da ES üzerindeki client (…CLNTES); 'ph' = Process Historian;
+    'client' = WinCC Appl. Client (Ref.); 'standby' = WinCC Appl. (stby); 'os' = WinCC Appl. / Ref. (server ya da single)."""
+    out: dict[str, list[str]] = {"es": [], "os": [], "master": [], "standby": [], "client": [], "ph": []}
     for p in getattr(netpro, "pc_stations", None) or []:
         name, apps = str(getattr(p, "name", "")), set(getattr(p, "apps", None) or [])
         if "ph" in apps:
             out["ph"].append(name)
-        elif _ES_NAME.match(name):
+        elif _ES_NAME.search(name):
             out["es"].append(name)
+        elif "client" in apps:
+            out["client"].append(name)
+        elif "standby" in apps:
+            out["standby"].append(name)
         elif apps & {"wincc", "wincc_ref"}:
             out["os"].append(name)
+            if "wincc" in apps:
+                out["master"].append(name)          # Ref. değil: server yapısında server sayısı bundan
     return {k: sorted(set(v)) for k, v in out.items()}
 
 
@@ -84,6 +90,10 @@ def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = Fal
     if pcs:
         if pcs.get("os") and out["single"] and not (out["server"] or out["standby"] or out["client"]):
             out["single"] = max(out["single"], len(pcs["os"]))
+        elif out["server"] or out["standby"] or out["client"]:      # server / client yapısı: PC başına sayı
+            out["server"] = max(out["server"], len(pcs.get("master") or []))
+            out["standby"] = max(out["standby"], len(pcs.get("standby") or []))
+            out["client"] = max(out["client"], len(pcs.get("client") or []))
         if pcs.get("es") and (es_present or out["es"]):
             out["es"] = max(out["es"], len(pcs["es"]))
         out["ph"] = len(pcs.get("ph") or [])

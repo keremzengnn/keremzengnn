@@ -50,6 +50,9 @@ _FAMILY: list[tuple[str, object]] = [
                                          f"CPU 31{m.group(1)}-{m.group(2)}" + {"E": " PN/DP", "A": " DP"}.get(m.group(3), ""))
                                         + " (S7-300)"),
     (r"^6ES7960", "H-Sync modülü (FO, S7-400H)"),
+    (r"^6ES76555P", "CFU PA (Compact Field Unit PA)"),
+    (r"^6GK5991", "SFP transceiver (SCALANCE)"),
+    (r"^6GK52", "SCALANCE X (Industrial Ethernet switch)"),
     (r"^6ES7400", "Rack (S7-400 UR)"),
     (r"^6ES740[57]", "Power supply PS 40x (S7-400)"),
     (r"^6ES7307", "Power supply PS 307 (S7-300)"),

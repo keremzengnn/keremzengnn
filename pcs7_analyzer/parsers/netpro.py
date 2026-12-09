@@ -73,7 +73,7 @@ class PcStation:
     type_code: int
     n_connection_tables: int = 0    # RELID 52 ile bu station'a bağlı CO tablosu sayısı
     source: str = ""
-    apps: list = field(default_factory=list)   # PC uygulamaları (APP_KINDS değeri): 'wincc', 'wincc_ref', 'ph'
+    apps: list = field(default_factory=list)   # PC uygulamaları: 'wincc', 'wincc_ref', 'standby', 'client', 'ph'
 
 
 @dataclass
@@ -126,16 +126,21 @@ _HS = re.compile(r"^(?:(.*)/)?homsave7/([^/]+)/hobject1\.dbf$")
 # hOmSave7/ccs7pcxx HOBJECT1.OBJTYP -> PC uygulaması (gerçek projede görüldü: PC station içindeki 'WinCC Appl.',
 # 'WinCC Appl. Ref.', 'Process Historian' nesneleri; UNITID -> s7hss30x 'PC' nesnesi -> UNITID -> PC station)
 APP_KINDS = {17895435: "wincc", 17895442: "wincc_ref", 17895449: "ph"}
-_APP_NAMES = (("wincc appl. ref", "wincc_ref"), ("wincc application ref", "wincc_ref"), ("wincc appl", "wincc"),
-              ("wincc application", "wincc"), ("process historian", "ph"))
+# Ad kalıpları (OBJTYP kodu bilinmeyen uygulamalar; SIMATIC Manager adları 'WinCC Appl. Client Ref.', 'WinCC Appl. (stby)' …).
+# Sıra önemli: 'client' / 'stby' kalıpları genel 'wincc appl' kalıbından önce.
+_APP_NAMES = ((r"wincc appl(ication|\.)? ?client", "client"), (r"wincc appl(ication|\.)? ?\(?stby\)?", "standby"),
+              (r"wincc appl(ication|\.)? ?ref", "wincc_ref"), (r"wincc appl", "wincc"), (r"process historian", "ph"))
 
 
 def _app_kind(o: dict) -> str:
+    name = _s(o.get("NAME")).casefold()
+    for pat, v in _APP_NAMES[:2]:            # client / standby: ad koddan önce (kodları gerçek projede görülmedi)
+        if re.match(pat, name):
+            return v
     k = APP_KINDS.get(_int(o.get("OBJTYP")))
     if k:
         return k
-    name = _s(o.get("NAME")).casefold()
-    return next((v for n, v in _APP_NAMES if name.startswith(n)), "")
+    return next((v for pat, v in _APP_NAMES if re.match(pat, name)), "")
 
 
 def _pc_code() -> int:

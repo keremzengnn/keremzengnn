@@ -184,7 +184,7 @@ def block_category(header, protected: bool, symbol: str = "") -> str | None:
     if lib == "PCS 7 Library V7.1":
         return CAT_V71
     if lib == "SFC system":
-        return CAT_SFC
+        return None                  # Siemens SFC system block'u: özel değil (LIB_SFC kontrolü library'den çalışır; kullanıcı)
     if name in STD_COMM:
         return CAT_COMM
     if lib in _STD_LIBS or lib == STANDARD_LIBRARY or name in STANDARD_BLOCK_NAMES:

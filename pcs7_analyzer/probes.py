@@ -29,6 +29,46 @@ def _mask(rel: str) -> str:
     return "/".join(out)
 
 
+# PCS 7 sürümü için WinCC dışında kaynak arama (kullanıcı, 2026-12-09: WinCC Update Collection / ayrı yükseltme yanıltır)
+_VER_PROBE = re.compile(rb"(PCS ?7|STEP ?7|CFC|SFC|PDM|S7-PCT|APL|Advanced Process Library|Basis Library)"
+                        rb"[ _]{0,2}V?(\d{1,2}\.\d{1,2})(?:[ ._]{0,2}SP ?(\d))?(?:[ ._]{0,2}Upd ?(\d{1,2}))?", re.I)
+_VER_PROBE_MAX = 2_000_000          # dosya boyu üst sınırı (büyük DBT / mdf okunmaz)
+_VER_PROBE_FILES = 4000
+_VER_PROBE_BUDGET = 300_000_000     # toplam okunan bayt (tam backup'ta süre sınırı)
+
+
+def version_probe(src) -> list[str]:
+    """Proje dosyalarında (WinCC proje klasörü hariç, < 2 MB) 'PCS 7 V9.0 SP3', 'STEP 7 V5.6 SP2', 'CFC V9.0' gibi
+    sürüm yazıları: değer -> dosya sayısı + maskeli örnek yollar. Müşteri adı yazılmaz (yol maskeli)."""
+    hits: dict[str, list[str]] = {}
+    n = budget = 0
+    for e in src.entries:
+        low = e.rel.lower()
+        if "/wincproj/" in f"/{low}" or e.size > _VER_PROBE_MAX or low.endswith((".zip", ".pdf", ".bmp", ".png", ".jpg")):
+            continue
+        n += 1
+        budget += e.size
+        if n > _VER_PROBE_FILES or budget > _VER_PROBE_BUDGET:
+            break
+        try:
+            raw = src.read_bytes(e.rel)
+        except Exception:  # noqa: BLE001 - okunamayan dosya prob'u durdurmaz
+            continue
+        for buf in (raw, raw.replace(b"\x00", b"")):
+            for m in _VER_PROBE.finditer(buf):
+                prod = re.sub(r"\s+", " ", m.group(1).decode("latin1")).upper().replace("PCS7", "PCS 7").replace("STEP7", "STEP 7")
+                val = f"{prod} V{m.group(2).decode()}" + (f" SP{m.group(3).decode()}" if m.group(3) else "") + (
+                    f" Upd{m.group(4).decode()}" if m.group(4) else "")
+                lst = hits.setdefault(val, [])
+                mp = _mask(e.rel)
+                if mp not in lst:
+                    lst.append(mp)
+    if not hits:
+        return ["- sürüm yazısı bulunamadı"]
+    return [f"- {v}: {len(ps)} dosya (ör. {', '.join(ps[:3])})"
+            for v, ps in sorted(hits.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:40]]
+
+
 def _ext(name: str) -> str:
     e = Path(name).suffix.lower()
     return e if e else "(uzantısız)"
