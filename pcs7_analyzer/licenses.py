@@ -270,6 +270,12 @@ KNOWN_MANUAL_KEYS = {"as_rt_po", "os_po", "archive_tags", "license_keys", "pc_st
 _QTY_KEYS, _VER_KEYS = ("qty", "adet"), ("version", "surum", "sürüm")
 _VERSION_RE = re.compile(r"^V\d+(\.\d+|\.x)?(\s*SP\d+)?$", re.I)
 PO_NOTE = "OS RT PO sayısı V10 update'inde artabilir [1, Bölüm 4.3]; adet PCS 7 License Information ile karşılaştırılır."
+PO_NOTE_OTHER = "Adet PCS 7 License Information ile karşılaştırılır."
+
+
+def po_note(key: str) -> str:
+    """'Mevcut lisans kalemi' Upgrade paketi sütunu: 'artabilir' notu yalnız OS PO için (AS RT PO / archive / PDM değil)."""
+    return PO_NOTE if key == "os_po" else PO_NOTE_OTHER
 
 
 @dataclass(frozen=True)
@@ -391,8 +397,9 @@ def single_pc_evidence(an, o) -> int:
 def counts_from_analysis(an) -> LicenseInputs:
     """Backup'tan istasyon sayıları. Rol proje adından gelir; kesinleşmemişse (role_note) server / client sayısı BOŞ
     (manuel). Standby server ayrı paket (redundant: server + standby). Sayı tahmin edilmez."""
-    from .readiness import pc_station_evidence
+    from .readiness import analysis_station_counts, pc_station_evidence
     pcev = pc_station_evidence(getattr(an, "netpro", None))
+    sc = analysis_station_counts(an)      # istasyon sayıları (rapor / envanter / teklif ile TEK kaynak)
     es_any = any(o.in_es for o in an.os_projects)
     pool = [o for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference")]
     roles: dict[str, int] = {}
@@ -402,8 +409,8 @@ def counts_from_analysis(an) -> LicenseInputs:
     notes: list[str] = []
     confirms: list[tuple[str, str]] = []
     if roles.get("es"):
-        counts["es"] = roles["es"]
-        notes.append(f"ES: {roles['es']}.")
+        counts["es"] = max(roles["es"], sc["es"])
+        notes.append(f"ES: {counts['es']}.")
     elif pcev["es"]:
         counts["es"] = len(pcev["es"])     # HW Config'te ES adlı PC station'lar
         notes.append(f"ES: {len(pcev['es'])} (PC station: {', '.join(pcev['es'][:6])}).")
@@ -416,8 +423,8 @@ def counts_from_analysis(an) -> LicenseInputs:
         notes.append("OS Server sayısı boş: rol kesinleşmedi (" + ", ".join(unsure_srv[:6]) + "); adet manuel girilmeli.")
     else:      # server / standby rolü bilinen projeler: adet yazılır (redundant: server + standby = 2 paket)
         n_srv, n_stby = roles.get("server", 0), roles.get("standby", 0)
-        if n_srv or n_stby or roles.get("client"):   # HW Config PC station'ları (WinCC Appl. / (stby)): PC başına paket
-            n_srv, n_stby = max(n_srv, len(pcev["master"])), max(n_stby, len(pcev["standby"]))
+        if n_srv or n_stby or roles.get("client"):   # HW Config PC station'ları: istasyon sayısıyla (rapor / teklif) aynı tek kaynak
+            n_srv, n_stby = sc["server"], sc["standby"]
         if n_srv or n_stby:
             counts["os_server"] = n_srv + n_stby
             notes.append(f"OS Server: {n_srv} server + {n_stby} standby = {n_srv + n_stby} paket"
@@ -425,11 +432,11 @@ def counts_from_analysis(an) -> LicenseInputs:
     if unsure_cli:
         notes.append("OS Client sayısı boş: rol proje adından kesinleşmedi (" + ", ".join(unsure_cli[:6])
                      + "); adet manuel girilmeli.")
-    elif roles.get("client"):
-        n_cli = max(roles["client"], len(pcev["client"]))   # client projesi tek, PC'ler 'WinCC Appl. Client Ref.'
+    elif roles.get("client") or sc["client"]:
+        n_cli = max(roles.get("client", 0), sc["client"])   # client projesi tek, PC'ler 'WinCC Appl. Client Ref.'
         counts["os_client"] = n_cli
         notes.append(f"OS Client: {n_cli}" + (f" (HW Config client PC station: {', '.join(pcev['client'][:8])})"
-                                              if n_cli > roles["client"] else "") + ".")
+                                              if n_cli > roles.get("client", 0) else "") + ".")
     singles = [o for o in pool if lic_role(o) == "single"]
     if singles:
         by_name: dict[str, list] = {}
@@ -446,6 +453,7 @@ def counts_from_analysis(an) -> LicenseInputs:
             total = len(pcev["os"])          # WinCC Appl. (Ref.) taşıyan OS PC station'ları: aynı projeyi çalıştıran single station'lar
             blind = []
             notes.append(f"OS Single Station PC'leri (HW Config PC station, WinCC Appl. / Ref.): {', '.join(pcev['os'])}.")
+        total = max(total, sc["single"])
         counts["os_single"] = total
         notes.append(f"OS Single Station: {total} ({len(by_name)} OS projesi"
                      + ("; aynı OS projesinin birden fazla PC kopyası / PC station kaydı var" if total > len(by_name) else "") + ").")
@@ -657,7 +665,7 @@ def build_view(an) -> LicenseView:
     pkg_keys ={_key_for(r.package, r.station_type) for r in _rows()}
     for key, e in ex.items():
         if key in PO_LABELS:
-            pk = PO_NOTE
+            pk = po_note(key)
         else:
             pk = ("Kademe tablosunda" if key in used else
                   "Katalogda bu paket yok / zincir boş" if key not in pkg_keys or not chain else "Kademe tablosunda")
@@ -665,7 +673,7 @@ def build_view(an) -> LicenseView:
                       clean_source((bk.get(key) or {}).get("text", "")) if key in PO_LABELS else ""])
     for key, b in bk.items():                 # backup'ta okunan ama girilmeyen PO kalemleri
         if key not in ex:
-            erows.append([EXISTING_KEYS[key], "", "", PO_NOTE, clean_source(b["text"])])
+            erows.append([EXISTING_KEYS[key], "", "", po_note(key), clean_source(b["text"])])
     conf: list[tuple[str, str]] = []
     for key, b in bk.items():                 # girilen / ALM değeri ile backup değeri farkı
         e = ex.get(key)

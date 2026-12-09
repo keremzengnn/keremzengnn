@@ -38,7 +38,21 @@ def unverified_findings(an) -> list:
 STATION_KEYS = (("es", "ES"), ("server", "Server"), ("standby", "Standby"), ("single", "Single"), ("client", "Client"),
                 ("ph", "Process Historian"), ("h_os_pc", "H-AS'e bağlı OS PC"))
 
-_ES_NAME = re.compile(r"^(es|eng)(?![a-z])|(clnt|client|osc)_?es\d*$", re.I)    # ES01, ENG; ES üzerindeki client (ör. OSCLNTES)
+_ES_CLIENT = re.compile(r"(clnt|client|osc)_?es\d*$", re.I)          # ES üzerindeki client (ör. OSCLNTES)
+_ES_TOKEN = re.compile(r"^(es|eng|engineering)(pc|stn|station)?$")
+_SRV_TOKENS = {"srv", "server", "stby", "standby", "sv"}
+
+
+def is_es_name(name: str) -> bool:
+    """PC station adı ES mi: ad parçalarından (harf / rakam grupları; ES01, PCS7_ES, ESPC, ENG, Engineering) biri ES / ENG ise;
+    ad server parçası içeriyorsa (ES_SRV, ENG_SRV1) ES değil (server). ES üzerindeki client (…CLNTES) ES sayılır."""
+    low = str(name).lower()
+    if _ES_CLIENT.search(low):
+        return True
+    toks = re.findall(r"[a-z]+|\d+", low)
+    if _SRV_TOKENS & set(toks):
+        return False
+    return any(_ES_TOKEN.match(t) for t in toks)
 
 
 def pc_station_evidence(netpro) -> dict[str, list[str]]:
@@ -46,11 +60,17 @@ def pc_station_evidence(netpro) -> dict[str, list[str]]:
     'es' = adı ES / ENG ile başlayan ya da ES üzerindeki client (…CLNTES); 'ph' = Process Historian;
     'client' = WinCC Appl. Client (Ref.); 'standby' = WinCC Appl. (stby); 'os' = WinCC Appl. / Ref. (server ya da single)."""
     out: dict[str, list[str]] = {"es": [], "os": [], "master": [], "standby": [], "client": [], "ph": []}
-    for p in getattr(netpro, "pc_stations", None) or []:
+    seen: set = set()
+    for p in sorted(getattr(netpro, "pc_stations", None) or [],
+                    key=lambda x: (str(getattr(x, "project", "") or ""), str(getattr(x, "name", "")))):
         name, apps = str(getattr(p, "name", "")), set(getattr(p, "apps", None) or [])
+        key = (str(getattr(p, "project", "") or ""), name.casefold())
+        if key in seen:                 # aynı projede aynı ad tekrar yazılmaz; farklı projedeki aynı ad ayrı PC sayılır
+            continue
+        seen.add(key)
         if "ph" in apps:
             out["ph"].append(name)
-        elif _ES_NAME.search(name):
+        elif is_es_name(name):
             out["es"].append(name)
         elif "client" in apps:
             out["client"].append(name)
@@ -60,7 +80,7 @@ def pc_station_evidence(netpro) -> dict[str, list[str]]:
             out["os"].append(name)
             if "wincc" in apps:
                 out["master"].append(name)          # Ref. değil: server yapısında server sayısı bundan
-    return {k: sorted(set(v)) for k, v in out.items()}
+    return out
 
 
 def station_counts_text(c: dict) -> str:
@@ -91,8 +111,13 @@ def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = Fal
         if pcs.get("os") and out["single"] and not (out["server"] or out["standby"] or out["client"]):
             out["single"] = max(out["single"], len(pcs["os"]))
         elif out["server"] or out["standby"] or out["client"]:      # server / client yapısı: PC başına sayı
-            out["server"] = max(out["server"], len(pcs.get("master") or []))
-            out["standby"] = max(out["standby"], len(pcs.get("standby") or []))
+            # server PC'leri: 'WinCC Appl.' (master) + standby PC'ler; standby PC'nin uygulaması da 'WinCC Appl.' olabilir,
+            # çift sayılmaz: toplam server PC = max(proje sayısı, PC sayısı), standby ayrılır, kalan server
+            n_stby_pc = len(pcs.get("standby") or [])
+            total = max(out["server"] + out["standby"], len(pcs.get("master") or []) + n_stby_pc)
+            if total:
+                out["standby"] = max(out["standby"], n_stby_pc)
+                out["server"] = max(total - out["standby"], 0)
             out["client"] = max(out["client"], len(pcs.get("client") or []))
         if pcs.get("es") and (es_present or out["es"]):
             out["es"] = max(out["es"], len(pcs["es"]))
@@ -107,7 +132,7 @@ def analysis_station_counts(an) -> dict:
     from .licenses import lic_role
     roles = Counter(lic_role(o) for o in an.os_projects
                     if (o.in_es or not es_any) and o.role not in ("library", "reference"))
-    h = any(is_h_station(s) for s in an.stations if getattr(s, "as_kind", "proses") == "proses")
+    h = any(is_h_station(s) for s in (getattr(an, "stations", None) or []) if getattr(s, "as_kind", "proses") == "proses")
     return station_counts(roles, h, es_any, pc_station_evidence(getattr(an, "netpro", None)))
 
 

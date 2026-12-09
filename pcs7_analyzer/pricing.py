@@ -167,11 +167,12 @@ def _facts(an, has_pkgs: bool, ist=None) -> dict:
            if x.category.startswith(("Custom", "Şifreli, tanınmayan author")) and "F-System" in b.features]
     pcs = [f"{x.kind}{x.number}" for b in an.as_folders for x in b.custom_blocks
            if x.category.startswith(("Custom", "Şifreli, tanınmayan author")) and "F-System" not in b.features]
-    cust = sis + pcs
+    sis, pcs = list(dict.fromkeys(sis)), list(dict.fromkeys(pcs))      # aynı block numarası AS'ler arası tekrarlanır: tekil
+    cust = list(dict.fromkeys(sis + pcs))
 
     def _lst(lst):
         return ", ".join(lst[:5]) + (f" +{len(lst) - 5}" if len(lst) > 5 else "")
-    custom_list = " - ".join(x for x in ((f"SIS {_lst(sis)}" if sis else ""), (f"PCS {_lst(pcs)}" if pcs else "")) if x)
+    custom_list = " - ".join(x for x in ((f"SIS {_lst(sis)}" if sis else ""), (_lst(pcs) if pcs else "")) if x)
     logon = "logon" in repr(getattr(an, "installed_software", "")).lower() or "logon" in licenses.effective_existing(an.manual)
     has_f = any("F-System" in b.features for b in an.as_folders) or bool(_fids(an, "LIB_F_SYSTEM"))
     facts = {
@@ -338,7 +339,7 @@ def _extra_items(an, facts: dict, existing: list[Product], confirm: list, st: di
         confirm.append(("S7 F Systems", "S7 F Systems: V10.0 SP2 için gereken F Systems sürümü ve upgrade paketi teyit edilmeli "
                                         "(katalogda V6.3→V6.4 paketi yok)."))
     tam = str((st or {}).get("fiyatlama_lisans_modu") or "").strip().lower() == "tam"
-    standby = _tam_standby(an, ist) if tam else sum(1 for o in an.os_projects if o.role == "standby")
+    standby = _tam_standby(an, ist) if tam else _backup_standby(an)
     if standby:
         row, is_upg = _redundancy_row(want)
         add("os_server_redundancy", standby, f"{standby} standby server var" + (" (Redundancy upgrade paketi)" if is_upg
@@ -363,7 +364,9 @@ def _redconnect_info(an) -> str:
     """H-system AS'e bağlı OS PC için Dayanak bilgi satırı (REDCONNECT / CP 1623 / IE General ürün listesine eklenmez)."""
     cnt = licenses.counts_from_analysis(an).counts
     from .readiness import is_h_station
-    h_sys = any(is_h_station(s) for s in an.stations)
+    from .analyze import proses_stations
+    from .report import unique_stations
+    h_sys = any(is_h_station(s) for s in proses_stations(an, unique_stations(an)))     # readiness / _params ile aynı proses filtresi
     n_pc = (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0)
     if h_sys and n_pc:
         return (f"H-system AS'e bağlanan OS PC sayısı: {n_pc} — her biri için H-AS bağlantı yöntemi (HARDNET-IE / "
@@ -382,12 +385,18 @@ def _po_needs(an) -> dict[str, list[int]]:
     return out
 
 
+def _backup_standby(an) -> int:
+    """Backup'taki standby server sayısı: istasyon sayılarıyla (rapor / lisans) tek kaynak (OS projesi rolü + HW Config PC station)."""
+    from .readiness import analysis_station_counts
+    return analysis_station_counts(an).get("standby") or 0
+
+
 def _tam_standby(an, ist) -> int:
     """Tam lisans modunda redundant çift sayısı: hedef server adedi girilmiş ve redundant ise hedef / 2, aksi halde backup'taki standby."""
     t = ist.target_counts().get("os_server") if ist is not None else None
     if t is not None:
         return t // 2 if ist.yes("hedef_server_redundant") else 0
-    return sum(1 for o in an.os_projects if o.role == "standby")
+    return _backup_standby(an)
 
 
 def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None = None, ist=None) -> list[Product]:
@@ -457,7 +466,7 @@ def _target_full_rows(an, ist, st, confirm: list, inotes: list, lic_fids: list[s
             continue
         pairs = 0
         if key == "os_server" and ist.yes("hedef_server_redundant"):
-            have = sum(1 for o in an.os_projects if o.role == "standby")
+            have = _backup_standby(an)
             pairs = min(max(t // 2 - have, 0) , diff // 2)
             if pairs:
                 row, is_upg = _redundancy_row(want)
@@ -628,7 +637,6 @@ def _engineering(an, facts: dict, st: dict, confirm: list, ist=None) -> list[Eng
     ('PCS 7 projesi upgrade (ofis çalışması) — 3 AS (1 H), 4 OS istasyonu (ES 1, Single 2, Client 1), V8.2 → V10.0 SP2, ...');
     tam parametre listesi Dayanak dosyasında (EngRow.note)."""
     p = _params(an, facts)
-    full = "; ".join(f"{k}: {v}" for k, v in p.items() if v)
     rows: list[EngRow] = []
     po = _po_needs(an)
     po_txt = (f"AS RT PO {po['as'][0] if 'as' in po else 'belirlenmedi'} · "
@@ -646,7 +654,7 @@ def _engineering(an, facts: dict, st: dict, confirm: list, ist=None) -> list[Eng
             p["pencere"] = ", ".join(win)
         if ist.get("saha_adam_gun") is not None:
             p["saha"] = f"saha {ist.get('saha_adam_gun')} adam-gün (müşteri isteri)"
-    full = "; ".join(f"{k}: {v}" for k, v in p.items() if v)
+    class_noted = False        # proje sınıfı tam metni Dayanak'ta bir kez (ilk ilgili satırda)
     tips = _texts().get("muhendislik_oneri", {}) if str(st.get("teklif_oneri_notlari", True)).lower() not in ("false", "0", "hayır") else {}
     for a in _texts().get("activities", []):
         if not facts.get(a.get("when", "always")):
@@ -664,7 +672,11 @@ def _engineering(an, facts: dict, st: dict, confirm: list, ist=None) -> list[Eng
             _fids(an, "OS_OPC", "OPC_3RD_PARTY") if a["id"] == "opc_konfig" else [])
         if a["id"] == "custom_kontrol":
             fids = _fids(an, "BLK_CUSTOM", "BLK_KNOW_HOW")
-        note = f"saat boş (ekip hesaplar); analiz parametreleri: {full}" + (
+        nkeys = [k for k in keys if k != "pencere"] + (["sinif_neden"] if "sinif" in keys and not class_noted else [])
+        if "sinif" in keys:
+            class_noted = True
+        full = "; ".join((f"{PARAM_LABELS[k]}: " if k in PARAM_LABELS else "") + p[k] for k in dict.fromkeys(nkeys) if p.get(k))
+        note = "saat boş (ekip hesaplar)" + (f"; analiz parametreleri: {full}" if full else "") + (
             f"; block listesi: {facts['custom_all']}" if a["id"] == "custom_kontrol" else "")
         tip = tips.get(a["id"], "")
         if a["id"] == "sinyal_testi" and facts.get("sinyal_kapsam") == "tüm IO":
@@ -709,18 +721,17 @@ def _params(an, facts: dict) -> dict:
     sc = analysis_station_counts(an)                 # rapor 'Mevcut mimari' / envanter 'İstasyon sayıları' ile TEK kaynak
     os_total = sum(sc.get(k) or 0 for k in ("es", "server", "standby", "single", "client"))
     sc_txt = station_counts_text({k: v for k, v in sc.items() if k not in ("h_os_pc", "ph")})
-    if sc.get("ph"):
-        sc_txt += f"; Process Historian {sc['ph']}"
+    ph_txt = f" + Process Historian {sc['ph']}" if sc.get("ph") else ""
     nonstd, reasons, known = _project_class(an)
     sis = sum(1 for b in an.as_folders if "F-System" in b.features for x in b.custom_blocks)
     n_fb = facts["custom_n"] - sis
     return {
         "as": (f"{facts['as_n']} AS" + (f" ({h} H)" if h else "")
                + (f"; haberleşme için {n_comm} station" if n_comm else "")) if facts["as_n"] else "",
-        "os": (f"{os_total} OS istasyonu ({sc_txt})") if os_total else "",
+        "os": (f"{os_total} PC ({sc_txt}){ph_txt}") if os_total else "",
         "ver": f"{_family_label(an)} → V10.0 SP2" if an.pcs7_family else "",
-        "sinif": ("proje sınıfı: " + ("Standart dışı" if nonstd else "Standart")
-                  + (f" ({'; '.join(reasons[:3])})" if nonstd and reasons else "")) if known else "",
+        "sinif": ("proje sınıfı: " + ("Standart dışı" if nonstd else "Standart")) if known else "",
+        "sinif_neden": f"{'; '.join(reasons[:3])}" if known and nonstd and reasons else "",
         "custom": ", ".join(x for x in ((f"custom FB {n_fb}" if n_fb > 0 else ""), (f"SIS FB {sis}" if sis else "")) if x),
         "klasor": f"değişecek klasör {facts['klasor_n']}" if facts["klasor_n"] else "",
         "etk_as": f"etkilenen AS {facts['klasor_n']}" if facts["klasor_n"] else "",
@@ -730,6 +741,8 @@ def _params(an, facts: dict) -> dict:
 
 
 # satır bazında Description'a eklenecek parametre anahtarları (kısa tut: tek hücre)
+# Dayanak notunda yalnız kendi başına açıklayıcı olmayan parametreler etiketlenir (diğerleri '3 AS', 'custom FB 5' gibi zaten okunur)
+PARAM_LABELS = {"ver": "Sürüm", "sinif_neden": "Proje sınıfı nedeni"}
 _ROW_PARAMS = {"pc_kurulum": ("os", "pc_ister"), "proje_upgrade": ("as", "os", "ver", "sinif", "custom"),
                "blok_degisim": ("klasor", "custom"), "opc_konfig": ("opc_os",), "sinyal_testi": ("etk_as",),
                "devreye_alma": ("as", "os", "pencere"), "user_management": ("os_n",), "refakat": ("saha",)}
@@ -782,10 +795,7 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
             tech.siemens.append(f"Web client adedi: {ist.target_web_clients()}.")
         if ist.get("service_protect_yil"):
             tech.siemens.append(f"Service Protect {ist.get('service_protect_yil')} yıl süreyle teklif kapsamındadır.")
-    for p in products:
-        if p.group == GROUP_HW:
-            tech.out_of_scope.append(f"{p.desc.split(' yerine')[0].replace('Mevcut ', '', 1)} değişimi (halef belirlenemedi) "
-                                     "teklife alınmamıştır.")
+    # 'halef belirlenemedi' donanım satırları ürün listesinde (MLFB'siz) kalır; aynı kalem Kapsam Dışı'na yazılmaz (çelişki)
     if facts["os_n"] or facts["as_n"]:
         confirm.append(("PC yenileme", "Yenilenecek PC sayısı ve kapsamı (OS / ES) müşteriden teyit edilmeli; PC satırı eklenmedi."))
     if any(p.group.startswith("Lisans upgrade") for p in products):

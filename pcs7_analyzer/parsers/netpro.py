@@ -128,7 +128,7 @@ _HS = re.compile(r"^(?:(.*)/)?homsave7/([^/]+)/hobject1\.dbf$")
 APP_KINDS = {17895435: "wincc", 17895442: "wincc_ref", 17895449: "ph"}
 # Ad kalıpları (OBJTYP kodu bilinmeyen uygulamalar; SIMATIC Manager adları 'WinCC Appl. Client Ref.', 'WinCC Appl. (stby)' …).
 # Sıra önemli: 'client' / 'stby' kalıpları genel 'wincc appl' kalıbından önce.
-_APP_NAMES = ((r"wincc appl(ication|\.)? ?client", "client"), (r"wincc appl(ication|\.)? ?\(?stby\)?", "standby"),
+_APP_NAMES = ((r"wincc appl(ication|\.)? ?client", "client"), (r"wincc appl(ication|\.)? ?\(?(stby|standby)\)?", "standby"),
               (r"wincc appl(ication|\.)? ?ref", "wincc_ref"), (r"wincc appl", "wincc"), (r"process historian", "ph"))
 
 

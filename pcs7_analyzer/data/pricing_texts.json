@@ -48,7 +48,7 @@
       {"when": "always", "text": "Lisanslar iş bitiminde {musteri} sorumlusuna teslim edilecektir."},
       {"when": "always", "text": "Devreye alma, sipariş onayından sonra 1 yıl içinde yapılacaktır."},
       {"when": "has_backup_date", "text": "Lisans seçimleri {yedek_tarihi} tarihli PCS 7 proje yedeğine göre yapılmıştır."},
-      {"when": "not_std_fix", "text": "Mevcut PCS 7 projesinde yalnız upgrade yapılacak, proses yazılımında değişiklik yapılmayacaktır."},
+      {"when": "not_std_fix", "text": "Mevcut PCS 7 projesinde yalnız upgrade yapılacak; proses fonksiyonu değiştirilmeyecek, yalnız upgrade'in gerektirdiği library / block güncellemesi yapılacaktır."},
       {"when": "std_fix", "text": "Projedeki standart dışı kısımların düzeltmesi teklif kapsamındadır."},
       {"when": "safety_degisiklik", "text": "Safety programında değişiklik yapılacaktır; safety sertifikasyon süreci ayrıca planlanır."},
       {"when": "yeni_haberlesme", "text": "Yeni haberleşme eklenecektir: {haberlesme_not}"},
