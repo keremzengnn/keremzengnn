@@ -677,9 +677,9 @@ def _analyze_released(an: Analysis, released_csv: Path | None) -> None:
         if not r.entries:
             fws = "listede yok"
         elif not fw:
-            fws = "belirsiz (projede FW yok)"
+            fws = "FW okunamadı"
         elif not listed:
-            fws = "belirsiz (listede FW belirtilmemiş)"
+            fws = "listede FW belirtilmemiş"
         elif any(fw_matches(fw, x) for x in listed):
             fws = "uyumlu"
         else:
@@ -811,7 +811,8 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
 # Proses (CFC / uygulama) block'u sayılan library'ler; bunların dışında kalanlar (Siemens standart / sistem, Modbus / haberleşme
 # add-on) tek başına proses AS kanıtı değildir.
 _PROCESS_LIBS = ("APL", "Basis Library", "CFC ELEMENTA", "CFC generated", "Logic Matrix", "SFC system",
-                 "S7 F Systems Failsafe Blocks", "PCS 7 Industry Library", "custom", "custom/unknown")
+                 "S7 F Systems Failsafe Blocks", "PCS 7 Industry Library", "custom", "custom/unknown",
+                 "PCS 7 Library V7.1", "PCS 7 Library V6.x", "Redundant IO library", "Drive ES PCS 7 library")
 EMPTY_MAX_RECORDS = 10        # bu kadar (veya daha az) kayıt ve hiç FB / FC yok -> 'boş' S7 program
 
 
@@ -1536,7 +1537,7 @@ def _analyze_required_setups(an: Analysis) -> None:
 
 def _analyze_project_class(an: Analysis) -> None:
     """Proje standart sınıfı: sayılabilir ölçütler (eşikler PROJECT_CLASS_*). Plant hierarchy ölçütü yok (okuyucu yok)."""
-    from .checks import STD_LIB_NAMES
+    from .checks import std_lib_name_hits
     from .parsers.subblk import CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR
     folders = [b for b in an.as_folders if b.counts]
     if not folders:
@@ -1559,9 +1560,7 @@ def _analyze_project_class(an: Analysis) -> None:
         old.append("PCS 7 Library V7.1")
         confirmed = True
     # Custom (entegratör / tanınmayan author) block'ları hariç: integratörün kendi 'MOTOR' FB'si Standard Library değildir
-    if any(n.upper() in STD_LIB_NAMES for b in folders
-           for n in ({x.split(" ", 1)[-1] for x in b.unused_library_fbs}
-                     | (set(b.block_names) - {c.name for c in b.custom_blocks}))):
+    if any(std_lib_name_hits(b) for b in folders):       # checks ile aynı tanım (author tabanlı; V7.1 / V6.x / custom hariç)
         old.append("Standard Library")
     legacy = sorted({a for b in folders for libs in b.libraries.values() for a in libs
                      if re.match(r"^(DRIVER|COMM)(60|70)$", a, re.I)})

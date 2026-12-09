@@ -96,7 +96,7 @@ def test_warning_not_repeated_from_unknown(an):
     a.warnings.append("Block↔AS zinciri: blockmap | P/hrs/S7RESOFF.DBF | yok: liste okunamadı")
     md = render_markdown(a, build_document(a, full=True))
     ekb = md[md.index("## Ek B"):md.index("## Ek C")]
-    assert "S7RESOFF.DBF" not in ekb and "unknown.log'da" in ekb
+    assert "S7RESOFF.DBF" not in ekb and "unknown.log'da" not in ekb     # tekrar yok, sayaç satırı da yok
     assert "P/hrs/S7RESOFF.DBF" not in md                                   # Ek D yok: yol kullanıcı çıktısında görünmez
 
 

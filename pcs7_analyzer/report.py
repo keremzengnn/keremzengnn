@@ -251,11 +251,13 @@ def module_model(an, order: str) -> str:
 def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
     """Rapor katmanında ana tablodan çıkarılan, doğrulanmamış bilgiler (tanınmayan author, belirsiz eşleme, çağıranlar …)."""
     out: list[ConfirmItem] = []
+    auth_by_as = {b.as_label: b.unknown_authors for b in an.as_folders if b.unknown_authors}
+    if auth_by_as:                       # AS başına ayrı madde yerine tek madde (author'lar tekil, AS'ler listelenir)
+        authors = sorted({a for v in auth_by_as.values() for a in v})
+        out.append(ConfirmItem("Block author'ları",
+                               f"Author kodlarının ({_fmt_list(authors, 8)}) integratör mi Siemens add-on mu olduğunu müşteriden "
+                               f"doğrula. AS: {_fmt_list(sorted(auth_by_as, key=_natkey), 12)}.", "ombstx"))
     for b in an.block_folders:
-        if b.unknown_authors:
-            out.append(ConfirmItem(f"{b.as_label} block author'ları",
-                                   f"Author kodlarının ({_fmt_list(b.unknown_authors, 5)}) integratör mi Siemens add-on mu "
-                                   "olduğunu müşteriden doğrula.", b.info.path))
         from .parsers.xutils import callers_text, fc_callers_text
         for c in b.custom_blocks:
             txt = callers_text(b, c.number) if c.kind == "FB" else fc_callers_text(b, c.number) if c.kind == "FC" else ""
@@ -304,11 +306,65 @@ def confirm_items(an: Analysis) -> list[ConfirmItem]:
         items += [ConfirmItem(t, a) for t, a in diff_items(an, ist)]
         items = drop_answered(ist, items, topic=lambda i: i.topic)
     seen, out = set(), []
-    for it in items:
+    for it in _merge_confirm(an, items):
+        it = ConfirmItem(it.topic, _user_text(it.action), it.where)
         k = it.action.strip().lower()
         if k not in seen:
             seen.add(k)
             out.append(it)
+    return out
+
+
+# Araç içi ifadeler (kullanıcı çıktısında olmaz): parametre / dosya yolu / check ID
+_TOOL_TEXT = [
+    (re.compile(r"\s*\(\s*--manual\s*,\s*existing_licenses\s*\)"), ""),
+    (re.compile(r"--manual\b"), "manuel giriş"),
+    (re.compile(r"\bexisting_licenses\b"), "mevcut lisanslar"),
+    (re.compile(r"\s*\(?\bdata/[\w.<>\-]+\.csv\)?"), ""),
+    (re.compile(r"\bdata/[\w.<>\-]+\.csv\b"), "referans veri dosyası"),
+]
+
+
+def _user_text(s: str) -> str:
+    for pat, rep in _TOOL_TEXT:
+        s = pat.sub(rep, s)
+    ids = {c.id for c in CHECKS}                                    # check ID (yalnız bilinenler: author / block adları silinmez)
+    s = re.sub(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b", lambda m: "" if m.group(0) in ids else m.group(0), s)
+    return re.sub(r"\s{2,}", " ", s).replace(" .", ".").replace(" ;", ";").strip()
+
+
+_MERGED = (("Know-how protection", "Know-how protection",
+            "Know-how protected block'lar upgrade'i tek başına engellemez; içerikleri incelenemez. Değişen library block'larını "
+            "çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste."),
+           ("AS-AS haberleşme", "AS-AS haberleşme",
+            "AS-AS haberleşme block'larının karşı tarafını (AS / multiproject / 3rd party) NetPro'dan kontrol et."))
+
+
+def _merge_confirm(an: Analysis, items: list[ConfirmItem]) -> list[ConfirmItem]:
+    """AS başına tekrarlanan maddeleri tek maddeye indirger (AS'ler listelenir); tek OS projesinde (single station)
+    uygulanamayan ENG ↔ SRV1 'kontrol edilemedi' maddelerini düşürür."""
+    from .checks import _os_pool
+    from .licenses import lic_role
+    pool = _os_pool(an)
+    single_only = len(pool) == 1 and lic_role(pool[0]) == "single"
+    out: list[ConfirmItem] = []
+    slots: dict[str, int] = {}
+    scopes: dict[str, list[str]] = defaultdict(list)
+    for it in items:
+        if single_only and it.where in ("CONS_ES_SERVER", "WINCC_DIFF") and it.topic.startswith("Kontrol edilemedi"):
+            continue
+        key = next((k for k, pre, _ in _MERGED if it.topic.startswith(pre) and " · " in it.topic), None)
+        if key is None:
+            out.append(it)
+            continue
+        scopes[key].append(it.topic.split(" · ", 1)[1])
+        if key not in slots:
+            slots[key] = len(out)
+            out.append(it)
+    for key, pre, action in _MERGED:
+        if key in slots:
+            names = sorted(dict.fromkeys(scopes[key]), key=_natkey)
+            out[slots[key]] = ConfirmItem(pre, f"{action} AS: {_fmt_list(names, 12)}.", out[slots[key]].where)
     return out
 
 
@@ -597,9 +653,14 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
                                                    "library update zorunlu [1, Bölüm 9.10.4]."])
     if "BLK_CUSTOM" in by_id:
         n = len({f.scope for f in by_id["BLK_CUSTOM"]})
-        n_all = len([b for b in an.block_folders if b.counts])
+        n_all = len([b for b in an.as_folders if b.counts])
         who = "Tüm AS'lerde" if n == n_all and n > 1 else f"{n} AS'te"
-        rows.append(["Custom block'lar", STATUS_ATTN, f"{who} integratör block'ları var. Kullanıldıkları CFC'ler kontrol edilmeli."])
+        from .parsers.subblk import CAT_CUSTOM
+        scoped = {f.scope for f in by_id["BLK_CUSTOM"]}
+        has_integ = any(c.category == CAT_CUSTOM for b in an.as_folders if b.as_label in scoped for c in b.custom_blocks)
+        what = "integratör block'ları" if has_integ else "tanınmayan author'lu block'lar"     # integratör author'u yoksa "integratör" denmez
+        rows.append(["Custom block'lar", STATUS_ATTN, f"{who} {what} var"
+                     + ("" if has_integ else " (sahibi teyit listesinde)") + ". Kullanıldıkları CFC'ler kontrol edilmeli."])
     pairs = [d for d in an.os_diffs if d.kind == "os_pair"]
     if pairs or an.export_diffs:
         names = sorted({f"{d.a_label}/{d.b_label}" for d in pairs} | {f"{d.a}/{d.b}" for d in an.export_diffs})
@@ -707,9 +768,14 @@ def cpu_label(cpus) -> list[str]:
     return [f"{v} × {k} (H)" if v > 1 else k for k, v in cnt.items()]
 
 
-def _link_rows(links) -> list[list[str]]:
+def _link_rows(links, an: Analysis | None = None) -> list[list[str]]:
     """S7 program ↔ CPU ↔ station satırları; aynı station + aynı program (H-system'de iki CPU) tek satırda birleşir:
-    CPU = '2 × <CPU> (H)'."""
+    CPU = '2 × <CPU> (H)'. ``an`` verilirse CPU sütunu station'ın CPU modeli (HW Config'teki CPU tipi), HW nesne adı değil
+    (nesne adı 'CPU 417-4H-BL' gerçek model 417-5H olabilir)."""
+    by_station = {}
+    for s in (unique_stations(an) if an is not None else []):
+        if s.cpus:
+            by_station.setdefault((s.name or "").strip().casefold(), s)
     groups: dict[tuple, list] = {}
     for lk in links:
         groups.setdefault((lk.station_name or f"#{id(lk)}", lk.program_name or str(lk.program_id)), []).append(lk)
@@ -718,6 +784,9 @@ def _link_rows(links) -> list[list[str]]:
         first = lks[0]
         cnt = Counter(lk.cpu_name or "-" for lk in lks)
         cpu = ", ".join(f"{n} × {k} (H)" if n > 1 else k for k, n in cnt.items())
+        st = by_station.get((first.station_name or "").strip().casefold())
+        if st is not None:
+            cpu = ", ".join(cpu_label(st.cpus)) or cpu
         rows.append([prog, next((lk.block_folder for lk in lks if lk.block_folder), None) or "-", cpu,
                      f"{first.station_name} ({first.station_type})" if first.station_name else "-",
                      next((lk.symbol_table for lk in lks if lk.symbol_table), None) or "-"])
@@ -802,9 +871,12 @@ def _os_rows(an: Analysis) -> list[list[str]]:
                 continue
             srv_pcs = pcev["master"] + pcev["standby"]
             red = standby or pcev["standby"]
+            multi = len(servers) > 1            # birden çok server projesi: PC listesi her satırda tekrarlanmaz, bir kez yazılır
             parts.append(("Redundant OS server" if red else "OS server") + f" ({s.info.name}"
                          + (f" + {', '.join(x.info.name for x in standby)}" if standby else "")
-                         + (f"; PC: {' + '.join(srv_pcs)}" if srv_pcs else "") + ")")
+                         + (f"; PC: {' + '.join(srv_pcs)}" if srv_pcs and not multi else "") + ")")
+            if multi and s is servers[-1] and srv_pcs:
+                parts.append(f"server PC'leri: {' + '.join(srv_pcs)}")
         if clients:
             groups = len(an.client_groups)
             parts.append(f"{len(clients)} OS client projesi" + (f" ({groups} içerik grubu)" if groups > 1 else
@@ -960,7 +1032,7 @@ def manual_items(an: Analysis) -> list[list[str]]:
         ["AS RT PO (PCS 7 License Information)", m.as_rt_po or (licenses.clean_source(bk["as_rt_po"]["text"]) if "as_rt_po" in bk else "eksik")],
         ["OS PO", m.os_po or (licenses.clean_source(bk["os_po"]["text"]) if "os_po" in bk else "eksik")],
         ["Archive tag", m.archive_tags or "eksik"],
-        ["Mevcut lisanslar (existing_licenses: kalem, adet, sürüm)", _existing_summary(an)],
+        ["Mevcut lisanslar (kalem, adet, sürüm)", _existing_summary(an)],
         ["Tesisteki lisans key'leri (ALM)", m.license_keys or (f"ALM export'u backup'ta ({len(alm)} kayıt)" if alm else "eksik")],
         ["PC station listesi (wincproj karşılaştırması)", ", ".join(m.pc_stations) if m.pc_stations else "eksik"],
         ["Compile OS wizard ekranları (area→OS ataması, SFC visualization işareti)", "eksik (backup'tan okunamıyor)"],
@@ -997,7 +1069,7 @@ def as_kind(b) -> str:
 
 def _software_rows(an: Analysis, full: bool = True) -> list[list[str]]:
     rows = []
-    for b in sorted((b for b in an.block_folders if b.counts), key=lambda b: _natkey(b.as_label)):
+    for b in sorted((b for b in an.as_folders if b.counts), key=lambda b: _natkey(b.as_label)):   # library projesi AS değil
         kind = as_kind(b)
         if kind == "boş":                        # boş AS: satır yok
             continue
@@ -1090,7 +1162,7 @@ def architecture_items(an: Analysis) -> list[str]:
             st_txt += f" (client rolü teyit listesinde: {_fmt_list(noted, 3)})"
         items.append(f"**İstasyonlar:** {st_txt}.")             # envanter 'Mevcut durum' ile aynı satır
     from . import netpro_view
-    subnets = sum(len(getattr(s, "subnets", []) or []) for _, s in netpro_view._structures(getattr(an, "net_structure", None)))
+    subnets = sum(r[2] for r in netpro_view.structure_rows(getattr(an, "net_structure", None)))   # Ağ yapısı tablosu ile aynı kaynak
     if subnets:
         items.append(f"**Ağ:** {subnets} subnet.")
     rs = getattr(an, "required_setups", None) or []
@@ -1166,18 +1238,12 @@ def offer_rows(an: Analysis) -> tuple[list[list[str]], list[list[str]]] | None:
     oi = offer_inputs(an)
     if oi is None:
         return None
-    rows, ids, hw = [], [], []
+    rows, ids = [], []
     for p in oi.items:
-        if p.kind == "HW değişimi" and not p.mlfb:          # halefsiz modüller tek satır: liste 'Hardware uyumluluk'ta
-            hw.append(p)
+        if p.kind == "HW değişimi" and not p.mlfb:          # halefsiz donanım lisans tablosuna girmez (farklı birim): 'Hardware uyumluluk'ta
             continue
         rows.append([p.item_group or "-", p.mlfb or "-", str(p.qty) if p.qty is not None else "-", p.desc])
         ids.append(list(p.finding_ids))
-    if hw:
-        qty = "-" if any(p.qty is None for p in hw) else str(sum(p.qty for p in hw))
-        rows.append([hw[0].item_group or "-", "-", qty, f"{len(hw)} modül tipi için halef belirlenemedi (liste: Hardware "
-                                                        "uyumluluk, Excel 'HW_Moduller')"])
-        ids.append(sorted({f for p in hw for f in p.finding_ids}))
     return rows, ids
 
 
@@ -1517,10 +1583,11 @@ def _appendix(an: Analysis, doc: list) -> None:
     sure_links = [lk for lk in (an.blockmap.links if an.blockmap is not None else []) if lk.confidence == "KANIT"]
     if sure_links:
         doc.append(Heading(2, "S7 program ↔ CPU ↔ station"))
-        doc.append(Table(["S7 program", "Block klasörü", "CPU", "Station", "Symbol table"], _link_rows(sure_links)))
+        doc.append(Table(["S7 program", "Block klasörü", "CPU", "Station", "Symbol table"], _link_rows(sure_links, an)))
     doc.append(Heading(2, "Block klasörleri"))
     rows, empty = [], []
-    for b in an.block_folders:
+    lib_projects = [b for b in an.block_folders if b.info.is_library and b.counts]
+    for b in an.as_folders:
         if b.info.is_empty and not b.error:
             empty.append(b.info.path)
             continue
@@ -1535,8 +1602,11 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Table(["AS", "FB/FC/DB/OB", "İçerik", "Klasör"], rows))
     if empty:
         doc.append(Para(f"Boş block klasörü (kullanılmayan program, normal): {len(empty)} — {_fmt_list(empty, 4)}"))
+    if lib_projects:
+        doc.append(Note("Library projesi (AS değil; custom / instance toplamlarına girmez): "
+                        + _fmt_list([b.info.path for b in lib_projects], 4) + "."))
     lib_rows, cust_rows, n_cust, extra = [], [], 0, []
-    for b in an.block_folders:
+    for b in an.as_folders:            # library projesi (.s7l) custom toplamlarına / AS tablolarına girmez (tek tanım)
         if not b.counts:
             continue
         for lib, c in b.libraries.items():
@@ -1602,9 +1672,7 @@ def _appendix(an: Analysis, doc: list) -> None:
     items += [f"Uyarı: {_first_sentence(w, 40)}" for w in warns[:FULL_LIST_MAX]]
     if len(warns) > FULL_LIST_MAX:
         items.append(_more(len(warns) - FULL_LIST_MAX, "Acik_Konular_Kaynak", "uyarı") + " (log.txt)")
-    if len(warns) < len(an.warnings):
-        items.append(f"{len(an.warnings) - len(warns)} okuma uyarısı unknown.log'da.")
-    doc.append(Bullets(items))
+    doc.append(Bullets(items))                  # unknown.log'daki okuma uyarıları sayaç olarak yazılmaz (Ek D / Excel 'Analiz_Edilemeyenler')
 
     from .readiness import findings_rows
     doc.append(Heading(1, "Ek C: Bulgular (kaynak)", fold=True))

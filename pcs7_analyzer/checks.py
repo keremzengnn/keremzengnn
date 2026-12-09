@@ -513,12 +513,34 @@ STD_LIB_NAMES = {"MOT_SPED", "MOT_REV", "MOTOR", "VAL_MOT", "VALVE", "CTRL_PID",
                  "DIG_MON"}
 
 
+def std_lib_name_hits(b) -> list[str]:
+    """Eski Standard Library block isimleri (isim bazlı; LIB_STD_LIB + proje sınıfı tek tanım). Author tabanlı: author'u olan
+    FB yalnız SIMATIC* ise sayılır; PCS 7 Library V7.1 / V6.x (TECHN71, BASIS71 …), APL, integratör vb. author'lu block'lar
+    std-lib sayılmaz (V7.1 bulgusuyla çift sayım olmasın). Author'u olmayan / FB olmayan (FC) isim sayılır."""
+    names = ({x.split(" ", 1)[-1].rsplit(" (", 1)[0] for x in b.unused_library_fbs}      # "FB12 MOTOR (AUTHOR)"
+             | {x.name for x in b.custom_blocks} | set(b.block_names))
+    by_name_author = {}
+    for nr, (nm, _lib, author) in (getattr(b, "fb_library", None) or {}).items():
+        if nm:
+            by_name_author[nm.upper()] = (author or "").strip()
+    for cb in b.custom_blocks:
+        if cb.name and (getattr(cb, "author", "") or "").strip():
+            by_name_author[cb.name.upper()] = cb.author.strip()
+    out = []
+    for n in names:
+        if n.upper() not in STD_LIB_NAMES:
+            continue
+        author = by_name_author.get(n.upper(), "")
+        if author and not author.upper().startswith("SIMATIC"):
+            continue
+        out.append(n)
+    return sorted(out)
+
+
 def lib_std(c, an):
     out = []
     for b in an.as_folders:
-        names = sorted({x.split(" ", 1)[-1] for x in b.unused_library_fbs} | {x.name for x in b.custom_blocks}
-                       | set(b.block_names))
-        hits = sorted(n for n in names if n.upper() in STD_LIB_NAMES)
+        hits = std_lib_name_hits(b)
         if hits:
             out.append(_f(c, f"{b.as_label}: eski PCS 7 Library (standard block) isimleri: {_short(hits, 8)}. "
                              "Devam edilecekse ES'e Library V7.1 SP3 Upd4, ES ve tüm OS'lara Faceplates V7.1 SP3 Upd1 "
@@ -1094,7 +1116,10 @@ def blk_pa_cpu(c, an):
 
 def lib_apl_multi_as(c, an):
     v8 = {v: a for v, a in _lib_versions(an, "APL").items() if v.startswith("V8")}
-    n_as = len([b for b in an.as_folders if b.counts])
+    # gerçek AS sayısı = (proje, ad) başına tek CPU'lu station; yoksa proses block klasörü sayısı (dolu klasör != AS)
+    n_as = len({((s.project or "-").lower(), (s.name or "").strip().lower()) for s in an.stations if s.cpus})
+    if not n_as:
+        n_as = len([b for b in an.as_folders if b.counts and getattr(b, "as_kind", "proses") == "proses"])
     if not v8 or n_as < 2 or not an.os_projects:
         return []
     return [_f(c, f"APL V8.x block'lı AS: {_short(sorted({x for a in v8.values() for x in a}))}; projede {n_as} AS ve "
@@ -1151,7 +1176,8 @@ def os_limits(c, an):
     out = []
     sure = not any(o.role_note for o in pool)           # rol proje adından kesinleşmediyse güven düşük
     conf = Confidence.HIGH if sure else Confidence.LOW
-    n_srv = sum(1 for o in pool if o.role == "server")
+    from .licenses import lic_role
+    n_srv = sum(1 for o in pool if lic_role(o) == "server")       # single station (ProjectType=1) server limitine sayılmaz
     if n_srv > LIM_SERVERS:
         out.append(_f(c, f"{n_srv} OS server (çift = 1): projede en fazla {LIM_SERVERS} server / server çifti "
                          "(OS, BATCH, Route Control, archive server toplamı) olabilir.", [], conf,
@@ -1161,9 +1187,10 @@ def os_limits(c, an):
         out.append(_f(c, f"{n_cli} OS client: multi-client işletmede en fazla {LIM_OS_CLIENTS} OS client olabilir.", [], conf,
                       confirm="" if sure else "OS client sayısını (proje adından çıkarılan roller) müşteriden teyit et."))
     for o, n in _os_po_rows(an):
-        lim = LIM_PO_SINGLE if o.role == "single" else LIM_PO_SERVER if o.role in ("server", "standby") else 0
+        is_single = lic_role(o) == "single"
+        lim = LIM_PO_SINGLE if is_single else LIM_PO_SERVER if o.role in ("server", "standby") else 0
         if lim and n > lim:
-            kind = "OS single station" if o.role == "single" else "OS server"
+            kind = "OS single station" if is_single else "OS server"
             out.append(_f(c, f"{o.info.name}: OS PO {fmt_num(n)}; {kind} başına en fazla {fmt_num(lim)} PO.",
                           [o.info.path], conf, scope=o.info.name,
                           confirm="" if not o.role_note else f"{o.info.name}: OS rolünü (server / single) müşteriden teyit et."))
@@ -1290,7 +1317,7 @@ def as_min_po_memory(c, an):
     return [_f(c, f"CPU load memory (code / data MB) backup'tan okunamıyor ({_short(cpus, 3)}). Dikkate alınacak minimum PO "
                   "belleğe göre 90 (1 + 1 MB) ile 1.626 (16 + 16 MB) arasındadır.", [FAQ_PO], Confidence.LOW,
                confirm=f"{_short(cpus, 3)}: CPU'nun code / data belleğini (MB) HW Config'ten al; minimum PO'yu "
-                       "FAQ 38855207 tablosundan (data/min_po_by_memory.csv) bul ve AS RT PO ile karşılaştır.")]
+                       "FAQ 38855207 tablosundan bul ve AS RT PO ile karşılaştır.")]
 
 
 def wincc_script_risk(c, an):
