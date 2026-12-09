@@ -99,6 +99,8 @@ _AUTHOR_PATTERNS = [
     (re.compile(r"^ES_SFC\w*$", re.I), "SFC system"),
     (re.compile(r"^(COMM71|BASIS7\w*|CHN71|TECHN7\d)\w*$", re.I), "PCS 7 Library V7.1"),   # TECHN71: DIG_MON, RATIO_P …
     (re.compile(r"^RED_IO\d{2}$", re.I), "Redundant IO library"),     # RED_IN / RED_OUT / RED_DIAG / RED_STAT (Siemens)
+    (re.compile(r"^(BASIS|TECHN|CHN|COMM|DRIVER)6\d$", re.I), "PCS 7 Library V6.x"),   # eski PCS 7 Library (Siemens)
+    (re.compile(r"^DRVPCS7\w*$", re.I), "Drive ES PCS 7 library"),       # SINAMICS / MICROMASTER block'ları (Siemens add-on)
     (re.compile(r"^F_SAFE\w*$", re.I), "S7 F Systems Failsafe Blocks"),
     (re.compile(r"^SIMATIC\w*$", re.I), "SIMATIC system / Standard Library"),
     (re.compile(r"^SIEMENS\w*$", re.I), "Siemens add-on (ör. Modbus TCP)"),
@@ -161,7 +163,7 @@ CAT_HEADERLESS = "Header'sız"
 CUSTOM_LIKE = (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR, CAT_HEADERLESS)
 
 _STD_LIBS = {"APL", "Basis Library", "PCS 7 Industry Library", "CFC ELEMENTA", "CFC generated",
-             "SIMATIC system / Standard Library", "Redundant IO library"}
+             "SIMATIC system / Standard Library", "Redundant IO library", "PCS 7 Library V6.x", "Drive ES PCS 7 library"}
 
 
 def block_category(header, protected: bool, symbol: str = "") -> str | None:

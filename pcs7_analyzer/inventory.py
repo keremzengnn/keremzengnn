@@ -1281,7 +1281,33 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
             if fam:
                 inv.add_confirm("PCS 7 versiyonu", f"WinCC build {b} için PCS 7 sürümü doğrulanmadı ({len(os_list)} OS "
                                 "projesi): kurulu PCS 7 sürümünü ES'te (SIMATIC Manager > Help > About) teyit edin", wincc_src)
-    if fams:
+    # PCS 7 sürümü (analyze._versions ile aynı öncelik): AS library author'ı (APL, yoksa Basis) > STEP 7 > WinCC.
+    # WinCC Update Collection / ayrı yükseltme WinCC sürümünü PCS 7'den farklı gösterebilir.
+    from .analyze import author_version_confirmed
+    lib_fam: dict = {"APL": Counter(), "Basis Library": Counter()}
+    for info, bf in inv.block_data:
+        if info.project in stale:
+            continue
+        for lib, cnt in library_summary(bf).items():
+            if lib in lib_fam:
+                for author, n in cnt.items():
+                    v = author_version_confirmed(author)
+                    if v:
+                        lib_fam[lib][v] += n
+    lib_pick = next(((lib, c.most_common(1)[0][0]) for lib, c in lib_fam.items() if c), None)
+    s7_fams = [re.search(r"PCS 7 (V[\d.]+) ailesi", k).group(1) for k in s7 if "ailesi" in k]
+    wincc_fams = {f for f, _ in fams} | {f for b in builds for f in [wincc_family(b)[1]] if f and not b.endswith(".00.00")}
+    if lib_pick:
+        val = f"{lib_pick[1]} (AS'teki {lib_pick[0]} sürümünden)"
+        other = sorted((wincc_fams | set(s7_fams)) - {lib_pick[1]})
+        if other:
+            val += f"; WinCC / STEP 7 {', '.join(other)} gösteriyor"
+            inv.add_confirm("PCS 7 versiyonu", f"Library {lib_pick[1]}, WinCC / STEP 7 {', '.join(other)} gösteriyor: kurulu PCS 7 "
+                            "sürümünü ES'te (SIMATIC Manager > Help > About / Installed Software) teyit edin", wincc_src or "-")
+        rows.append(["Yazılım", "PCS 7", val])
+    elif s7_fams:
+        rows.append(["Yazılım", "PCS 7", s7_fams[0] + " (STEP 7 sürümünden)"])
+    elif fams:
         val = fams[0][0]
         if len({f for f, _ in fams}) > 1:
             val += " — farklı WinCC build'leri var: " + ", ".join(sorted({f for f, _ in fams}))

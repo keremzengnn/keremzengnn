@@ -151,6 +151,10 @@ def _markers(rel: str) -> list[str]:
     return out
 
 
+# WinCC .mcp OLE compound (D0 CF 11 E0); bu imzalı .mcp dosyaları başka uygulamaların veritabanı (gerçek projede görüldü)
+_NOT_WINCC_MCP = (b"\x00\x01\x00\x00Standard Jet", b"SQLite format 3\x00")
+
+
 def pick_wincc_build(raw: bytes) -> tuple[str, list[str]]:
     """
     .mcp'deki versiyon dizilerinden WinCC build'i seçer. Gerçek projede (2026-10) .mcp'de 'V08.00.00.00' (format
@@ -304,6 +308,8 @@ def discover_source(src: Source) -> DiscoveryResult:
         files = [e for e in src.entries if e.rel.startswith(pre)]
         mcp = next(f for f in sorted(by_dir[d], key=lambda x: x.name) if f.name.lower().endswith(".mcp"))
         raw = whole(mcp.rel) if mcp.size < 50_000_000 else b""
+        if raw.startswith(_NOT_WINCC_MCP):
+            continue           # .mcp uzantılı Access (Jet) / SQLite veritabanı (ör. proje 'u7' klasörü): WinCC projesi değil
         build, cands = pick_wincc_build(raw)
         s = _summarize_os(files, d)
         res.os_projects.append(OsProjectInfo(

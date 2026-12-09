@@ -582,6 +582,12 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
                      f"{twins[0].name} station'ının .s7h kaydının kopyası: ayrı station sayılmadı")
                 built.remove(st)
     for st in built:
+        fw_n = Counter()
+        for (order, fw), n in st.inventory.items():
+            if fw:
+                fw_n[order] += n
+        for key in [k for k, n in st.inventory.items() if not k[1] and n and fw_n.get(k[0]) == n]:
+            del st.inventory[key]    # aynı cihazın FW'siz + FW'li kaydı (aynı adet): FW'li tek kayıt (hw_view ile aynı kural)
         for (order, fw), n in st.inventory.items():
             if _CPU.match(order):
                 st.cpus += [(order, fw, "")] * n

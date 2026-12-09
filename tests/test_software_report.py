@@ -85,7 +85,7 @@ def test_low_confidence_family_not_written_as_fact(tmp_path):
     an = analyze(_bk(tmp_path))
     an.pcs7_family, an.pcs7_family_confidence = "V8.1", "low"
     ver = next(x for x in _version_bullets(an) if x.startswith("**Versiyon:**"))
-    assert "PCS 7 sürümü belirlenemedi" in ver and "PCS 7 V8.1" not in ver
+    assert "PCS 7 V8.1 (AS library sürümünden; kurulu sürüm teyit listesinde)" in ver   # başlıkla aynı sürüm, kaynağıyla
     acts = [i.action for i in confirm_collect(an) if i.topic == "PCS 7 sürümü"]
     assert acts and "Installed Software export'undan teyit et" in acts[0]
     an.pcs7_family, an.pcs7_family_confidence = "V8.1", "high"

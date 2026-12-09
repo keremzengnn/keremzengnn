@@ -61,7 +61,7 @@ def test_summary_from_files_only(tmp_path):
         "os_projects": [{"role": "server"}, {"role": "client"}], "block_folders": [{"custom_blocks": [{}, {}]}],
         "discovery": {"n_files": 10, "total_bytes": 2048}}), encoding="utf-8")
     lines = index_page.summary_lines(tmp_path)
-    assert lines == ["PCS 7 versiyonu: tespit edilemedi (proje dosyalarından)",       # kesin değil -> gösterilmez
+    assert lines == ["PCS 7 versiyonu: V9.0 (teyit edilecek) (proje dosyalarından)",  # tek kaynak: teyit notuyla
                      "AS: 1 station — CPU 410-5H V8.2", "OS projeleri: 2 (server 1, client 1)",
                      "Custom block: 2 (1 block klasörü)", "Bulgular: BLOCKER 1 · RİSK 2 · BİLGİ 0 · VERİ YOK 0"]
     p = index_page.write_index(tmp_path, "X.zip")

@@ -581,7 +581,7 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
             feats = [x for x in (b.features if b else []) if x not in ("APL", "Basis", "ELEMENTA", "F-System",
                                                                          "Logic Matrix", "SFC")]
             parts = (["En büyük AS."] if "AS_SIZE" in ids else [])
-            if b and "SFC" in b.features:     # AS'e ait sayı (SFC instance); OS'teki chart sayısı tüm OS için tek, satır satır yinelenmez
+            if b and "SFC" in b.features and b.fb_instances.get(300, 0):   # AS'e ait sayı; OS chart sayısı yinelenmez
                 parts.append(f"SFC: {b.fb_instances.get(300, 0)} SFC instance (FB300).")
             lm = an.lm_status.get(asl)
             if lm:
@@ -639,7 +639,8 @@ def _version_bullets(an: Analysis) -> list[str]:
     items = []
     # Tüm çıktılarda aynı kaynak: an.pcs7_family + güven. Doğrulanmamış sürüm kesin yazılmaz (teyit listesinde).
     sure = fam and an.pcs7_family_confidence == Confidence.HIGH.value
-    head = f"PCS 7 {fam}" if sure else "PCS 7 sürümü belirlenemedi"
+    head = (f"PCS 7 {fam}" if sure else f"PCS 7 {fam} (AS library sürümünden; kurulu sürüm teyit listesinde)"
+            if fam else "PCS 7 sürümü belirlenemedi")
     items.append(f"**Versiyon:** {head}" + (f" ({inner})" if inner else "") + "."
                  + (f" Block klasörlerindeki library'ler: {lib_txt}." if lib_txt else ""))
     kurulu = [v for v in an.versions if v.item.endswith("(kurulu)")]
@@ -799,12 +800,16 @@ def _os_rows(an: Analysis) -> list[list[str]]:
                 parts.append(f"OS single station ({s.info.name}" + (f"; {len(pcs)} OS PC: {_fmt_list(pcs, 4)}, "
                              "aynı proje WinCC Appl. Ref. ile)" if len(pcs) > 1 else ")"))
                 continue
-            parts.append(("Redundant OS server" if standby else "OS server") + f" ({s.info.name}"
-                         + (f" + {', '.join(x.info.name for x in standby)})" if standby else ")"))
+            srv_pcs = pcev["master"] + pcev["standby"]
+            red = standby or pcev["standby"]
+            parts.append(("Redundant OS server" if red else "OS server") + f" ({s.info.name}"
+                         + (f" + {', '.join(x.info.name for x in standby)}" if standby else "")
+                         + (f"; PC: {' + '.join(srv_pcs)}" if srv_pcs else "") + ")")
         if clients:
             groups = len(an.client_groups)
-            parts.append(f"{len(clients)} OS client" + (f" ({groups} içerik grubu)" if groups > 1 else
-                         f" ({_fmt_list([o.info.name for o in clients], 4)})" if not es_any else ""))
+            parts.append(f"{len(clients)} OS client projesi" + (f" ({groups} içerik grubu)" if groups > 1 else
+                         f" ({_fmt_list([o.info.name for o in clients], 4)})" if not es_any else "")
+                         + (f", {len(pcev['client'])} client PC ({_fmt_list(pcev['client'], 4)})" if pcev["client"] else ""))
         if eng:
             parts.append(", ".join(f"{o.info.name} (ES + tam OS)" for o in eng))
         elif es_any:

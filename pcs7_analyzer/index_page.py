@@ -122,8 +122,10 @@ def summary_lines(out_dir: Path) -> list[str]:
     # 1) PCS 7 versiyonu
     ver = ""
     if isinstance(rep, dict) and rep.get("pcs7_family") and rep.get("pcs7_family_confidence") == "high":
-        ver = str(rep["pcs7_family"])          # kesin değilse gösterilmez (teyit sayısına girer)
-    ver = ver or _state_value(inv, "Yazılım", "PCS 7")
+        ver = str(rep["pcs7_family"])
+    ver = ver or _state_value(inv, "Yazılım", "PCS 7")          # envanter: library / STEP 7 / WinCC kaynağıyla
+    if not ver and isinstance(rep, dict) and rep.get("pcs7_family"):
+        ver = f"{rep['pcs7_family']} (teyit edilecek)"
     if ver == "tespit edilemedi":
         ver = ""
     if ver or rep or inv:

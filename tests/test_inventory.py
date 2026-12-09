@@ -30,7 +30,7 @@ def test_sheets(inv_out):
 def test_current_state(inv_out):
     inv, _ = inv_out
     rows = {(r[0], r[1]): r[2] for r in inv.sheet("Mevcut durum").rows}
-    assert rows[("Yazılım", "PCS 7")] == "V8.1"
+    assert rows[("Yazılım", "PCS 7")] == "V8.1 (AS'teki APL sürümünden)"     # library > STEP 7 > WinCC
     assert ("Yazılım", "STEP 7") not in rows                    # STEP 7 satırı yok (yalnız PCS 7 / WinCC)
     # eski kopya (ESKI_BACKUP) özete katılmaz: APL sayıları çift sayılmaz
     # 3 haneli author (AdvLb100): sürüm doğrulanmadığı için ham kod gösterilir, teyit listesine girer

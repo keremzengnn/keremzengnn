@@ -228,6 +228,10 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
   sürüm yazıları (yeni kaynak bulmak için; tam backup'ta anlamlı).
 - ES_SFC (SFC system) block'ları özel değil. HW model adı: Released listesi > HW Config adı (HOBJECT1.NAME / katalog) > MLFB ailesi
   (SCALANCE X, SFP, CFU PA eklendi). Aynı MLFB'nin FW'siz + FW'li aynı adetli satırı tek satır.
+- Siemens author'ları (custom değil): `BASIS60/TECHN60/CHN60/COMM60` = PCS 7 Library V6.x, `DRVPCS7` = Drive ES PCS 7 library.
+- `.mcp` uzantılı Access (Jet) / SQLite dosyası (STEP 7 projesinin 'u7' klasörü) WinCC projesi değil (`discovery._NOT_WINCC_MCP`).
+- Sürüm düşük güvenle de gösterilir: "PCS 7 V9.0 (AS library sürümünden; kurulu sürüm teyit listesinde)"; envanter aynı öncelikle.
+  .s7h envanterinde de aynı MLFB'nin FW'siz + FW'li aynı adetli kaydı tek. OS yapısı satırı server / client PC'lerini yazar.
 - `fark` alt komutu (`outdiff.py`): iki çıktı klasörü / zip'i -> `cikti_farki.md/.json` (Mevcut durum, Station, OS, Block klasörü,
   Bulgu, Teklif, QA). Analizde `--compare-to <önceki çıktı>` revizyon.md'ye ek olarak cikti_farki.md de yazar.
 
