@@ -57,6 +57,7 @@ class Inventory:
     warnings: list[str] = field(default_factory=list)
     diagnostics: str = ""
     block_data: list = field(default_factory=list)      # [(BlockFolderInfo, BlockFolder)] -> Mevcut durum
+    ob_only_n: int = 0                                   # listelenmeyen H yedek CPU programı (küçük, FB / FC yok) sayısı
     blockmap_diag: str = ""                              # blockmap_tanisi.txt (isimler maskeli)
     folder_as: dict = field(default_factory=dict)        # {block klasörü rel: "AS02 (S7 program P, CPU 414-5H, S7-400H, rack/slot 0/3; ÇIKARIM)"}
     special_blocks: list = field(default_factory=list)   # 'Bloklar' satırları (Kategori = sütun 2)
@@ -290,9 +291,10 @@ def _hardware(inv: Inventory) -> None:
 def _scan_stations(inv: Inventory, stale: set) -> dict:
     """{station adı (proje adı): {(tür, mlfb, model, fw): adet | None}} — yalnız .s7h taraması (aksesuar yazılmaz).
     Ağaçtan / export'tan gelmeyen projeler (ör. S7-300 station, ağaç reddedildi); adet güvenilmezse None."""
+    from . import hw_view
     out: dict = {}
     for proj, items in _scan_by_project(inv, stale).items():
-        its = {(k, m, _model(m), fw): v[0] for (k, m, fw), v in items.items() if v[2] == SRC_S7H and k != "Aksesuar"}
+        its = {(k, m, hw_view.model_of(m), fw): v[0] for (k, m, fw), v in items.items() if v[2] == SRC_S7H and k != "Aksesuar"}
         if its:
             out[Path(proj).name or proj or "-"] = its
     return out
@@ -313,11 +315,18 @@ def _scan_by_project(inv: Inventory, stale: set) -> dict:
     for p, methods in sorted(by.items()):
         method = SRC_S7H if methods.get(SRC_S7H) else SRC_DBF
         items = {}
+        # S7-400 CPU'lu dosya: tekrar eden kayıt H çifti mi kayıt tekrarı mı ayrışmaz; S7-300 / CPU'suz dosyada tekrar = adet
+        s7400 = {r for (k, m, _fw), occ in methods.get(method, {}).items() if k == "CPU" and m.startswith("6ES7 4") for r, _ in occ}
         for key, occ in methods.get(method, {}).items():
             if method == SRC_DBF:
                 n = None
             elif key[0] in ("CPU", "CP"):
-                n = len({r for r, _ in occ}) if all(c == 1 for _, c in occ) else None
+                if all(c == 1 for _, c in occ):
+                    n = len({r for r, _ in occ})
+                elif key[0] == "CP" and not any(r in s7400 for r, _ in occ):
+                    n = sum(c for _, c in occ)
+                else:
+                    n = None
             else:
                 n = sum(c for _, c in occ)
             items[key] = (n, occ[0][0], method)
@@ -363,6 +372,38 @@ def _link_label(lk) -> str:
 def _verified(lk) -> bool:
     """Block klasörü ↔ AS bağlantısı bağımsız çapraz kontrolle doğrulandı mı (blockmap KANIT)."""
     return lk is not None and lk.confidence == "KANIT"
+
+
+def _is_h_spare_program(info, bf, d: DiscoveryResult, bm) -> bool:
+    """H station yedek CPU'sunun küçük S7 programı: analyze._block_folder_kind 'boş' kuralı (<= 10 kayıt, FB / FC yok) ve AYNI
+    station'ın dolu bir programı var (blockmap station ID). Station bilgisi yoksa: projede tek dolu program varsa."""
+    from .analyze import EMPTY_MAX_RECORDS
+    n_rec = info.n_records if info.n_records is not None else bf.n_records
+    if n_rec > EMPTY_MAX_RECORDS or (bf.counts.get("FB", 0) or 0) + (bf.counts.get("FC", 0) or 0):
+        return False
+    others = [o for o in d.block_folders
+              if o.project == info.project and o.path != info.path and not o.is_empty and o.n_records > EMPTY_MAX_RECORDS]
+    if not others:
+        return False
+    me = bm.for_folder(info.path)
+    if me is not None and me.station_id is not None:
+        for o in others:
+            lk = bm.for_folder(o.path)
+            if lk is not None and lk.station_id == me.station_id:
+                return True
+        return False
+    return len(others) == 1
+
+
+def _is_spare_link(lk, bm, by_path: dict) -> bool:
+    """Teyit gerektirmeyen link: küçük / boş program (<= EMPTY_MAX_RECORDS kayıt) ya da aynı station'ın doğrulanmış
+    (KANIT) başka bir programı var (H yedek CPU programı). Zincir zaten KANIT'lı station için ayrı teyit istenmez."""
+    from .analyze import EMPTY_MAX_RECORDS
+    info = by_path.get(lk.block_folder)
+    if info is not None and info.n_records is not None and info.n_records <= EMPTY_MAX_RECORDS:
+        return True
+    return lk.station_id is not None and any(
+        o is not lk and o.project == lk.project and o.station_id == lk.station_id and _verified(o) for o in bm.links)
 
 
 def _cross_check_links(src: Source, d: DiscoveryResult, inv: Inventory, bm) -> None:
@@ -425,11 +466,13 @@ def _resolve_blockmap(src: Source, d: DiscoveryResult, inv: Inventory):
     inv.warnings += [f"S7 program ↔ AS: {u}" for u in bm.unknown]
     _cross_check_links(src, d, inv, bm)
     unverified = []
+    lib_projs = {p.rsplit("/", 1)[0] if "/" in p else "" for p in d.libraries}
+    by_path = {i.path: i for i in d.block_folders}
     for lk in bm.links:
         if lk.block_folder:
             if _verified(lk):
                 inv.folder_as[lk.block_folder] = _link_label(lk)
-            else:
+            elif lk.project not in lib_projs and not _is_spare_link(lk, bm, by_path):
                 unverified.append(lk.label)
     if unverified:
         inv.add_confirm("Block klasörü ↔ AS", f"{len(unverified)} block klasörünün hangi AS'e ait olduğu doğrulanamadı "
@@ -664,7 +707,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         as_lab = inv.folder_as.get(info.path, "-")
         lk = bm.for_folder(info.path)
         label = lk.label if _verified(lk) else info.label          # kısa etiket (station / S7 program adı)
-        if lk is None:
+        if lk is None and not info.is_library:        # library (.s7l) projesi AS değil: bağlantı sorulmaz
             no_as.append(proj)
         log(f"[{i}/{len(d.block_folders)}] {info.path} ({info.n_records} kayıt)")
         try:
@@ -676,9 +719,8 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             folders.rows.append([proj, as_lab, "", f"HATA: {e}", ""])
             folder_paths.append(info.path)
             continue
-        if set(bf.counts) <= {"OB"} and bf.n_records <= 10 and any(
-                o.project == info.project and o.path != info.path and not o.is_empty and o.n_records > 10
-                for o in d.block_folders):
+        if _is_h_spare_program(info, bf, d, bm):
+            inv.ob_only_n += 1
             ob_only.append(proj)   # H station yedek CPU'sunun yalnız OB içeren S7 programı: AS ikinci kez listelenmez
             continue
         fb_sets[info.path] = {b.number for b in bf.blocks if b.kind == "FB"}
@@ -1077,6 +1119,35 @@ def _hw_line(items: Counter, extra: list[str]) -> str:
     return head + (f"; {tail}" if tail else "") + "".join(f"; {x}" for x in extra)
 
 
+def _short_hw_name(kind: str, mlfb: str, model: str) -> str:
+    """Mevcut durum satırı için kısa ad: 'CPU 315-2 PN/DP', 'CP 342-5', 'IM 158-0AD01' (parantez açıklaması yok; Released
+    açıklaması yoksa IM adı MLFB'den)."""
+    from .mlfb_info import SRC_LIST, describe as _desc
+    if kind == "IM" and _desc(mlfb)[1] != SRC_LIST:
+        m = re.match(r"^6ES7 ?(\d{3})-(\w{5})", (mlfb or "").strip())
+        if m:
+            return f"IM {m.group(1)}-{m.group(2)}"
+    name = re.sub(r"\s*\(.*?\)\s*$", "", model or "").strip()
+    return name or mlfb
+
+
+def _scan_line(items: Counter) -> str:
+    """.s7h taramasından station satırı: 'CPU 315-2 PN/DP V3.2 · CP 342-5 ×3 · IM 158-0AD01 ×3 · 12 modül' (ham MLFB yok)."""
+    from .hw_view import merge_items
+    order = {"CPU": 0, "CP": 1, "IM": 2}
+    named: Counter = Counter()
+    modules = 0
+    for (kind, mlfb, model, fw), n in merge_items(items).items():
+        if kind in order:
+            named[(order[kind], f"{_short_hw_name(kind, mlfb, model)} {fw}".strip())] += (1 if n is None and kind == "CPU" else n or 0)
+        elif kind == "modül":
+            modules += n or 0
+    parts = [f"{t} ×{n}" if n > 1 else t for (_, t), n in sorted(named.items())]
+    if modules:
+        parts.append(f"{modules} modül")
+    return " · ".join(parts) or "CPU bulunamadı"
+
+
 def _os_detail(o, yer: str) -> str:
     mm = re.match(r"V0?(\d+)\.(\d\d)", o.wincc_build or "")
     wcc = ("" if (o.wincc_build or "").endswith(".00.00")
@@ -1332,6 +1403,8 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                 continue
             for author, n in cnt.items():
                 v = _author_ver(author, unv) or author or "-"
+                if re.search(r"V7\.1$", lib) and not re.match(r"V\d", v):
+                    v = "V7.1"               # PCS 7 Library V7.1: BASIS71 / CHN71 / TECHN71 / COMM71 hepsi aynı sürüm (tek etiket)
                 libs[lib][v][0] += n
                 libs[lib][v][1].add(lab)
         # 'Bloklar' sayfasıyla aynı kategori (subblk.block_category, symbol adıyla): header'sız F-block'lar
@@ -1387,7 +1460,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         rows.append(["Hardware", ts.name, ts.line])
     scan_sts = _scan_stations(inv, stale)
     for name, items in sorted(scan_sts.items(), key=lambda x: x[0].lower()):
-        rows.append(["Hardware", name, _hw_line(items, [])])
+        rows.append(["Hardware", name, _scan_line(items)])
     if not inv.hw_stations and not inv.hw_tree_stations and not scan_sts:   # export'u olmayan proje: ham HW dosyaları tablo yapılmaz (teyit: _hardware)
         rows.append(["Hardware", "-", "HW Config export yok"])
 
@@ -1416,7 +1489,8 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     """'Bağlantılar' sayfası (NetPro, backup'tan): station · bağlantı adı · partner · aynı proje. Bağlantı yoksa sayfa yazılmaz."""
     from . import netpro_view
     from .parsers.netpro import read_netpro
-    n = read_netpro(src, None, sorted(set(_proj_dirs(d))))
+    stale, _ = _stale_dirs(inv)                      # analizle aynı kural: eski kopyalar NetPro'ya girmez
+    n = read_netpro(src, None, sorted(set(_proj_dirs(d)) - stale))
     from .readiness import pc_station_evidence
     inv.pc_evidence = pc_station_evidence(n)
     rows = [[r[0], r[1], r[2], r[3] + (" (backup dışı)" if r[4] == "Hayır" else "")] for r in netpro_view.rows(n)]

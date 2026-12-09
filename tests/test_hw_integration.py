@@ -107,14 +107,14 @@ def test_et200m_distributed_grouping(tmp_path):
         nodes = build_hw_tree(src)
     ts = hw_view.tree_stations(nodes)[0]
     assert ts.et200m == {"ET 200M (IM 153-2)": 1} and sum(ts.gsd.values()) == 1
-    assert ts.distributed_text == "ET 200M ×1 (IM 153-2) · GSD ×1"
-    assert ts.line.startswith("CPU 410-5H V8.3 ×2 · ET 200M ×1 (IM 153-2)")
+    assert ts.distributed_text == "ET 200M ×1 (IM 153-2 ×2, redundant) · GSD ×1"
+    assert ts.line.startswith("CPU 410-5H V8.3 ×2 · ET 200M ×1 (IM 153-2 ×2, redundant)")
     rows = hw_view.hw_summary_rows(nodes)
     assert all(len(r) == len(hw_view.HW_HEADERS) for r in rows)
     assert hw_view.HW_HEADERS == ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"]
     cpu = [r for r in rows if r[1] == "CPU"]
     assert len(cpu) == 1 and cpu[0][5] == 2                                      # H: CPU ×2, tek satır
-    assert any(r[1] == "IM" and "153-2" in r[2] and r[5] == 1 for r in rows)      # ET 200M head: MLFB + adet
+    assert any(r[1] == "IM" and "153-2" in r[2] and r[5] == 2 for r in rows)      # ET 200M redundant IM 153-2: fiziksel adet
     assert any(r[1] == "GSD" and r[3].startswith("GSD cihazı") for r in rows)
     keys = [(r[0], r[1], r[2], r[4]) for r in rows]
     assert len(keys) == len(set(keys))                                           # tekrarsız
@@ -126,7 +126,7 @@ def test_word_field_io_column_not_dash(tmp_path):
     _proj(tmp_path)
     an = analyze(tmp_path)
     rows = _as_rows(an)
-    assert rows and rows[0][3] != "-" and "ET 200M ×1 (IM 153-2)" in rows[0][3] and "GSD ×1" in rows[0][3]
+    assert rows and rows[0][3] != "-" and "ET 200M ×1 (IM 153-2 ×2, redundant)" in rows[0][3] and "GSD ×1" in rows[0][3]
 
 
 def test_zip_equals_folder(tmp_path):
@@ -204,7 +204,7 @@ def test_inventory_hardware_from_tree(tmp_path):
     assert all(len(r) == 7 for r in hw.rows)
     cur = {(r[0], r[1]): r for r in inv.sheet("Mevcut durum").rows}
     row = cur[("Hardware", "STATION_A")]
-    assert row[2].startswith("CPU 410-5H V8.3 ×2") and "ET 200M ×1 (IM 153-2)" in row[2]
+    assert row[2].startswith("CPU 410-5H V8.3 ×2") and "ET 200M ×1 (IM 153-2 ×2, redundant)" in row[2]
     assert not any(r[:3] == ["Hardware", "-", "HW Config export yok"] for r in inv.sheet("Mevcut durum").rows)
     conf = " ".join(c.action for c in inv.confirm)
     assert "HW Config export'u (.cfg) yok" not in conf and "DP adres" not in conf
@@ -283,3 +283,15 @@ def test_s7_300_station_only_in_s7h_in_report_and_inventory(tmp_path):
     inv_rows = inv.sheet("Hardware").rows
     assert any(r[1] == "CPU" and r[2] == "6ES7 315-2AH14-0AB0" for r in inv_rows)
     assert {r[0] for r in rows if r[1] == "CPU"} == {r[0] for r in inv_rows if r[1] == "CPU"}
+
+
+def test_im_count_is_physical_and_consistent(tmp_path):
+    """Redundant IM 153-2: Hardware / özet tablosu fiziksel IM adedi (cihaz başına 2); head + rack kaydı çift sayılmaz."""
+    _proj(tmp_path)
+    with FolderSource(tmp_path) as src:
+        nodes = build_hw_tree(src)
+    ts = hw_view.tree_stations(nodes)[0]
+    items = hw_view.tree_items(nodes)[ts.name]
+    im_summary = sum(n for (k, *_), n in items.items() if k == "IM")
+    im_inventory = sum(n for (m, _fw), n in ts.inventory.items() if m.startswith("6ES7 153-2"))
+    assert im_summary == im_inventory == 2 * sum(ts.et200m.values())

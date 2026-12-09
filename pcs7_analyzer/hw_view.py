@@ -42,6 +42,25 @@ def _device_label(n) -> str:
     return n.family or n.mlfb or "-"
 
 
+_IM1532 = re.compile(r"^6ES7 ?153-2")
+
+
+def _partner_slaves(nodes) -> set:
+    """Redundant IM 153-2 cihazları: head'in aynı slave'de aynı MLFB'li modül kaydı (rack'teki IM) varsa slave anahtarı
+    (station, subsys, dp_system, slave). Fiziksel IM adedi = 2 / cihaz (IM 153-2 redundant çifti); kayıt yoksa 1."""
+    heads = {(n.station, n.subsys, n.dp_system, n.slave): n.mlfb for n in nodes
+             if n.role == "head" and n.subsys in ("DP", "PN") and n.mlfb and _IM1532.match(n.mlfb)}
+    return {(n.station, n.subsys, n.dp_system, n.slave) for n in nodes
+            if n.role != "head" and n.subsys in ("DP", "PN") and n.mlfb
+            and heads.get((n.station, n.subsys, n.dp_system, n.slave)) == n.mlfb}
+
+
+def _is_head_interface(n, heads: dict) -> bool:
+    """Head'in aynı slave'deki aynı MLFB'li kaydı (arayüz / yedek IM): ayrı modül olarak sayılmaz."""
+    return (n.role != "head" and n.subsys in ("DP", "PN") and bool(n.mlfb)
+            and heads.get((n.station, n.subsys, n.dp_system, n.slave)) == n.mlfb)
+
+
 @dataclass
 class TreeStation:
     project: str
@@ -53,6 +72,7 @@ class TreeStation:
     h_sync: int = 0
     f_modules: int = 0
     et200m: Counter = field(default_factory=Counter)    # {'ET 200M (IM 153-2)': n}
+    et200m_im: Counter = field(default_factory=Counter)  # {'ET 200M (IM 153-2)': fiziksel IM adedi (redundant: 2 / cihaz)}
     other_dp: Counter = field(default_factory=Counter)  # {'ET 200S (IM 151-1)': n}
     gsd: Counter = field(default_factory=Counter)       # {'GSD dosyası': n}
     pn: int = 0
@@ -70,7 +90,11 @@ class TreeStation:
             fam, _, im = k.partition(" (")
             by_fam[fam].append((im.rstrip(")"), n))
         for fam, lst in by_fam.items():
-            parts.append(f"{fam} ×{sum(n for _, n in lst)} (" + ", ".join(im for im, _ in lst) + ")")
+            ims = []
+            for im, n in lst:
+                phys = self.et200m_im.get(f"{fam} ({im})", n)
+                ims.append(f"{im} ×{phys}, redundant" if phys == 2 * n else f"{im} ×{phys}" if phys != n else im)
+            parts.append(f"{fam} ×{sum(n for _, n in lst)} (" + ", ".join(ims) + ")")
         for k, n in sorted(self.other_dp.items()):
             fam, _, im = k.partition(" (")
             parts.append(f"{fam} ×{n}" + (f" ({im.rstrip(')')})" if im else ""))
@@ -103,10 +127,22 @@ def tree_stations(nodes: list) -> list[TreeStation]:
     out = []
     for ts in by.values():
         seen_dev: set = set()
+        seen_inv: set = set()
         check = [n for n in ts.nodes if n.subsys != "PN"]
+        heads = {(n.station, n.subsys, n.dp_system, n.slave): n.mlfb for n in ts.nodes
+                 if n.role == "head" and n.subsys in ("DP", "PN") and n.mlfb}
+        partners = _partner_slaves(ts.nodes)
         for n in ts.nodes:
-            if n.mlfb:
-                ts.inventory[(n.mlfb, _fw_text(n.fw))] += 1
+            if n.mlfb and not _is_head_interface(n, heads):
+                if n.role == "head" and n.subsys in ("DP", "PN"):
+                    ik = (n.subsys, n.dp_system, n.slave, n.obj_id)
+                    if ik in seen_inv:
+                        continue
+                    seen_inv.add(ik)
+                    phys = 2 if (n.station, n.subsys, n.dp_system, n.slave) in partners and _IM153.match(n.mlfb) else 1
+                else:
+                    phys = 1
+                ts.inventory[(n.mlfb, _fw_text(n.fw))] += phys
             if n.subsys == "central" and n.role == "module":
                 if _CPU.match(n.mlfb or ""):
                     ts.cpus.append((n.mlfb, _fw_text(n.fw), n.family))
@@ -127,6 +163,7 @@ def tree_stations(nodes: list) -> list[TreeStation]:
                     ts.gsd[n.gsd] += 1
                 elif _IM153.match(n.mlfb or ""):
                     ts.et200m[_device_label(n)] += 1
+                    ts.et200m_im[_device_label(n)] += 2 if (n.station, n.subsys, n.dp_system, n.slave) in partners else 1
                 else:
                     ts.other_dp[_device_label(n)] += 1
         good = sum(1 for n in check if n.confidence == "high")
@@ -239,6 +276,7 @@ def tree_items(nodes: list) -> dict:
     seen_dev: set = set()
     head_mlfb = {(n.station, n.subsys, n.dp_system, n.slave): n.mlfb for n in nodes
                  if n.role == "head" and n.subsys in ("DP", "PN") and n.mlfb}
+    partners = _partner_slaves(nodes)
     for n in nodes:
         if n.role == "submodule":
             # sadece Aksesuar kalıbındaki (H-Sync vb.) submodule yazılır; interface satırları yazılmaz
@@ -261,20 +299,27 @@ def tree_items(nodes: list) -> dict:
             if n.mlfb or n.family:
                 c[("Rack", n.mlfb or "", model_of(n.mlfb, n.family or n.name), _fw_text(n.fw))] += 1
         elif n.mlfb:
-            c[(kind_of(n.mlfb, header=n.role == "head"), n.mlfb, model_of(n.mlfb, n.family or n.name), _fw_text(n.fw))] += 1
+            phys = 2 if (n.role == "head" and (n.station, n.subsys, n.dp_system, n.slave) in partners
+                         and _IM153.match(n.mlfb)) else 1          # redundant IM 153-2: fiziksel IM adedi
+            c[(kind_of(n.mlfb, header=n.role == "head"), n.mlfb, model_of(n.mlfb, n.family or n.name), _fw_text(n.fw))] += phys
     return out
 
 
 def merge_items(items) -> Counter:
     """Network bileşenleri (6GK5) çıkar; aynı MLFB'nin FW'siz + FW'li aynı adetli kaydı tek (FW'li). Rapor / envanter ortak."""
     out = Counter({k: n for k, n in dict(items).items() if not is_network_component(k[1])})
-    with_fw = Counter()
+    with_fw: dict = {}
     for (kind, mlfb, model, fw), n in out.items():
-        if fw and mlfb and isinstance(n, int):
-            with_fw[(kind, mlfb)] += n
-    for key in [k for k in out if not k[3] and k[1] and isinstance(out[k], int) and out[k]
-                and with_fw.get((k[0], k[1])) == out[k]]:
-        del out[key]
+        if fw and mlfb and (n is None or isinstance(n, int)):
+            with_fw.setdefault((kind, mlfb), []).append(n)
+    for key in [k for k in out if not k[3] and k[1] and (out[k] is None or (isinstance(out[k], int) and out[k]))
+                and (k[0], k[1]) in with_fw]:
+        fws = with_fw[key[0], key[1]]
+        if out[key] is None:
+            if all(x is None for x in fws):          # adedi bilinmeyen: FW'li kayıt aynı cihaz
+                del out[key]
+        elif sum(x for x in fws if x) == out[key]:
+            del out[key]
     return out
 
 

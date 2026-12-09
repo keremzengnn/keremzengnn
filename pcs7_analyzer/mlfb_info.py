@@ -40,11 +40,16 @@ def _released() -> dict[str, str]:
 
 def near_released(mlfb: str) -> list[str]:
     """Released listesinde aynı ürünün başka MLFB varyantları (ilk iki grup aynı, son grup farklı: 6ES7655-5PX11-0XX0 ->
-    6ES7655-5PX11-1XX0). Birebir varsa / yoksa boş."""
+    6ES7655-5PX11-1XX0); yalnız Released açıklaması (ürün adı) aynı olan varyantlar. Birebir varsa / yoksa / adlar farklıysa boş."""
     n = norm(mlfb)
     if len(n) < 12 or n in _released():
         return []
-    return sorted(k for k in _released() if k[:12] == n[:12] and k != n)
+    rel = _released()
+    same = sorted(k for k in rel if k[:12] == n[:12] and k != n)
+    descs = {(rel[k] or "").strip().lower() for k in same}
+    if len(descs) != 1 or "" in descs:      # farklı ürün adları (ör. '2 DI' / 'High Feature') ya da açıklamasız: eşleşme yok
+        return []
+    return same
 
 
 def _cpu4(m: re.Match) -> str:
@@ -83,6 +88,7 @@ _FAMILY: list[tuple[str, object]] = [
     (r"^6ES71556", "IM 155-6 (ET 200SP)"),
     (r"^6ES71555", "IM 155-5 (ET 200MP)"),
     (r"^6ES71570", "DP/PA coupler / link (IM 157)"),
+    (r"^6ES71580", "IM 158 (DP/DP coupler)"),
     (r"^6ES71317", "ET 200iSP DI"), (r"^6ES71327", "ET 200iSP DO"),
     (r"^6ES71347", "ET 200iSP AI"), (r"^6ES71357", "ET 200iSP AO"), (r"^6ES71387", "ET 200iSP modül"),
     (r"^6ES713[0-9]4", "ET 200S modül"),

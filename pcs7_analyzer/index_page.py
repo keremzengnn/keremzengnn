@@ -65,10 +65,10 @@ def _size(n) -> str:
         n = float(n)
     except (TypeError, ValueError):
         return ""
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
+    for unit in ("B", "KB", "MB", "GB"):          # 1000 tabanı: rapor / envanterdeki 'N.NN GB' ile aynı
+        if n < 1000 or unit == "GB":
             return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.2f} {unit}"
-        n /= 1024
+        n /= 1000
     return ""
 
 
@@ -82,24 +82,57 @@ def write_inventory_summary(inv, out_dir: Path) -> Path | None:
         except (StopIteration, AttributeError):
             pass
         fa = getattr(inv, "folder_as", {}) or {}
-        # analizle aynı tanım: yalnız block sayısı (counts) dolu klasörler; boş klasörler paydadan hariç
-        paths = [getattr(i, "path", None) for i, bf in (getattr(inv, "block_data", []) or []) if getattr(bf, "counts", None)]
-        if not paths and not getattr(inv, "block_data", None):
-            paths = list(fa)
-        quality = {"hw_sure": 0, "hw_total": 0,
-                   "folders_sure": sum(1 for p in paths if p in fa and "ÇIKARIM" not in str(fa[p])),
-                   "folders_total": len(paths), "confirm": len(getattr(inv, "confirm", []) or []),
-                   "warnings": len(getattr(inv, "warnings", []) or [])}
+        quality = _inventory_quality(inv, fa)
         data = {"source": _leaf(getattr(inv, "source", "")), "created": str(getattr(inv, "created", "")),
                 "quality": quality,
                 "n_files": getattr(d, "n_files", None), "total_bytes": getattr(d, "total_bytes", None),
                 "current_state": rows, "warnings": len(getattr(inv, "warnings", []) or []),
-                "confirm_count": len(getattr(inv, "confirm", []) or [])}
+                "confirm_count": len(getattr(inv, "confirm", []) or []),
+                "confirm_topics": [str(getattr(c, "topic", "")) for c in (getattr(inv, "confirm", []) or [])]}
         p = Path(out_dir) / INV_SUMMARY
         p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         return p
     except Exception:  # noqa: BLE001 - özet dosyası olmazsa index daha az bilgiyle yazılır
         return None
+
+
+def _cpu_name(mlfb: str) -> str:
+    """CPU adı yoksa MLFB'den model adı ('CPU 315-2 PN/DP'; parantez açıklaması yok); bilinmiyorsa MLFB."""
+    try:
+        from .hw_view import model_of
+        name = re.sub(r"\s*\(.*?\)\s*$", "", model_of(mlfb) or "").strip()
+    except Exception:  # noqa: BLE001
+        name = ""
+    return name or str(mlfb or "")
+
+
+def _inventory_quality(inv, fa: dict) -> dict:
+    """Analizdeki `quality.compute` ile aynı tanım: dolu (FB / FC / DB ... içeren) block klasörleri, yalnız OB olanlar ve
+    library projeleri paydadan hariç; HW = export + hOmSave7 ağacı + .s7h taraması station'ları."""
+    from .quality import is_filled, is_ob_only
+    data = [(i, bf) for i, bf in (getattr(inv, "block_data", []) or []) if not getattr(i, "is_library", False)]
+    filled = [(i, bf) for i, bf in data if is_filled(bf)]
+    counted = [i.path for i, bf in filled if not is_ob_only(bf)]
+    if not getattr(inv, "block_data", None):          # eski envanter nesnesi: klasör ↔ AS eşlemesinden
+        counted = list(fa)
+    hw_sure = hw_total = 0
+    try:
+        from .inventory import _scan_stations, _stale_dirs
+        stale, _ = _stale_dirs(inv)
+        exp = getattr(inv, "hw_stations", []) or []
+        tree = [t for t in (getattr(inv, "hw_tree_stations", []) or []) if t.project not in stale]
+        hw_total = len(exp) + len(tree) + len(_scan_stations(inv, stale))
+        hw_sure = len(exp) + sum(1 for t in tree if getattr(t, "sure", False))
+    except Exception:  # noqa: BLE001 - HW sayısı yoksa satır yazılmaz
+        pass
+    return {"hw_sure": hw_sure, "hw_total": hw_total,
+            "folders_sure": sum(1 for p in counted if p in fa and "ÇIKARIM" not in str(fa[p])),
+            "folders_total": len(counted),
+            "folders_empty": sum(1 for i in (getattr(getattr(inv, "discovery", None), "block_folders", []) or [])
+                                 if i.is_empty and not i.is_library) + len(data) - len(filled),
+            "folders_ob_only": int(getattr(inv, "ob_only_n", 0) or 0) + len(filled) - len(counted),
+            "confirm": len(getattr(inv, "confirm", []) or []),
+            "warnings": len(getattr(inv, "warnings", []) or [])}
 
 
 def _state_rows(inv: dict | None, section: str) -> list[list[str]]:
@@ -137,7 +170,7 @@ def summary_lines(out_dir: Path) -> list[str]:
         for st in rep["stations"]:
             for c in st.get("cpus") or []:
                 c = list(c) + ["", "", ""]
-                cpus[" ".join(x for x in (c[2] or c[0], c[1]) if x)] += 1
+                cpus[" ".join(x for x in (c[2] or _cpu_name(c[0]), c[1]) if x)] += 1
         cpu_txt = ", ".join(f"{k} ×{n}" if n > 1 else k for k, n in cpus.most_common()) or "CPU tespit edilemedi"
         lines.append(f"AS: {len(rep['stations'])} station — {cpu_txt}")
     elif _state_rows(inv, "Hardware"):
@@ -218,6 +251,24 @@ def confirm_count(out_dir: Path) -> int:
     return sum(confirm_parts(out_dir))
 
 
+def _topic_key(t) -> str:
+    return re.sub(r"\s+", " ", str(t or "").strip().lower().rstrip(":"))
+
+
+def _report_confirm_topics(ir: dict) -> set:
+    """report_ir.json 'Teyit edilecek noktalar' bölümündeki madde konuları ('**Konu:** ...' başlığı)."""
+    out: set = set()
+    for sec in ir.get("sections") or []:
+        if not isinstance(sec, dict) or HEADING.lower() not in str(sec.get("title", "")).lower():
+            continue
+        for blk in sec.get("blocks") or []:
+            for it in (blk.get("items") or []) if isinstance(blk, dict) else []:
+                m = re.match(r"\*\*(.+?):?\*\*", str((it or {}).get("text", "")))
+                if m:
+                    out.add(_topic_key(m.group(1)))
+    return out
+
+
 def confirm_parts(out_dir: Path) -> tuple[int, int]:
     """(rapor, envanter): rapor = report_ir.json stats.confirm_count (yoksa findings.json'daki doğrulanmamış bulgular),
     envanter = envanter_ozet.json 'confirm_count'."""
@@ -236,6 +287,10 @@ def confirm_parts(out_dir: Path) -> tuple[int, int]:
             b = int(inv.get("confirm_count") or 0)
         except (TypeError, ValueError):
             pass
+        topics = inv.get("confirm_topics")
+        if isinstance(topics, list) and topics and isinstance(ir, dict):
+            seen = _report_confirm_topics(ir)           # aynı konu rapor bölümünde varsa envanterde ikinci kez sayılmaz
+            b = sum(1 for t in topics if _topic_key(t) not in seen)
     return a, b
 
 

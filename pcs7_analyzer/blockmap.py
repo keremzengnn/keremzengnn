@@ -125,8 +125,26 @@ def orphan_s7h(src, rel: str, cache: dict | None = None) -> bool:
                         ids.add(i)
             except Exception:  # noqa: BLE001 - okunamayan DBF: karar verilmez
                 ids = set()
+        if hob and _dbf_truncated(src, hob):
+            ids = set()                       # kesik DBF: eksik küme gerçek .s7h'yi sildirmesin
         cache[folder] = ids
     return bool(cache[folder]) and sid not in cache[folder]
+
+
+def _dbf_truncated(src, rel: str) -> bool:
+    """DBF dosyası header'ın bildirdiği kayıt sayısından kısaysa True (kesik backup): eksik ID kümesiyle karar verilmez."""
+    try:
+        import struct
+        path = src.materialize(rel)
+        with open(path, "rb") as f:
+            h = f.read(12)
+        if len(h) < 12:
+            return True
+        nrec, hl, rl = struct.unpack("<I", h[4:8])[0], struct.unpack("<H", h[8:10])[0], struct.unpack("<H", h[10:12])[0]
+        import os
+        return os.path.getsize(path) < hl + nrec * rl
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _rows(src, rel: str) -> list[dict]:
@@ -230,9 +248,10 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
     # 3-5) program -> CPU -> station
     stations = {}
     if files["hOmSave7/s7hstatx/HOBJECT1.DBF"]:
+        trunc = _dbf_truncated(src, files["hOmSave7/s7hstatx/HOBJECT1.DBF"])
         for r in _rows(src, files["hOmSave7/s7hstatx/HOBJECT1.DBF"]):
             sid, typ = _int(r.get("ID")), _int(r.get("OBJTYP"))
-            if sid is not None and (_int(r.get("OBJLEVEL")) == 5 or typ in STATION_TYPES):
+            if sid is not None and not trunc and (_int(r.get("OBJLEVEL")) == 5 or typ in STATION_TYPES):
                 bm.station_ids.setdefault(pd, set()).add(sid)
             if sid is not None and typ in STATION_TYPES:
                 stations[sid] = (_str(r.get("NAME")), STATION_TYPES[typ])

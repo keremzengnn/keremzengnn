@@ -38,6 +38,25 @@ SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "HW_Ozet", "Custom_Blocklar", "I
 DIFF_CATEGORIES = ["Picture / script", "Connection", "Tag", "Tag adres", "Alarm", "Alarm metni", "Alarm class"]
 
 
+# Kullanıcı sayfasına girmeyen, log'a ait ham uyarılar (özdeş / silinmiş station .s7h kayıtları: sayımı etkilemez)
+_LOG_ONLY = re.compile(r"özdeş \.s7h kaydı|karşılığı olmayan \.s7h")
+
+
+def _where_text(where: str) -> str:
+    """'Nerede' sütunu: check ID yerine okunur yer (check başlığı); dosya yolu / doküman referansı aynen."""
+    w = str(where or "")
+    if re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", w):
+        try:
+            from .checks import CHECKS
+            c = next((c for c in CHECKS if c.id == w), None)
+            if c is not None:
+                return c.title
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+    return w
+
+
 def _num(v) -> int | str:
     try:
         return int(str(v).replace(".", "").replace(",", "").strip())
@@ -171,7 +190,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                  ("Hedef", an.target.replace("SP", " SP")),
                  ("İç prosedür yolu", f"{fam or '-'} →{' → '.join(staged_path_from(fam))}"),
                  ("Multiproject", ", ".join(tr_upper(m) for m in _mps(an))),
-                 ("AS (dolu block klasörü)", sum(1 for b in an.block_folders if b.counts)),
+                 ("AS", len(unique_stations(an)) or sum(1 for b in an.as_folders if b.counts)),   # rapor 'Mevcut mimari' ile aynı kaynak
                  ("OS projesi (ES içinde)", sum(1 for o in an.os_projects if o.in_es))]:
         rows.append([k, v, ""])
     pc = getattr(an, "project_class", None)
@@ -184,15 +203,30 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows.append(["Lisans ihtiyacı (manuel: PCS 7 License Information)", "AS RT PO", "OS PO", "Archive tag"])
     first = len(rows) + 1
     m = an.manual
+    from . import licenses
+    bk = licenses.po_from_backup(an)               # rapor 'Lisans ihtiyacı' ile aynı kaynak (manuel yoksa backup değeri)
+    from_backup = False
     for mp in _mps(an):
         vals = m.per_mp.get(mp) or m.per_mp.get(tr_upper(mp)) or ({"as_rt_po": m.as_rt_po, "os_po": m.os_po,
                                                                      "archive_tags": m.archive_tags}
                                                                     if len(_mps(an)) == 1 else {})
-        rows.append([tr_upper(mp)] + [_num(vals.get(k)) if vals.get(k) else "eksik" for k in ("as_rt_po", "os_po", "archive_tags")])
+        row = [tr_upper(mp)]
+        for k in ("as_rt_po", "os_po", "archive_tags"):
+            if vals.get(k):
+                row.append(_num(vals.get(k)))
+            elif len(_mps(an)) == 1 and k in bk and isinstance(bk[k].get("qty"), int):
+                row.append(bk[k]["qty"])
+                from_backup = True
+            else:
+                row.append("eksik")
+        rows.append(row)
     lastr = len(rows)
-    rows.append([Cell("Toplam", "bold")] + [Cell(None, "bold_num", f"SUM({c}{first}:{c}{lastr})") for c in "BCD"])
+    sums = [sum(r[i] for r in rows[first - 1:lastr] if isinstance(r[i], int)) for i in (1, 2, 3)]
+    rows.append([Cell("Toplam", "bold")] + [Cell(t, "bold_num", f"SUM({c}{first}:{c}{lastr})") for c, t in zip("BCD", sums)])
     sfc_listed = any(o.sfc.get("filled") and o.role not in ("library", "reference") for o in an.os_projects)   # teklifte SFC Visualization kalemi adetle var
     rows.append(["Not: V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut lisans key'leri (ALM) ile karşılaştırılmalı."
+                 + (" AS RT PO / OS PO backup'tan okundu (MELDOM instance sayımı / son OS compile); PCS 7 License Information ile doğrulanmalı."
+                    if from_backup else "")
                  + ("" if sfc_listed else " SFC visualization lisans ihtiyacı PCS 7 License Information'dan kontrol edilmeli.")])
     rows.append([])
     headers.add(len(rows))
@@ -253,7 +287,8 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                      b.info.path + (f" ({b.mapping})" if b.mapping_confidence == Confidence.HIGH.value and b.mapping != "-" else "")])
     n = len(rows)
     if n > 1:
-        rows.append([Cell("Toplam", "bold")] + [""] * 7 + [Cell(None, "bold_num", f"SUM({c}2:{c}{n})") for c in "IJKL"])
+        tot = [sum(r[i] for r in rows[1:n] if isinstance(r[i], int)) for i in range(8, 12)]      # önbellek değeri (formül açılışta yenilenir)
+        rows.append([Cell("Toplam", "bold")] + [""] * 7 + [Cell(t, "bold_num", f"SUM({c}2:{c}{n})") for c, t in zip("IJKL", tot)])
     else:
         _no_data(rows, "backup'ta dolu block klasörü (AS) bulunamadı")
         n = len(rows)
@@ -403,7 +438,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append(["Müşteri sorusu" if k == "Müşteri sorusu" else "Manuel giriş",
                      v if k == "Müşteri sorusu" else k, "" if k == "Müşteri sorusu" else v])
     rows += [["Açık konu", x, ""] for x in generic_open_items(an)]    # analizden gelen açık konular: Teyit_Edilecekler
-    rows += [["Uyarı", w, ""] for w in an.warnings if confirm.is_clean(w)]       # diğerleri Teyit_Edilecekler'de
+    rows += [["Uyarı", w, ""] for w in an.warnings if confirm.is_clean(w) and not _LOG_ONLY.search(w)]   # diğerleri Teyit_Edilecekler'de
     rows += [["Kaynak", f"{r[0]} {r[1]}", f"{r[2]} ({r[3]})"] for r in REFERENCES]
     # "Kontrol edilemedi" satırları Bulgular'da (VERİ YOK); aynı konu (ör. müşteri sorusu = açık konu) bir kez
     seen: set[str] = set()
@@ -477,7 +512,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     # Teyit_Edilecekler: EN SONDA; doğrulanamayan her şey aksiyon cümlesi olarak. Boşsa yazılmaz.
     items = confirm_items(an)
     if items:
-        rows = [["Konu", "Aksiyon", "Nerede"]] + [[Cell(i.topic, "wrap"), Cell(i.action, "wrap"), Cell(i.where, "wrap")] for i in items]
+        rows = [["Konu", "Aksiyon", "Nerede"]] + [[Cell(i.topic, "wrap"), Cell(i.action, "wrap"), Cell(_where_text(i.where), "wrap")] for i in items]
         wb.add_sheet(confirm.SHEET_ANALYSIS, rows, header_rows={0}, filter_row=0, freeze=1, widths=[40, 98, 50])
     return wb
 
