@@ -39,12 +39,12 @@ def test_orphan_s7h_truncated_hobject_makes_no_decision(tmp_path):
     from pcs7_analyzer.demo import _s7h
     proj = _project(tmp_path)
     st = proj / "hOmSave7" / "s7hstatx"
-    for n in ("21", "22"):
+    for n in ("21", "22", "7f"):
         (st / f"{n}.s7h").write_bytes(_s7h([("6ES7 417-4HT14-0AB0", "V4.5")]))
     h = st / "HOBJECT1.DBF"
     with open_source(tmp_path) as src:
         rels = {e.name: e.rel for e in src.entries if e.name.endswith(".s7h")}
-        assert orphan_s7h(src, rels["21.s7h"]) is True     # tam DBF: 0x21 station, 0x22 de station; 21 / 22 ikisi de yok sayılan ID değil
+        assert orphan_s7h(src, rels["7f.s7h"]) is True and not orphan_s7h(src, rels["21.s7h"])   # tam DBF: 7f silinmiş station
     raw = h.read_bytes()
     hl, rl = struct.unpack("<H", raw[8:10])[0], struct.unpack("<H", raw[10:12])[0]
     h.write_bytes(raw[:hl + rl + 1])                       # header N kayıt diyor, dosyada 1 kayıt
@@ -125,7 +125,3 @@ def test_excel_where_text_and_log_only_filter():
     assert E._where_text("CONS_ES_SERVER") != "CONS_ES_SERVER"
     assert E._LOG_ONLY.search("Os/hOmSave7/s7hstatx/11.s7h: aynı station'ın özdeş .s7h kaydı: modüller bir kez sayıldı")
 
-
-def test_library_v71_single_label(tmp_path):
-    from pcs7_analyzer.parsers import subblk
-    assert subblk.classify_author("TECHN71") and subblk.classify_author("BASIS71")

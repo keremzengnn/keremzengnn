@@ -478,7 +478,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append([Cell(f"Veri yok: {lv.family or 'sürüm bilinmiyor'}: {lv.note or 'upgrade paketi yok'}", "gray")])
     rows.append([])
     rows.append([Cell("Mevcut lisans girilmedi." if not lv.existing_given
-                      else "Mevcut lisans: manuel girişten (existing_licenses).", "bold")])
+                      else "Mevcut lisans: müşteri isterleri formundan (Mevcut lisanslar).", "bold")])
     if lv.existing_rows:
         rows.append([])
         hdr_rows.add(len(rows))

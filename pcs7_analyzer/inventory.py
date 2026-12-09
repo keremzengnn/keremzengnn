@@ -725,9 +725,11 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             continue
         fb_sets[info.path] = {b.number for b in bf.blocks if b.kind == "FB"}
         old_copy = info.project in stale        # aynı projenin eski kopyası: satırlar sayfada, özet sayımında yok
+        # library projesi (.s7l): satırları sayfada, özet sayımına girmez (rapor custom toplamıyla aynı kural)
+        no_sum = old_copy or getattr(info, "is_library", False)
         rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info),
-                                        None if old_copy else all_nums, detail)
-        if not old_copy:
+                                        None if no_sum else all_nums, detail)
+        if not no_sum:
             all_cats.update(cats)
             unknown_auth |= unk
         inv.special_spans.append((info.project, info.path, len(special.rows), len(special.rows) + len(rows)))
@@ -745,7 +747,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     _confirm_author_versions(inv, unv_authors)
     if ob_only:
         folders.note = ((folders.note + " ") if folders.note else "") + (
-            f"Yalnız OB içeren ikinci S7 programı (H station yedek CPU) listelenmedi: {_short_list(sorted(set(ob_only)), 8)}.")
+            f"H station yedek CPU programı (küçük, FB / FC yok) listelenmedi: {_short_list(sorted(set(ob_only)), 8)}.")
     if no_as:
         inv.add_confirm("Block klasörü ↔ AS", f"{len(no_as)} block klasörünün (proje: {_short_list(sorted(set(no_as)), 8)}) "
                         "AS bağlantısı bulunamadı: HW Config export'u (.cfg) alın veya klasör ↔ AS eşlemesini proje "
