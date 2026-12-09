@@ -71,7 +71,7 @@ def test_s7h_fallback_orphan_duplicate_not_counted_twice(tmp_path):
     by = {s.name: s for s in an.stations}
     assert set(by) == {"ST_NORTH", "ST_SOUTH"}                # proje bazlı ikinci grup yok
     assert len(by["ST_NORTH"].cpus) == 1 and by["ST_NORTH"].h_sync == 1
-    assert any("kopyası" in u.reason for u in an.unknown.entries)
+    assert any("kopyası" in u.reason or "silinmiş station" in u.reason for u in an.unknown.entries)
 
 
 def test_same_station_identical_s7h_counted_once(tmp_path):

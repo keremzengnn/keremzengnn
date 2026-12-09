@@ -571,7 +571,7 @@ def test_redconnect_not_added_only_info_in_basis(demo_an):
     info = [r for r in rows if r[0] == "Bilgi"]
     assert d.info_notes == [r[1] for r in info]
     for n in d.info_notes:
-        assert n.startswith("H-AS'e bağlı OS PC: ") and "IPC spec'ine göre" in n
+        assert n.startswith("H-system AS'e bağlanan OS PC sayısı: ") and "IPC spec'ine göre" in n
 
 
 def test_f_system_signature_only_on_customer_side():

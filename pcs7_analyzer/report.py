@@ -279,8 +279,9 @@ def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
             if f.confidence != "KANIT":
                 out.append(ConfirmItem(f"Diagnostics: {f.title}", f"{f.detail} — log kaydını doğrula.", f.source))
     if an.blockmap is not None:
+        lib_dirs = {b.info.path for b in an.block_folders if getattr(b.info, "is_library", False)}
         for lk in an.blockmap.links:
-            if lk.confidence != "KANIT":
+            if lk.confidence != "KANIT" and lk.block_folder not in lib_dirs:   # library programının CPU'su yoktur
                 out.append(ConfirmItem(f"S7 program {lk.program_name or lk.program_id}",
                                        f"CPU / station eşlemesini ({lk.cpu_name or '-'} / {lk.station_name or '-'}) HW Config'te doğrula.",
                                        lk.block_folder or ""))
@@ -776,6 +777,10 @@ def _natkey(s: str):
 
 
 def _os_rows(an: Analysis) -> list[list[str]]:
+    from types import SimpleNamespace as N
+
+    from .licenses import lic_role
+    from .readiness import pc_station_evidence
     by_mp: dict[str, list] = defaultdict(list)
     es_any = any(o.in_es for o in an.os_projects)
     for o in an.os_projects:
@@ -789,7 +794,14 @@ def _os_rows(an: Analysis) -> list[list[str]]:
         eng = [o for o in ops if o.role == "es"]
         refs = [o for o in ops if o.role == "reference"]
         parts = []
+        pcev = pc_station_evidence(N(pc_stations=[p for p in (getattr(getattr(an, "netpro", None), "pc_stations", None)
+                                                              or []) if an.mp_of(p.project) == mp]))
         for s in servers:
+            if lic_role(s) == "single" and not (standby or clients):
+                pcs = pcev["os"]
+                parts.append(f"OS single station ({s.info.name}" + (f"; {len(pcs)} OS PC: {_fmt_list(pcs, 4)}, "
+                             "aynı proje WinCC Appl. Ref. ile)" if len(pcs) > 1 else ")"))
+                continue
             parts.append(("Redundant OS server" if standby else "OS server") + f" ({s.info.name}"
                          + (f" + {', '.join(x.info.name for x in standby)})" if standby else ")"))
         if clients:
@@ -799,7 +811,9 @@ def _os_rows(an: Analysis) -> list[list[str]]:
         if eng:
             parts.append(", ".join(f"{o.info.name} (ES + tam OS)" for o in eng))
         elif es_any:
-            parts.append("ES")
+            parts.append(f"ES ×{len(pcev['es'])} ({_fmt_list(pcev['es'], 4)})" if len(pcev["es"]) > 1 else "ES")
+        if pcev["ph"]:
+            parts.append(f"Process Historian ({_fmt_list(pcev['ph'], 4)})")
         if refs:
             parts.append(f"referans (client sayılmadı): {', '.join(o.info.name for o in refs)}")
         base = servers or ops
@@ -1542,9 +1556,10 @@ def _appendix(an: Analysis, doc: list) -> None:
     if extra:
         doc.append(Bullets(extra + ["Tüm FB instance sayıları: Excel 'Instance_Sayilari'."]))
     if an.os_projects:
+        from .licenses import role_label
         doc.append(Heading(2, "OS projeleri"))
         doc.append(Table(["OS projesi", "Rol", "Yer", "WinCC", "Custom picture", "Faceplate", "Script", "OPC", "Klasör"],
-                         [[o.info.name, o.role, "ES" if o.in_es else "OS PC kopyası",
+                         [[o.info.name, role_label(o), "ES" if o.in_es else "OS PC kopyası",
                            "" if not o.info.wincc_build or o.info.wincc_build.endswith(".00.00") else o.info.wincc_build,
                            str(o.pictures.get("custom", 0)), str(o.pictures.get("faceplate", 0) + o.pictures.get("f_faceplate", 0)),
                            str(len(o.scripts)), _fmt_list(o.opc, 3), o.info.path]

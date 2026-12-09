@@ -199,6 +199,17 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
   (`OsProjectInfo.root_name`); ES ile eşleşmeyen OS kopyası "eşleşmedi, karşılaştırma yapılmadı" (`Analysis.unmatched_os_copies`,
   tam isim eşleşmesi, tahmin yok). Duplicator dosya yapısı bilinmiyor: `probes.wincc_probe` yapı prob'u `yapi_tanisi.txt`'ye girer.
 
+## İstasyon sayıları (tek kaynak, 2026-12-09 gerçek proje turu)
+- PC station uygulamaları: `hOmSave7/ccs7pcxx` OBJTYP 17895435 'WinCC Appl.', 17895442 'WinCC Appl. Ref.', 17895449 'Process
+  Historian' → UNITID `s7hss30x` 'PC' → PC station (`netpro.PcStation.apps`). `readiness.pc_station_evidence`: ES (ad ES/ENG),
+  OS (WinCC Appl./Ref., ES dışı), PH. Single-user OS projesi (ProjectType=1) + server/client yok → Single adedi = OS PC sayısı.
+- `readiness.analysis_station_counts` rapor 'Mevcut mimari', envanter 'İstasyon sayıları', teklif açıklaması ve lisans için
+  tek kaynak; QA `CONTRA_STATION_COUNTS`. Gösterim rolü `licenses.role_label` ('single station'). "H-AS'e bağlı OS PC" satırda
+  yazılmaz (kullanıcı kararı), yalnız teklif Dayanak bilgi satırında açıklamalı.
+- Roller belliyse backup'ta olmayan tür = 0 (bilinmiyor değil; ister hedef farkı bununla). Client olup server yoksa server bilinmiyor.
+- `.s7h` adı = station ID (hex); station listesinde olmayan .s7h silinmiş station kaydı, sayılmaz (`blockmap.orphan_s7h`).
+- NetPro "Partner backup'ta" sütunu (eski "Aynı proje" multiproject'te hep Hayır çıkıyordu).
+
 ## Readiness / güven / diagnostics
 - `readiness.py`: `backup_coverage` (ne var / ne yok + analize etkisi; Var / Kısmen / Yok / VERİ YOK), `quote_inputs`
   (teklif girdileri, süre/fiyat yok), `findings_rows` (güven: high -> KANIT, low -> ÇIKARIM; ÇIKARIM sarı). HTML/MD full

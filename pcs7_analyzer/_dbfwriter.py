@@ -413,7 +413,8 @@ def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str 
     """
     <proj>/<project_name>.s7p + <proj>/hOmSave7/{s7hstatx,s7hss30x,s7hk41ax,ccs7pcxx}/{HOBJECT1,HRELATI1}.DBF +
     <proj>/CONN/VERBTAB.DBF + <proj>/CONN/CO_<n>/{HOMOVERB,HOMTABV4,HOMTABV5}.DBF.
-    stations: [{"name", "type" (station OBJTYP, ops. H = 1315650; PC station = 1315651), "tables": [[conn, ...], ...]}]
+    stations: [{"name", "type" (station OBJTYP, ops. H = 1315650; PC station = 1315651), "tables": [[conn, ...], ...],
+      "apps" (ops., PC station: ccs7pcxx OBJTYP listesi, ör. 17895442 = WinCC Appl. Ref.)}]
       conn = {"name", "partner_project"(ops.), "partner_station"(ops.), "partner_module"(ops.), "type"(ops.), "art"(ops.)}
       Her "tables" öğesi bir CO tablosudur (H station için iki CPU = iki tablo). Tablo no 1'den sıralı verilir.
     anz_override: {tablo no: VERBTAB.ANZVERB} (tutarsızlık testi). skip_v5: HOMTABV5.DBF yazma. corrupt: ("homoverb", n) ->
@@ -447,6 +448,11 @@ def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str 
             comp_dir, comp_typ = "s7hk41ax", 2366220
             ho("s7hss30x", 100 + si, 1315656, "UR", 3)
             rel("s7hss30x", 100 + si, 1315656, 1315819, si, typ)
+        if typ == NP_OBJ_PCSTATION and st.get("apps"):     # gerçek yapı: uygulama -> s7hss30x 'PC' -> PC station
+            ho("s7hss30x", 200 + si, 1315657, "PC", 3, u=(si, typ))
+            for ai, code in enumerate(st["apps"]):
+                ho("ccs7pcxx", 300 + si * 10 + ai, code, {17895442: "WinCC Appl. Ref.", 17895449: "Process Historian"}
+                   .get(code, "WinCC Appl."), 2, u=(200 + si, 1315657))
         for ti, conns in enumerate(st.get("tables", [])):
             n += 1
             cid = si * 10 + ti

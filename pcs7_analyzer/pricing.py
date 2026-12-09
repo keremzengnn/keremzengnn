@@ -366,7 +366,8 @@ def _redconnect_info(an) -> str:
     h_sys = any(is_h_station(s) for s in an.stations)
     n_pc = (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0)
     if h_sys and n_pc:
-        return f"H-AS'e bağlı OS PC: {n_pc} — HARDNET/REDCONNECT ya da IE General seçimi IPC spec'ine göre"
+        return (f"H-system AS'e bağlanan OS PC sayısı: {n_pc} — her biri için H-AS bağlantı yöntemi (HARDNET-IE / "
+                "REDCONNECT ya da IE General) IPC spec'ine göre seçilir")
     return ""
 
 
@@ -698,14 +699,12 @@ def _params(an, facts: dict) -> dict:
     from .analyze import comm_stations, proses_stations
     h = sum(1 for s in proses_stations(an, unique_stations(an)) if is_h_station(s))
     n_comm = len(comm_stations(an, unique_stations(an)))
-    from collections import Counter
-    from .readiness import station_counts
-    es_any = any(o.in_es for o in an.os_projects)    # rapor / envanterle aynı sayım; tek fark: 'single' lisans rolü ayrı sayılır
-    sc = station_counts(Counter(licenses.lic_role(o) for o in an.os_projects
-                                if (o.in_es or not es_any) and o.role not in ("library", "reference")),
-                        any(is_h_station(s) for s in an.stations), es_any)
+    from .readiness import analysis_station_counts
+    sc = analysis_station_counts(an)                 # rapor 'Mevcut mimari' / envanter 'İstasyon sayıları' ile TEK kaynak
     os_total = sum(sc.get(k) or 0 for k in ("es", "server", "standby", "single", "client"))
-    sc_txt = station_counts_text({k: v for k, v in sc.items() if k != "h_os_pc"})
+    sc_txt = station_counts_text({k: v for k, v in sc.items() if k not in ("h_os_pc", "ph")})
+    if sc.get("ph"):
+        sc_txt += f"; Process Historian {sc['ph']}"
     nonstd, reasons, known = _project_class(an)
     sis = sum(1 for b in an.as_folders if "F-System" in b.features for x in b.custom_blocks)
     n_fb = facts["custom_n"] - sis

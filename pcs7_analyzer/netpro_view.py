@@ -1,12 +1,13 @@
 """NetPro bağlantıları: kullanıcıya görünen tablo ve teyit maddeleri (rapor HTML/MD, Excel, envanter ortak).
 
-Tablo: Station · Bağlantı adı · ID (Local ID [→ Partner ID], 'W#16#xxxx') · Partner (station / proje) · Aynı proje.
+Tablo: Station · Bağlantı adı · ID (Local ID [→ Partner ID], 'W#16#xxxx') · Partner (station / proje) · Partner backup'ta (partner projesi
+backup'taki bir .s7p; multiproject içindeki bağlantılar "Evet", backup dışındaki partner "Hayır").
 ART / TYPE kodları gösterilmez (anlamı belgelenmemiş). Partner ID yalnız dosyada alan varsa yazılır (değer üretilmez).
 PC station listesi ana tabloda yok: 'PC station' etiketi doğrulanmadığı için yalnız teyit maddesinde.
 """
 from __future__ import annotations
 
-HEADERS = ["Station", "Bağlantı adı", "ID", "Partner (station / proje)", "Aynı proje"]
+HEADERS = ["Station", "Bağlantı adı", "ID", "Partner (station / proje)", "Partner backup'ta"]
 SOURCE_NOTE = "Kaynak: CONN/CO_*/HOMOVERB.DBF, HOMTABV4.DBF, HOMTABV5.DBF; bağlantı sayacı: CONN/VERBTAB.DBF."
 LIST_MAX = 12            # teyit maddesinde gösterilen ad sayısı
 
@@ -101,10 +102,21 @@ def id_text(c) -> str:
     return f"{loc} → {par}" if loc and par else loc or par
 
 
+def _in_backup(c, names: set) -> str:
+    """Partner backup'ta: aynı proje ya da partner proje adı backup'taki bir .s7p -> Evet; partner proje adı dolu ve
+    backup'ta yok -> Hayır; okunamadı -> '-'."""
+    if c.local_project_same is True or (c.partner_project and c.partner_project.casefold() in names):
+        return "Evet"
+    if c.partner_project and names:
+        return "Hayır"
+    return _same(c.local_project_same)
+
+
 def rows(netpro) -> list[list[str]]:
     """Bağlantı satırları (station, ad, ID, partner, aynı proje); aynı bağlantı birden çok tabloda ise tek satır."""
     if netpro is None:
         return []
+    names = {str(n).casefold() for n in (getattr(netpro, "project_names", None) or [])}
     seen: set = set()
     out: list[list[str]] = []
     for c in netpro.connections:
@@ -113,7 +125,7 @@ def rows(netpro) -> list[list[str]]:
         if key in seen:
             continue
         seen.add(key)
-        out.append([c.station or "-", c.name or "-", id_text(c), _partner(c), _same(c.local_project_same)])
+        out.append([c.station or "-", c.name or "-", id_text(c), _partner(c), _in_backup(c, names)])
     out.sort(key=lambda r: (r[0].lower(), r[1].lower()))
     return out
 
@@ -149,11 +161,16 @@ def confirm_items(netpro) -> list[tuple[str, str, str]]:
     unknown_same = [c for c in netpro.connections if c.local_project_same is None]
     if unknown_same:
         out.append(("NetPro partner projesi",
-                    f"{len(unknown_same)} bağlantıda partner proje adı doluyken yerel proje adı okunamadı, 'Aynı proje' sütunu '-' bırakıldı; "
+                    f"{len(unknown_same)} bağlantıda partner proje adı doluyken yerel proje adı okunamadı, 'Partner backup\'ta' sütunu '-' bırakıldı; "
                     "partner projeyi NetPro'da doğrula.", "CONN/CO_*/HOMTABV5.DBF"))
     if netpro.pc_stations:
+        labels = {"wincc": "WinCC Appl.", "wincc_ref": "WinCC Appl. Ref.", "ph": "Process Historian"}
+        by_app: dict[str, list[str]] = {}
+        for p in netpro.pc_stations:
+            for a in sorted(set(getattr(p, "apps", None) or [])) or ["-"]:
+                by_app.setdefault(labels.get(a, "uygulama okunamadı"), []).append(p.name)
+        apps = "; ".join(f"{k}: {_names(v)}" for k, v in sorted(by_app.items()))
         out.append(("PC station",
-                    f"Backup'ta PC station olarak etiketlenen {len(netpro.pc_stations)} nesne okundu "
-                    f"({_names(p.name for p in netpro.pc_stations)}); station türlerini HW Config / NetPro'da doğrula.",
-                    "hOmSave7/*/HOBJECT1.DBF"))
+                    f"HW Config'te {len(netpro.pc_stations)} PC station var ({apps}); ES / OS / PH rollerini ve PC "
+                    "sayısını NetPro'da doğrula.", "hOmSave7/*/HOBJECT1.DBF"))
     return out

@@ -372,6 +372,11 @@ def lic_role(o) -> str:
     return getattr(o, "license_role", "") or o.role
 
 
+def role_label(o) -> str:
+    """Kullanıcıya gösterilen OS rolü: ProjectType=1 (single-user) -> 'single station', diğerleri `role`."""
+    return "single station" if lic_role(o) == "single" else o.role
+
+
 def single_pc_evidence(an, o) -> int:
     """Bir Single Station OS projesi için kanıtlanan PC sayısı (0 = kanıt yok, tek PC varsayılır): aynı adlı OS PC kopyaları
     (ES dışındaki aynı isimli OS projeleri) ya da NetPro'da aynı adlı PC station'lar; büyük olan. Yalnız >= 2 kanıt sayılır."""
@@ -386,6 +391,8 @@ def single_pc_evidence(an, o) -> int:
 def counts_from_analysis(an) -> LicenseInputs:
     """Backup'tan istasyon sayıları. Rol proje adından gelir; kesinleşmemişse (role_note) server / client sayısı BOŞ
     (manuel). Standby server ayrı paket (redundant: server + standby). Sayı tahmin edilmez."""
+    from .readiness import pc_station_evidence
+    pcev = pc_station_evidence(getattr(an, "netpro", None))
     es_any = any(o.in_es for o in an.os_projects)
     pool = [o for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference")]
     roles: dict[str, int] = {}
@@ -397,6 +404,9 @@ def counts_from_analysis(an) -> LicenseInputs:
     if roles.get("es"):
         counts["es"] = roles["es"]
         notes.append(f"ES: {roles['es']}.")
+    elif pcev["es"]:
+        counts["es"] = len(pcev["es"])     # HW Config'te ES adlı PC station'lar
+        notes.append(f"ES: {len(pcev['es'])} (PC station: {', '.join(pcev['es'][:6])}).")
     elif an.as_folders or getattr(getattr(an, "discovery", None), "projects", None) or any(o.in_es for o in an.os_projects):
         counts["es"] = 1          # ES'te çalışılan STEP 7 / OS projesi var (OS projesi adında ES / ENG yok): Engineering Station = 1
         notes.append("ES: 1 (backup'ın alındığı Engineering Station; ES OS projesi adında ES / ENG yok).")
@@ -427,12 +437,24 @@ def counts_from_analysis(an) -> LicenseInputs:
             total += max(k, len(grp))
             if not k and len(grp) < 2:
                 blind.append(grp[0].info.name)
+        only_single = not any(roles.get(k) for k in ("server", "standby", "client"))
+        if only_single and len(by_name) == 1 and len(pcev["os"]) > total:
+            total = len(pcev["os"])          # WinCC Appl. (Ref.) taşıyan OS PC station'ları: aynı projeyi çalıştıran single station'lar
+            blind = []
+            notes.append(f"OS Single Station PC'leri (HW Config PC station, WinCC Appl. / Ref.): {', '.join(pcev['os'])}.")
         counts["os_single"] = total
         notes.append(f"OS Single Station: {total} ({len(by_name)} OS projesi"
                      + ("; aynı OS projesinin birden fazla PC kopyası / PC station kaydı var" if total > len(by_name) else "") + ").")
         if blind:
             confirms.append(("OS Single Station adedi", SINGLE_CONFIRM + ": " + ", ".join(blind[:6])
                              + " (adet OS projesi sayısı; ikinci PC için kanıt yok)."))
+    if pool and not unsure_srv and not unsure_cli:
+        # tüm OS rolleri belli: backup'ta olmayan tür = 0 (bilinmiyor değil; hedef konfigürasyon farkı bununla hesaplanır).
+        # Client olup server'ı olmayan yapı tutarsız (server backup dışında olabilir): server bilinmiyor kalır.
+        zero = ["os_client", "os_single"] + ([] if counts.get("os_client") else ["os_server"])
+        for k in zero:
+            if counts.get(k) is None:
+                counts[k] = 0
     ex = effective_existing(an.manual)
     flags: list[tuple[str, str, str]] = []
     ops = pool or list(an.os_projects)
@@ -450,6 +472,11 @@ def counts_from_analysis(an) -> LicenseInputs:
     for label, keys in (("BATCH", ("batch_server", "batch_client")), ("Route Control", ("route_control", "route_control_center")),
                         ("PH / IS", ("ph_is",)), ("OpenPCS 7", ("openpcs",))):
         have = any(k in ex for k in keys)
+        if label == "PH / IS" and not have and pcev["ph"]:
+            flags.append((label, "var (Process Historian PC station: " + ", ".join(pcev["ph"]) + ")", "HW Config PC station"))
+            confirms.append(("Process Historian", "PC station " + ", ".join(pcev["ph"]) + ": PH sürümü, lisansı ve "
+                             "update yolu müşteriden alınmalı (PH, OS server'lardan önce yükseltilir)."))
+            continue
         flags.append((label, "var (manuel giriş)" if have else MANUAL_ONLY, "manuel giriş" if have else "-"))
     os_present = any(r != "es" for r in roles)
     return LicenseInputs(counts, notes, flags, os_present, frozenset(roles), confirms)

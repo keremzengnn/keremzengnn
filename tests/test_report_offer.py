@@ -75,8 +75,8 @@ def test_options_table_in_html_and_excel_not_in_word(an):
 
 def test_station_counts_text():
     c = station_counts(Counter({"server (arşiv var)": 1, "server": 1, "standby": 1, "single": 2, "client": 5}), True, True)
-    assert station_counts_text(c) == ("ES 1 · Server 2 (redundant) · Standby 1 · Single 2 · Client 5 · "
-                                      "H-AS'e bağlı OS PC 5")
+    assert station_counts_text(c) == "ES 1 · Server 2 (redundant) · Standby 1 · Single 2 · Client 5"
+    assert c["h_os_pc"] == 5                       # sayı teklif Dayanak bilgisi için tutulur, satırda yazılmaz
     assert station_counts_text(station_counts(Counter({"client": 2}), False)) == "Client 2"
     assert is_h_cpu("6ES7 417-4HT14-0AB0") and is_h_cpu("6ES7 410-5HX08-0AB0") and not is_h_cpu("6ES7 416-3ES07-0AB0")
 

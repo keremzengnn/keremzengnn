@@ -72,6 +72,7 @@ class Inventory:
     sw_installed: object = None                          # parsers.installed_sw.InstalledSoftware (export backup'ta varsa)
     alm_keys: object = None                              # parsers.alm_keys.AlmKeys (export backup'ta varsa)
     os_rows: list = field(default_factory=list)          # [(OsProjectInfo, rol, yer)]
+    pc_evidence: dict = field(default_factory=dict)      # readiness.pc_station_evidence (NetPro PC station uygulamaları)
     symbol_sheets: list = field(default_factory=list)    # semboller.xlsx (envantere girmez)
     os_sigs: dict = field(default_factory=dict)          # {OS proje path: client_signature} (sadece client)
     confirm: list = field(default_factory=list)          # [confirm.ConfirmItem]: doğrulanamayanlar -> 'Teyit edilecekler'
@@ -194,11 +195,15 @@ def _hw_internal(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     pdirs = _proj_dirs(d)
     _hw_tree(src, pdirs, inv)
     tree_proj = {t.project for t in inv.hw_tree_stations} - inv.hw_tree_rejected
+    from .blockmap import orphan_s7h
     seen: dict = defaultdict(list)             # proje -> okunan .s7h içerikleri (özdeş kopya ikinci kez sayılmaz)
+    ids_cache: dict = {}
     for rel in d.s7h_files:
         proj = owner_project(rel.rsplit("/", 1)[0], pdirs)
         if proj in tree_proj:
             continue                           # station ağaçtan okundu: aynı modüller ikinci kez sayılmaz
+        if orphan_s7h(src, rel, ids_cache):
+            continue                           # silinmiş station'dan kalan .s7h (analiz ile aynı kural)
         try:
             one = scan_s7h(src.materialize(rel))
             if any(one == c for c in seen[proj]):
@@ -831,7 +836,7 @@ def _file_role(src: Source, o) -> str:
     except Exception:  # noqa: BLE001 - rol okuma hatası envanteri durdurmaz
         return ""
     if ev is not None and ev.confidence == "high" and ev.role in ("single", "server", "client"):
-        return "client" if ev.role == "client" else "server"
+        return ev.role                           # single (ProjectType=1) ayrı: lisans / istasyon sayımı Single Station
     return ""
 
 
@@ -1090,6 +1095,10 @@ def _client_group_text(inv: Inventory, items: list) -> str:
             f"ayrı: {', '.join(others)}")
 
 
+def _join_names(names: list[str], n: int = 4) -> str:
+    return ", ".join(names[:n]) + (f" (+{len(names) - n})" if len(names) > n else "")
+
+
 def _os_state_rows(inv: Inventory, stale: set) -> list[list]:
     """Mevcut durum OS satırları rol bazlı gruplu (proje başına satır yok)."""
     by_role: dict = defaultdict(list)
@@ -1098,7 +1107,7 @@ def _os_state_rows(inv: Inventory, stale: set) -> list[list]:
             continue
         by_role[role].append((o, yer))
     titles = {"server": "OS server", "server (arşiv var)": "OS server", "standby": "OS standby", "es": "OS ES",
-              "reference": "OS referans", "library": "OS library", "client": "OS client"}
+              "reference": "OS referans", "library": "OS library", "client": "OS client", "single": "OS single station"}
     merged: dict = defaultdict(list)
     for role, items in by_role.items():
         merged[titles.get(role, f"OS {role}")] += [(o, yer, role) for o, yer in items]
@@ -1112,7 +1121,12 @@ def _os_state_rows(inv: Inventory, stale: set) -> list[list]:
                             for o, y, r in sorted(items, key=lambda x: x[0].name))
             if len(items) > 1:   # index_page rol sayısını değerin başındaki 'N proje' ibaresinden okur
                 val = f"{len(items)} proje: {val}"
+            pcs = inv.pc_evidence.get("os") or []
+            if title == "OS single station" and len(pcs) > len(items):
+                val += f"; {len(pcs)} OS PC'sinde çalışıyor (PC station: {_join_names(pcs)})"
         rows.append(["OS", title, val])
+    if inv.pc_evidence.get("ph"):
+        rows.append(["OS", "Process Historian", "PC station: " + _join_names(inv.pc_evidence["ph"])])
     return rows
 
 
@@ -1189,7 +1203,7 @@ def _installed_rows(inv: Inventory, rows: list[list]) -> None:
 
 
 def _station_counts_line(inv: Inventory, stale: set) -> str:
-    """'ES 1 · Server 2 (redundant) · Standby 1 · Client 5 · H-AS'e bağlı OS PC 3' (analiz raporu 'Mevcut mimari' ile aynı
+    """'ES 1 · Server 2 (redundant) · Standby 1 · Client 5' (analiz raporu 'Mevcut mimari' ile aynı
     biçim: readiness.station_counts_text). ES içindeki OS projeleri (yoksa hepsi); rolü belirlenemeyen sayılmaz."""
     from .readiness import is_h_cpu, station_counts, station_counts_text
     rows = [(o, role, yer) for o, role, yer in inv.os_rows if o.project not in stale and role not in ("", "library", "reference")]
@@ -1197,7 +1211,7 @@ def _station_counts_line(inv: Inventory, stale: set) -> str:
     roles = Counter(role for _o, role, yer in rows if yer == "ES" or not es_any)
     h = any(k[0] == "CPU" and is_h_cpu(k[1], k[2]) for st in inv.hw_stations for k in st["items"]) or any(
         t.h_sync or any(is_h_cpu(o, n) for o, _fw, n in t.cpus) for t in inv.hw_tree_stations if t.project not in stale)
-    return station_counts_text(station_counts(roles, h, es_any)) if roles or es_any else ""
+    return station_counts_text(station_counts(roles, h, es_any, inv.pc_evidence)) if roles or es_any else ""
 
 
 def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
@@ -1219,7 +1233,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                  f"Multiproject: {', '.join(Path(m).stem for m in d.multiprojects) or '-'}; {len(d.projects)} proje, "
                  f"{len(d.block_folders)} block klasörü ({n_empty} boş), {len(d.os_projects)} OS projesi, "
                  + (f"{len(d.cfg_exports)} HW Config export" if d.cfg_exports or not inv.hw_tree_stations
-                    else f"HW backup'tan okundu ({len(inv.hw_tree_stations)} station)")])
+                    else f"HW backup'tan okundu ({len(inv.hw_tree_stations) + len({x[0] for x in inv.hw_scan if x[2] == SRC_S7H})} station)")])
     st_txt = _station_counts_line(inv, stale)
     if st_txt:
         rows.append(["Genel", "İstasyon sayıları", st_txt])
@@ -1363,7 +1377,9 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     from . import netpro_view
     from .parsers.netpro import read_netpro
     n = read_netpro(src, None, sorted(set(_proj_dirs(d))))
-    rows = [[r[0], r[1], r[2], r[3] + (" (başka proje)" if r[4] == "Hayır" else "")] for r in netpro_view.rows(n)]
+    from .readiness import pc_station_evidence
+    inv.pc_evidence = pc_station_evidence(n)
+    rows = [[r[0], r[1], r[2], r[3] + (" (backup dışı)" if r[4] == "Hayır" else "")] for r in netpro_view.rows(n)]
     if rows:
         inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS[:4]), rows, widths=[24, 32, 26, 50]))
     for topic, action, where in netpro_view.confirm_items(n):

@@ -219,7 +219,7 @@ def test_required_setup_rows_and_architecture():
     assert len(items) <= report.ARCH_MAX
     txt = " ".join(items)
     assert "2 station (H: 1, H olmayan: 1)" in txt
-    assert "İstasyonlar:** ES 1 · Server 1 (redundant) · Standby 1 · Client 2 · H-AS'e bağlı OS PC 2" in txt
+    assert "İstasyonlar:** ES 1 · Server 1 (redundant) · Standby 1 · Client 2." in txt
     assert "Opsiyon / add-on:** 1 kullanılıyor" in txt
 
 

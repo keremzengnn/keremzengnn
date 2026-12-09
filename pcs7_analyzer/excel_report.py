@@ -313,9 +313,10 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     for i, g in enumerate(an.client_groups, 1):
         for mbr in g.members:
             group_of[mbr] = f"G{i}" + (" (referans)" if g.is_reference else "")
+    from .licenses import role_label
     for o in sorted(an.os_projects, key=lambda o: (not o.in_es, o.info.name)):
         s = o.sfc or {}
-        rows.append([tr_upper(an.mp_of(o.info.project)) if o.in_es else "-", o.info.name, o.role, os_role_note(o),
+        rows.append([tr_upper(an.mp_of(o.info.project)) if o.in_es else "-", o.info.name, role_label(o), os_role_note(o),
                      "ES" if o.in_es else "OS PC kopyası", group_of.get(o.info.path, ""), o.info.n_files,
                      o.pictures.get("custom", 0), o.pictures.get("faceplate", 0) + o.pictures.get("f_faceplate", 0),
                      len(o.scripts),

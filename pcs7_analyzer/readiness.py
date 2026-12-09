@@ -9,6 +9,7 @@ Durum değerleri: "Var", "Kısmen", "Yok", "VERİ YOK" (backup'tan okunamaz, kul
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 from .fmt import fmt_num
@@ -35,29 +36,57 @@ def unverified_findings(an) -> list:
 
 
 STATION_KEYS = (("es", "ES"), ("server", "Server"), ("standby", "Standby"), ("single", "Single"), ("client", "Client"),
-                ("h_os_pc", "H-AS'e bağlı OS PC"))
+                ("ph", "Process Historian"), ("h_os_pc", "H-AS'e bağlı OS PC"))
+
+_ES_NAME = re.compile(r"^(es|eng)(?![a-z])", re.I)
+
+
+def pc_station_evidence(netpro) -> dict[str, list[str]]:
+    """NetPro / HW Config PC station'larından PC rolleri (PcStation.apps): {'es', 'os', 'ph'} -> PC station adları.
+    'os' = WinCC Appl. veya WinCC Appl. Ref. taşıyan, adı ES / ENG ile başlamayan PC (ES üzerindeki OS ES lisansındadır);
+    'es' = adı ES / ENG ile başlayan PC; 'ph' = Process Historian uygulaması olan PC."""
+    out: dict[str, list[str]] = {"es": [], "os": [], "ph": []}
+    for p in getattr(netpro, "pc_stations", None) or []:
+        name, apps = str(getattr(p, "name", "")), set(getattr(p, "apps", None) or [])
+        if "ph" in apps:
+            out["ph"].append(name)
+        elif _ES_NAME.match(name):
+            out["es"].append(name)
+        elif apps & {"wincc", "wincc_ref"}:
+            out["os"].append(name)
+    return {k: sorted(set(v)) for k, v in out.items()}
 
 
 def station_counts_text(c: dict) -> str:
-    """Tek satır istasyon sayıları ('ES 1 · Server 2 (redundant) · Standby 1 · Client 5 · H-AS'e bağlı OS PC 3');
+    """Tek satır istasyon sayıları ('ES 1 · Server 2 (redundant) · Standby 1 · Client 5 · Process Historian 1');
     sıfır / bilinmeyen kalem yazılmaz. Rapor (Mevcut mimari) ve envanter (Mevcut durum) aynı biçimi kullanır."""
     parts = []
     for k, label in STATION_KEYS:
+        if k == "h_os_pc":          # kullanıcı kararı: istasyon satırında yok (yalnız teklif Dayanak bilgi satırında, açıklamalı)
+            continue
         n = c.get(k) or 0
         if n:
             parts.append(f"{label} {n}" + (" (redundant)" if k == "server" and c.get("standby") else ""))
     return " · ".join(parts)
 
 
-def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = False) -> dict:
+def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = False, pcs: dict | None = None) -> dict:
     """Rol sayılarından istasyon sayıları. 'server (arşiv var)' = server; OS projeleri ES (.s7p) içindeyse ES en az 1;
-    H-AS'e bağlı OS PC = H-system varsa server + standby + single (teklif kuralıyla aynı)."""
+    H-AS'e bağlı OS PC = H-system varsa server + standby + single (teklif kuralıyla aynı).
+    pcs (`pc_station_evidence`): Single Station projesi + server / client yoksa OS PC sayısı = WinCC uygulamalı PC
+    station sayısı (WinCC Appl. Ref. = aynı projeyi çalıştıran ek single station); ES ve Process Historian PC sayısı."""
     r = Counter()
     for role, n in dict(roles).items():
         r["server" if str(role).startswith("server") else str(role)] += n
     out = {k: r.get(k, 0) for k, _ in STATION_KEYS if k != "h_os_pc"}
     if es_present:
         out["es"] = max(out["es"], 1)
+    if pcs:
+        if pcs.get("os") and out["single"] and not (out["server"] or out["standby"] or out["client"]):
+            out["single"] = max(out["single"], len(pcs["os"]))
+        if pcs.get("es") and (es_present or out["es"]):
+            out["es"] = max(out["es"], len(pcs["es"]))
+        out["ph"] = len(pcs.get("ph") or [])
     out["h_os_pc"] = (out["server"] + out["standby"] + out["single"]) if h_system else 0
     return out
 
@@ -65,9 +94,11 @@ def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = Fal
 def analysis_station_counts(an) -> dict:
     """Analysis -> station_counts (ES içindeki OS projeleri; sadece-OS girdide hepsi; library / referans hariç)."""
     es_any = any(o.in_es for o in an.os_projects)
-    roles = Counter(o.role for o in an.os_projects if (o.in_es or not es_any) and o.role not in ("library", "reference"))
+    from .licenses import lic_role
+    roles = Counter(lic_role(o) for o in an.os_projects
+                    if (o.in_es or not es_any) and o.role not in ("library", "reference"))
     h = any(is_h_station(s) for s in an.stations if getattr(s, "as_kind", "proses") == "proses")
-    return station_counts(roles, h, es_any)
+    return station_counts(roles, h, es_any, pc_station_evidence(getattr(an, "netpro", None)))
 
 
 def is_h_cpu(mlfb: str, name: str = "") -> bool:
@@ -160,7 +191,9 @@ def _extra_coverage(an) -> list[list[str]]:
                      VERI_YOK, "-",
                      "F-monitoring time her F alt grubu için aktif kanal switchover süresinden uzun olmalı; F Config Pack ve "
                      "Safety Matrix sürümü hedefe uygun mu teyit edilemez; müşteriden / HW Config'ten alınmalı"])
-    rows.append(["Process Historian / Information Server (sürüm, update seviyesi, OS)", VERI_YOK, "-",
+    ph_pcs = pc_station_evidence(getattr(an, "netpro", None))["ph"]
+    rows.append(["Process Historian / Information Server (sürüm, update seviyesi, OS)", KISMEN if ph_pcs else VERI_YOK,
+                 ("PH PC station: " + ", ".join(ph_pcs) + "; sürüm okunamaz") if ph_pcs else "-",
                  "Desteklenen yol: PH 2014 SP3 Upd6 / 2020 SP2 Upd6 / 2024 SP1 Upd2 -> 2024 SP1 Upd3; PH OS server'lardan ÖNCE "
                  "yükseltilir, OS değişirse Windows Server 2019/2022 ve tam backup/restore gerekir [1, 4.2 / 4.3 / 9.8.2]"])
     rows.append(["ES yazılım versiyonları (Step7Bas.ver / SIMATIC Version View: STEP 7, CFC, SFC, Basis/APL, PDM, F Systems)", VERI_YOK, "-",
@@ -198,7 +231,8 @@ def quote_inputs(an) -> list[list[str]]:
     rows.append(["S7 program (dolu block klasörü)", str(len(progs)), f"ombstx ({KANIT})"])
     es_any = any(o.in_es for o in an.os_projects)
     os_pool = [o for o in an.os_projects if o.in_es or not es_any]       # sadece-OS girdide hepsi
-    roles = Counter(o.role for o in os_pool)
+    from .licenses import role_label
+    roles = Counter(role_label(o) for o in os_pool)
     rows.append(["OS projeleri (ES içinde)" if es_any or not an.os_projects else "OS projeleri (.s7p yok: sadece WinCC)",
                  ", ".join(f"{r}: {n}" for r, n in sorted(roles.items())) or "-",
                  "wincproj"])
@@ -222,8 +256,8 @@ def quote_inputs(an) -> list[list[str]]:
     ex_txt = "; ".join(f"{r[0]} {r[1]}" + (f" ({r[2]})" if r[2] else "") for r in lv.existing_rows if r[1] != "" or r[2])
     rows.append(["Mevcut lisanslar", ex_txt or VERI_YOK, "manuel giriş (existing_licenses)" if ex_txt else "Mevcut lisans girilmedi"])
     cnt = lv.inputs.counts
-    rows.append(["Lisans upgrade istasyon sayıları (ES / OS server / OS client)",
-                 " / ".join(str(cnt[k]) if cnt.get(k) is not None else "-" for k in ("es", "os_server", "os_client")),
+    rows.append(["Lisans upgrade istasyon sayıları (ES / OS single station / OS server / OS client)",
+                 " / ".join(str(cnt[k]) if cnt.get(k) is not None else "-" for k in ("es", "os_single", "os_server", "os_client")),
                  "wincproj rolleri; '-' = manuel giriş"])
     fb300 = sum(b.fb_instances.get(300, 0) for b in an.as_folders if "SFC" in b.features)
     charts = sum(o.sfc.get("charts", 0) for o in os_pool if o.role in ("server", "es"))

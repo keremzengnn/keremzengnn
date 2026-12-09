@@ -424,8 +424,9 @@ def comm_as_as(c, an):
     out = []
     for b in an.as_folders:
         hits = [f"FB{x.number} {x.name}" for x in b.custom_blocks if pat.search(x.name)]
-        if "PCS 7 Lib V7.1" in b.features:
-            hits.append("COMM71 SEND_R/REC_R")
+        comm71 = sorted(n for n in (k.upper() for k in b.fb_by_name) if n in ("SEND_R", "REC_R"))
+        if comm71:                         # yalnız block klasöründe gerçekten varsa (V7.1 library'si olması yetmez)
+            hits.append("COMM71 " + "/".join(reversed(comm71)))
         if hits:
             out.append(_f(c, f"{b.as_label}: " + _short(hits, 6) + " -> karşı taraf (AS / multiproject / 3rd party)",
                           [b.info.dbf], Confidence.LOW, scope=b.as_label,

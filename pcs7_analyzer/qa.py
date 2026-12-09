@@ -737,6 +737,24 @@ def qa_contra_offer_model(q):
             yield Issue(HATA, "CONTRA_OFFER_MODEL", f"{mlfb} model adı teklifte '{model}', rapor/envanterde farklı", where)
 
 
+_ST_SEQ = re.compile(r"\bES \d+(?: \(redundant\))?(?: · [A-Za-z' -]+? \d+(?: \(redundant\))?)*")
+_ST_PART = re.compile(r"(ES|Server|Standby|Single|Client) (\d+)")
+
+
+def qa_contra_station_counts(q):
+    """İstasyon sayıları (ES / Server / Standby / Single / Client) tek: rapor 'Mevcut mimari', envanter 'İstasyon
+    sayıları' ve teklif Mühendislik açıklaması aynı sayıyı yazar (gerçek çıktıda ES 1 · Single 1 ↔ ES 2 · Single 9)."""
+    seen: dict[tuple, str] = {}
+    for where, t in _all_lines(q):
+        for m in _ST_SEQ.finditer(t):
+            key = tuple(sorted((k, int(n)) for k, n in _ST_PART.findall(m.group(0))))
+            if key:
+                seen.setdefault(key, where)
+    if len(seen) > 1:
+        yield Issue(HATA, "CONTRA_STATION_COUNTS", "İstasyon sayıları çıktılar arasında farklı: "
+                    + "; ".join(" · ".join(f"{k} {n}" for k, n in key) + f" ({w})" for key, w in sorted(seen.items())))
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
              qa_forbidden_words, qa_source_paths,
@@ -745,7 +763,7 @@ QA_CHECKS = [qa_unreadable,
              # çelişki kontrolleri
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
              qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
-             qa_contra_offer_opc, qa_contra_offer_model]
+             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

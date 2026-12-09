@@ -73,12 +73,14 @@ class PcStation:
     type_code: int
     n_connection_tables: int = 0    # RELID 52 ile bu station'a bağlı CO tablosu sayısı
     source: str = ""
+    apps: list = field(default_factory=list)   # PC uygulamaları (APP_KINDS değeri): 'wincc', 'wincc_ref', 'ph'
 
 
 @dataclass
 class NetPro:
     connections: list = field(default_factory=list)
     pc_stations: list = field(default_factory=list)
+    project_names: list = field(default_factory=list)       # backup'taki .s7p adları (partner backup'ta mı)
     per_station_counts: dict = field(default_factory=dict)   # {station: {tables, records, unique, anzverb}}
     art_dist: dict = field(default_factory=dict)             # {kod: adet} ham
     type_dist: dict = field(default_factory=dict)
@@ -119,6 +121,21 @@ def _rows(src, rel: str, unknown) -> list[dict] | None:
 _CO = re.compile(r"^(?:(.*)/)?conn/co_(\d+)/(homoverb|homtabv4|homtabv5)\.dbf$")
 _VT = re.compile(r"^(?:(.*)/)?conn/verbtab\.dbf$")
 _HS = re.compile(r"^(?:(.*)/)?homsave7/([^/]+)/hobject1\.dbf$")
+
+
+# hOmSave7/ccs7pcxx HOBJECT1.OBJTYP -> PC uygulaması (gerçek projede görüldü: PC station içindeki 'WinCC Appl.',
+# 'WinCC Appl. Ref.', 'Process Historian' nesneleri; UNITID -> s7hss30x 'PC' nesnesi -> UNITID -> PC station)
+APP_KINDS = {17895435: "wincc", 17895442: "wincc_ref", 17895449: "ph"}
+_APP_NAMES = (("wincc appl. ref", "wincc_ref"), ("wincc application ref", "wincc_ref"), ("wincc appl", "wincc"),
+              ("wincc application", "wincc"), ("process historian", "ph"))
+
+
+def _app_kind(o: dict) -> str:
+    k = APP_KINDS.get(_int(o.get("OBJTYP")))
+    if k:
+        return k
+    name = _s(o.get("NAME")).casefold()
+    return next((v for n, v in _APP_NAMES if name.startswith(n)), "")
 
 
 def _pc_code() -> int:
@@ -208,6 +225,7 @@ def read_netpro(src, unknown=None, project_dirs: list[str] | None = None) -> Net
         if m:
             pre = rel[:len(m.group(1))] if m.group(1) else ""
             hw.setdefault(pre, {})[m.group(2)] = rel
+    out.project_names = sorted(set(stems.values()))
     pc_code = _pc_code()
     art, typ = Counter(), Counter()
     for prefix in sorted(set(conn) | set(hw)):
@@ -230,6 +248,15 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
         for (t, i), o in h.objs.items():
             if _int(o.get("OBJLEVEL")) == hwtree.LVL_STATION and t == pc_code:
                 pcs[(t, i)] = PcStation(prefix, _s(o.get("NAME")), t, 0, f"{o['_rel']}: ID {i}")
+        for (t, i), o in h.objs.items():                 # PC uygulamaları -> station
+            kind = _app_kind(o) if "/ccs7pcxx/" in o["_rel"].lower() else ""
+            if not kind:
+                continue
+            st = h.station_of((t, i))
+            if st is not None:
+                pc = pcs.get((_int(st.get("OBJTYP")), _int(st.get("ID"))))
+                if pc is not None:
+                    pc.apps.append(kind)
     if conn is None:
         out.pc_stations += sorted(pcs.values(), key=lambda p: p.name)
         return
@@ -316,4 +343,4 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
     out.pc_stations += sorted(pcs.values(), key=lambda p: p.name)
 
 
-__all__ = ["Connection", "PcStation", "NetPro", "read_netpro", "REL_CONN_OWNER", "OBJ_CONN_TABLE"]
+__all__ = ["APP_KINDS", "Connection", "PcStation", "NetPro", "read_netpro", "REL_CONN_OWNER", "OBJ_CONN_TABLE"]

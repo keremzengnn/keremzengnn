@@ -78,6 +78,7 @@ class BlockMap:
     files: dict = field(default_factory=dict)              # {proje: {dosya: var/yok}}
     stats: dict = field(default_factory=dict)              # {proje: {sayısal tanı}} (isim yok)
     stations: dict = field(default_factory=dict)           # {(proje, station ID): (ad, tip)} (s7hstatx/HOBJECT1)
+    station_ids: dict = field(default_factory=dict)        # {proje: {OBJLEVEL 5 nesne ID'leri, her tip}} (s7hstatx/HOBJECT1)
 
     def station_for_s7h(self, project: str, s7h_rel: str) -> tuple[str, str] | None:
         """hOmSave7/s7hstatx/<ID hex>.s7h -> (station adı, tip); bulunamazsa None."""
@@ -88,9 +89,44 @@ class BlockMap:
             return None
         return self.stations.get((project, sid))
 
+    def is_orphan_s7h(self, project: str, s7h_rel: str) -> bool:
+        """Projenin station listesi okunduysa ve .s7h adı (ID hex) hiçbir station'a karşılık gelmiyorsa True: silinmiş
+        station'dan kalan eski kayıt (HW Config dosyayı silmez). Station listesi yoksa False (karar verilmez)."""
+        stem = s7h_rel.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        try:
+            sid = int(stem, 16)
+        except ValueError:
+            return False
+        ids = self.station_ids.get(project)
+        return bool(ids) and sid not in ids
+
     def for_folder(self, path: str) -> ProgramLink | None:
         low = path.lower()
         return next((x for x in self.links if x.block_folder and x.block_folder.lower() == low), None)
+
+
+def orphan_s7h(src, rel: str, cache: dict | None = None) -> bool:
+    """`BlockMap.is_orphan_s7h`in blockmap'siz hali (envanter): aynı klasördeki HOBJECT1.DBF'te station ID'leri okunur;
+    .s7h adı (ID hex) bunlardan biri değilse True (silinmiş station kaydı). DBF yok / okunamadı / ad hex değil -> False."""
+    folder, _, fn = rel.rpartition("/")
+    try:
+        sid = int(fn.rsplit(".", 1)[0], 16)
+    except ValueError:
+        return False
+    cache = {} if cache is None else cache
+    if folder not in cache:
+        ids: set = set()
+        hob = next((e.rel for e in src.entries if e.rel.lower() == f"{folder}/hobject1.dbf".lower()), None)
+        if hob:
+            try:
+                for r in _rows(src, hob):
+                    i, typ = _int(r.get("ID")), _int(r.get("OBJTYP"))
+                    if i is not None and (_int(r.get("OBJLEVEL")) == 5 or typ in STATION_TYPES):
+                        ids.add(i)
+            except Exception:  # noqa: BLE001 - okunamayan DBF: karar verilmez
+                ids = set()
+        cache[folder] = ids
+    return bool(cache[folder]) and sid not in cache[folder]
 
 
 def _rows(src, rel: str) -> list[dict]:
@@ -196,6 +232,8 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
     if files["hOmSave7/s7hstatx/HOBJECT1.DBF"]:
         for r in _rows(src, files["hOmSave7/s7hstatx/HOBJECT1.DBF"]):
             sid, typ = _int(r.get("ID")), _int(r.get("OBJTYP"))
+            if sid is not None and (_int(r.get("OBJLEVEL")) == 5 or typ in STATION_TYPES):
+                bm.station_ids.setdefault(pd, set()).add(sid)
             if sid is not None and typ in STATION_TYPES:
                 stations[sid] = (_str(r.get("NAME")), STATION_TYPES[typ])
                 bm.stations[(pd, sid)] = stations[sid]

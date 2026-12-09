@@ -535,6 +535,9 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
             hit = an.blockmap.station_for_s7h(pd, rel) if an.blockmap is not None else None
             if (pd, hit[0] if hit else "") in tree_stations or (not hit and pd in tree_projects):
                 continue       # ağaçtaki station'ın .s7h'si (veya eşlenemeyen kopyası): aynı modüller ikinci kez sayılmaz
+            if not hit and an.blockmap is not None and an.blockmap.is_orphan_s7h(pd, rel):
+                _unk(an, "hwconfig", rel, "station listesinde karşılığı olmayan .s7h (silinmiş station kaydı): sayılmadı")
+                continue
             groups[(pd, hit[0] if hit else "", hit[1] if hit else "")].append(rel)
     built: list[Station] = []
     for (pd, sname, stype), rels in sorted(groups.items()):

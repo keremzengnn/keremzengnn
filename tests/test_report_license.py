@@ -84,7 +84,7 @@ def test_counts_redundant_server_and_clients():
                                                _os("OSC01", "client"), _os("OSC02", "client"), _os("ENG", "es"),
                                                _os("PRJ_Ref", "reference")]))
     assert inp.counts["os_server"] == 2 and inp.counts["os_client"] == 2 and inp.counts["es"] == 1
-    assert inp.counts["os_single"] is None and inp.counts["batch_server"] is None
+    assert inp.counts["os_single"] == 0 and inp.counts["batch_server"] is None   # roller belli: single yok = 0
     assert any("redundant" in n for n in inp.notes)
     assert ("BATCH", licenses.MANUAL_ONLY, "-") in inp.flags
 

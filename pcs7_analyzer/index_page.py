@@ -153,7 +153,8 @@ def summary_lines(out_dir: Path) -> list[str]:
         ops = [o for o in rep["os_projects"] if isinstance(o, dict)]
         es_any = any(o.get("in_es") for o in ops)          # rapor 'Mevcut mimari' gibi: OS PC kopyaları rol sayımına girmez
         n_copies = sum(1 for o in ops if es_any and o.get("in_es") is False)
-        roles = Counter(str(o.get("role") or "?") for o in ops if not (es_any and o.get("in_es") is False))
+        roles = Counter(("single station" if o.get("license_role") == "single" else str(o.get("role") or "?"))
+                        for o in ops if not (es_any and o.get("in_es") is False))
     elif _state_rows(inv, "OS"):
         for r in _state_rows(inv, "OS"):   # 'OS server' / 'OS client' ... ; değer 'N proje …' ile başlayabilir
             m = re.match(r"\s*(\d+) proje", r[2] if len(r) > 2 else "")

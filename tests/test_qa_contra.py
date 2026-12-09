@@ -118,6 +118,18 @@ def test_contra_offer_model(tmp_path):
     assert "CONTRA_OFFER_MODEL" not in checks(tmp_path)
 
 
+def test_contra_station_counts(tmp_path):
+    """Gerçek çıktı: envanter 'ES 2 · Single 9' iken teklif açıklaması 'ES 1 · Single 1' yazıyordu."""
+    write_xlsx(tmp_path / "envanter.xlsx", {"Mevcut durum": [["Bölüm", "Konu", "Değer"],
+                                                             ["Genel", "İstasyon sayıları", "ES 2 · Single 9 · Process Historian 1"]]})
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Mühendislik": [["Position", "Type", "Hours", "Description"],
+                                                                ["0010", "Engineering", "", "PC — 2 OS istasyonu (ES 1 · Single 1)"]]})
+    assert checks(tmp_path)["CONTRA_STATION_COUNTS"][0].level == HATA
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Mühendislik": [["Position", "Type", "Hours", "Description"],
+                                                                ["0010", "Engineering", "", "PC — 11 OS istasyonu (ES 2 · Single 9)"]]})
+    assert "CONTRA_STATION_COUNTS" not in checks(tmp_path)
+
+
 def test_h_station_single_source():
     """417-4H / 414-4H da H (eski '5H' kalıbı saymıyordu: rapor 'H: 1', teklif '2 H' çelişkisi)."""
     st = lambda o, n, hs=0: NS(cpus=[(o, "V6.0", n)], h_sync=hs, inventory=Counter(), name=n, project="P")   # noqa: E731

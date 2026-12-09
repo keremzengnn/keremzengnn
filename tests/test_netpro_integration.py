@@ -27,7 +27,7 @@ def test_analysis_reads_netpro(tmp_path):
     assert ["AS_TWO", "Conn_C", "W#16#0001", "AS_ONE / PROJ_A", "Evet"] in rows
     assert ["AS_ONE", "Conn_A", "W#16#0001", "AS_FAR / OTHER_PRJ", "Hayır"] in rows
     assert not any("7" == c for r in rows for c in r)             # ART kodu sütunu yok
-    assert netpro_view.HEADERS == ["Station", "Bağlantı adı", "ID", "Partner (station / proje)", "Aynı proje"]
+    assert netpro_view.HEADERS == ["Station", "Bağlantı adı", "ID", "Partner (station / proje)", "Partner backup'ta"]
     assert all(c.local_id is not None and c.partner_id is None for c in an.netpro.connections)   # partner ID alanı yok: üretilmez
 
 
@@ -59,7 +59,7 @@ def test_excel_sheet_and_confirm(tmp_path):
     assert "Baglantilar" in names and names[:len(SHEETS)] == SHEETS
     sh = next(s for s in wb.sheets if s["name"] == "Baglantilar")
     text = " ".join(str(getattr(c, "value", c)) for r in sh["rows"] for c in r)
-    assert "Conn_A" in text and "Aynı proje" in text
+    assert "Conn_A" in text and "Partner backup'ta" in text
     items = netpro_view.confirm_items(an.netpro)
     assert [i for i in items if i[0] == "PC station" and "PC_ONE" in i[1]]          # PC station listesi yalnız teyit maddesinde
     assert not [r for r in netpro_view.rows(an.netpro) if r[0] == "PC_EMPTY"]       # bağlantısız PC station tabloda yok
@@ -77,8 +77,8 @@ def test_inventory_sheet(tmp_path):
     inv = build_inventory(_fixture(tmp_path))
     assert inv.has("Bağlantılar") and "Bağlantılar" in SHEET_ORDER
     sh = inv.sheet("Bağlantılar")
-    assert sh.headers == netpro_view.HEADERS[:4] and len(sh.rows) == 4 and not sh.note     # 'Aynı proje' sütunu yok
-    assert any(r[3].endswith(" (başka proje)") for r in sh.rows) and all(r[2].startswith("W#16#") for r in sh.rows)
+    assert sh.headers == netpro_view.HEADERS[:4] and len(sh.rows) == 4 and not sh.note     # 'Partner backup'ta' sütunu yok
+    assert any(r[3].endswith(" (backup dışı)") for r in sh.rows) and all(r[2].startswith("W#16#") for r in sh.rows)
     assert [c for c in inv.confirm if c.topic == "PC station"]
 
 
@@ -99,3 +99,13 @@ def test_partner_id_read_only_from_named_field():
     from pcs7_analyzer.parsers.netpro import PARTNER_ID_FIELDS, _first_int
     assert _first_int(({"LOCALID": 3}, {"REMID": "7"}, {}), PARTNER_ID_FIELDS) == 7
     assert _first_int(({"LOCALID": 3}, {}), PARTNER_ID_FIELDS) is None
+
+
+def test_partner_in_backup_column():
+    """Multiproject içinde başka projedeki partner 'Evet' (backup'ta), backup dışındaki partner 'Hayır'."""
+    from types import SimpleNamespace as N
+    c = lambda pp, same: N(project="P1", station="AS1", name="c", partner_station="X", partner_project=pp,
+                           local_id=1, partner_id=None, local_project_same=same)
+    np_ = N(connections=[c("OS", False), c("FAR", False)], project_names=["P1", "Os"])
+    rows = netpro_view.rows(np_)
+    assert sorted(r[4] for r in rows) == ["Evet", "Hayır"]

@@ -101,7 +101,9 @@ def test_symbol_step_failure_keeps_station_links(tmp_path):
 
 
 def test_s7h_hw_grouped_per_station(tmp_path):
-    """HW export yokken .s7h dosyaları (<station ID hex>.s7h) station adıyla ayrı AS olur; F_TRIG F-System değildir."""
+    """HW export yokken .s7h dosyaları (<station ID hex>.s7h) station adıyla ayrı AS olur; station listesinde (s7hstatx/
+    HOBJECT1 OBJLEVEL 5) ID'si olmayan .s7h silinmiş station'dan kalan kayıttır, sayılmaz (gerçek projede görüldü);
+    F_TRIG F-System değildir."""
     from pcs7_analyzer.demo import _s7h
     proj = _project(tmp_path)
     st = proj / "hOmSave7" / "s7hstatx"
@@ -110,11 +112,27 @@ def test_s7h_hw_grouped_per_station(tmp_path):
     (st / "99.s7h").write_bytes(_s7h([("6ES7 315-2EH14-0AB0", "V3.2")]))          # station listesinde yok
     an = analyze(tmp_path)
     by = {s.name: s for s in an.stations}
-    assert set(by) == {"ST_NORTH", "ST_SOUTH", "P1"}
+    assert set(by) == {"ST_NORTH", "ST_SOUTH"}
     assert by["ST_NORTH"].cpus[0][0] == "6ES7 417-4HT14-0AB0" and by["ST_NORTH"].station_text == "S7-400H"
-    assert by["P1"].cpus[0][0] == "6ES7 315-2EH14-0AB0"
+    assert any("99.s7h" in e.path and "silinmiş station" in e.reason for e in an.unknown.entries)
     from pcs7_analyzer.analyze import is_f_block_name
     assert not is_f_block_name("F_TRIG") and is_f_block_name("F_CH_DI")
+
+
+def test_orphan_s7h_without_blockmap(tmp_path):
+    """Envanter yolu (blockmap'siz): station listesinde ID'si olmayan .s7h silinmiş station kaydıdır."""
+    from pcs7_analyzer.blockmap import orphan_s7h
+    from pcs7_analyzer.demo import _s7h
+    from pcs7_analyzer.inventory import build_inventory
+    proj = _project(tmp_path)
+    st = proj / "hOmSave7" / "s7hstatx"
+    (st / "21.s7h").write_bytes(_s7h([("6ES7 417-4HT14-0AB0", "V4.5")]))
+    (st / "99.s7h").write_bytes(_s7h([("6ES7 315-2AH14-0AB0", "V3.3")]))
+    with open_source(tmp_path) as src:
+        rels = {e.name: e.rel for e in src.entries if e.name.endswith(".s7h")}
+        assert orphan_s7h(src, rels["99.s7h"]) and not orphan_s7h(src, rels["21.s7h"])
+    inv = build_inventory(tmp_path)
+    assert not any(m == "6ES7 315-2AH14-0AB0" for _p, _r, _k, m, _f, _n in inv.hw_scan)
 
 
 def test_symbol_cross_check_without_fb():
