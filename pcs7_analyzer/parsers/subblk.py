@@ -63,7 +63,7 @@ AUTHOR_LIBRARY = {
     "ELEM_400": "CFC ELEMENTA",
     "ES_MAP": "CFC generated",  # CFC'nin ürettiği FC/DB'ler
     "ES_SFC": "SFC system",
-    "COMM71": "PCS 7 Library V7.1 COMM",
+    "COMM71": "PCS 7 Library V7.1",
     "F_SAFE": "S7 F Systems Failsafe Blocks",  # F_SAFE13 = V1_3
     "SIMATIC": "SIMATIC system / Standard Library",
     "SIEMENS": "Siemens add-on (ör. Modbus TCP)",
@@ -97,7 +97,8 @@ _AUTHOR_PATTERNS = [
     (re.compile(r"^(ELEMENTA|ELEM_[34]00)$", re.I), "CFC ELEMENTA"),
     (re.compile(r"^ES_MAP\w*$", re.I), "CFC generated"),
     (re.compile(r"^ES_SFC\w*$", re.I), "SFC system"),
-    (re.compile(r"^(COMM71|BASIS7\w*|CHN71)\w*$", re.I), "PCS 7 Library V7.1 COMM"),
+    (re.compile(r"^(COMM71|BASIS7\w*|CHN71|TECHN7\d)\w*$", re.I), "PCS 7 Library V7.1"),   # TECHN71: DIG_MON, RATIO_P …
+    (re.compile(r"^RED_IO\d{2}$", re.I), "Redundant IO library"),     # RED_IN / RED_OUT / RED_DIAG / RED_STAT (Siemens)
     (re.compile(r"^F_SAFE\w*$", re.I), "S7 F Systems Failsafe Blocks"),
     (re.compile(r"^SIMATIC\w*$", re.I), "SIMATIC system / Standard Library"),
     (re.compile(r"^SIEMENS\w*$", re.I), "Siemens add-on (ör. Modbus TCP)"),
@@ -146,7 +147,7 @@ def is_known_integrator(author: str) -> bool:
 
 # Block kategorileri (envanter, rapor, Excel, checks tek tanım)
 CAT_CUSTOM = "Custom"
-CAT_PROTECTED_NON_SIEMENS = "Şifreli, Siemens dışı"
+CAT_PROTECTED_NON_SIEMENS = "Şifreli, tanınmayan author"
 CAT_UNKNOWN_AUTHOR = "Tanınmayan author"
 CAT_MODBUS = "Modbus"
 CAT_ADDON = "Siemens add-on"
@@ -160,7 +161,7 @@ CAT_HEADERLESS = "Header'sız"
 CUSTOM_LIKE = (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR, CAT_HEADERLESS)
 
 _STD_LIBS = {"APL", "Basis Library", "PCS 7 Industry Library", "CFC ELEMENTA", "CFC generated",
-             "SIMATIC system / Standard Library"}
+             "SIMATIC system / Standard Library", "Redundant IO library"}
 
 
 def block_category(header, protected: bool, symbol: str = "") -> str | None:
@@ -180,7 +181,7 @@ def block_category(header, protected: bool, symbol: str = "") -> str | None:
         return CAT_LM
     if lib == "S7 F Systems Failsafe Blocks" or (unknown and is_f_block_name(name)):
         return CAT_FSYS
-    if lib == "PCS 7 Library V7.1 COMM":
+    if lib == "PCS 7 Library V7.1":
         return CAT_V71
     if lib == "SFC system":
         return CAT_SFC

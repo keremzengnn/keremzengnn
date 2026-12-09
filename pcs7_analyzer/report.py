@@ -537,7 +537,7 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
     rows = []
     if fam:
         note = (f"{fam} → {' → '.join(path)} (iç prosedür).\nDoğrudan geçiş manual'a göre mümkün [1, Bölüm 4.3]."
-                + (" V9.1 adımı için projenin V8.2.x olması şart [4]." if "V9.1" in path else ""))
+                + (" V9.1 SP2 adımı için projenin V8.2 olması şart [4]." if "V9.1 SP2" in path else ""))
         note += "\n" + version_note(fam)
         low = an.pcs7_family_confidence != Confidence.HIGH.value
         rows.append(["Proje migration", STATUS_CONFIRM if low else STATUS_OK,
@@ -581,11 +581,8 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
             feats = [x for x in (b.features if b else []) if x not in ("APL", "Basis", "ELEMENTA", "F-System",
                                                                          "Logic Matrix", "SFC")]
             parts = (["En büyük AS."] if "AS_SIZE" in ids else [])
-            if b and "SFC" in b.features:
-                visu = [(o.info.name, o.sfc.get("charts", 0)) for o in an.os_projects
-                        if o.in_es and o.sfc.get("filled")]
-                parts.append("SFC: " + (", ".join(f"{n} chart {o}'de görselleştiriliyor" for o, n in visu)
-                                        if visu else f"{b.fb_instances.get(300, 0)} instance") + ".")
+            if b and "SFC" in b.features:     # AS'e ait sayı (SFC instance); OS'teki chart sayısı tüm OS için tek, satır satır yinelenmez
+                parts.append(f"SFC: {b.fb_instances.get(300, 0)} SFC instance (FB300).")
             lm = an.lm_status.get(asl)
             if lm:
                 parts.append(f"Logic Matrix {lm['status'].split(' (')[0]}.")
@@ -819,7 +816,7 @@ def _os_rows(an: Analysis) -> list[list[str]]:
         base = servers or ops
         pics = sum(o.pictures.get("custom", 0) for o in base)
         scripts = sorted({s.rsplit("/", 1)[-1].rsplit(".", 1)[0] for o in base for s in o.scripts})
-        line2 = f"{pics} custom process picture" + (f", VBS global script'ler ({_fmt_list(scripts, 4)})" if scripts else "")
+        line2 = f"{pics} custom PDL picture" + (f", VBS global script'ler ({_fmt_list(scripts, 4)})" if scripts else "")
         rows.append([tr_upper(mp) if mp != "-" else "-", ", ".join(parts) + "\n" + line2])
     return rows
 
@@ -1018,7 +1015,7 @@ def _software_rows(an: Analysis, full: bool = True) -> list[list[str]]:
         if "Modbus TCP / Siemens add-on" in b.features:
             lines.append("Modbus TCP / Siemens add-on")
         if "PCS 7 Lib V7.1" in b.features:
-            lines.append("PCS 7 Library V7.1 COMM")
+            lines.append("PCS 7 Library V7.1")
         if "F-System" in b.features:
             vs = sorted({author_version(a) or a for a in b.libraries.get("S7 F Systems Failsafe Blocks", {})})
             fb = [x.split(" ", 1)[-1] for x in b.f_blocks_from_symbols]
@@ -1027,7 +1024,7 @@ def _software_rows(an: Analysis, full: bool = True) -> list[list[str]]:
         if b.standard_blocks:
             lines.append("Siemens standart (isimden): " + _fmt_list(sorted({x.split(" ", 1)[-1] for x in b.standard_blocks}), 6))
         if b.protected:
-            lines.append(f"Know-how protected (Siemens dışı): {_fmt_list(b.protected, 5)}")
+            lines.append(f"Know-how protected (tanınmayan author): {_fmt_list(b.protected, 5)}")
         custom = []
         if b.custom_blocks:
             names = [c.name.replace(" (symbol)", "") or f"FB{c.number}" for c in b.custom_blocks]
@@ -1127,7 +1124,7 @@ def project_line(an: Analysis) -> str:
 
 
 OPTIONS_HEADING = "Kullanılan opsiyon / add-on"
-SETUP_HEADERS = ["Ürün", "Mevcut sürüm", "Gerekli kalem", "Adet"]
+SETUP_HEADERS = ["Ürün", "Mevcut sürüm", "Teklifte"]
 OFFER_HEADERS = ["Item Group", "MLFB", "Adet", "Ürün"]
 # required_setups id -> teklif kalemi açıklamasında aranan anahtar (offer.rules items[].desc); block library adı -> sürüm
 _SETUP_OFFER_KEYS = {"industry": ("industry library",), "logic_matrix": ("logic matrix",), "f_systems": ("f systems",),
@@ -1191,24 +1188,30 @@ def _setup_version(an: Analysis, r) -> str:
 
 
 def required_setup_rows(an: Analysis, full: bool = True) -> list[list[str]]:
-    """'Kullanılan opsiyon / add-on': [Ürün, Mevcut sürüm, Gerekli kalem, Adet] (required_setups + teklif kalemleri)."""
+    """'Kullanılan opsiyon / add-on': [Ürün, Mevcut sürüm, Teklifte] (required_setups + teklif kalemleri).
+    Tanınmayan author'lar tek satırda (author başına satır yok)."""
     oi = offer_inputs(an)
     items = list(oi.items) if oi is not None else []
     other = " ".join(str(x[2]) for x in getattr(oi, "other_costs", []) or []).lower() if oi is not None else ""
-    rows = []
+    rows, unknown = [], []
     for r in getattr(an, "required_setups", None) or []:
+        if r.setup_id == "unknown_author":
+            unknown.append(r.name.split(": ", 1)[-1])
+            continue
         keys = _SETUP_OFFER_KEYS.get(r.setup_id, ())
         hit = [p for p in items if keys and not (p.item_group or "").startswith("Lisans upgrade")      # istasyon paketleri değil
                and any(k in (p.desc or "").lower() for k in keys)]
         if hit:
-            need = "; ".join(f"{p.desc} ({p.mlfb})" if p.mlfb else p.desc for p in hit)
-            qty = "-" if any(p.qty is None for p in hit) else str(sum(p.qty for p in hit))
+            need = "; ".join((f"{p.desc} ×{p.qty}" if p.qty else p.desc) + (f" ({p.mlfb})" if p.mlfb else "") for p in hit)
         elif r.setup_id == "modbus" and "modbus" in other:
-            need, qty = "Diğer Maliyetler: lisans gereksinimi", "-"
+            need = "Diğer Maliyetler: add-on lisans satırı"
         else:
-            need, qty = ("teklifte ayrı kalem yok" if oi is not None and r.setup_id != "unknown_author" else "-"), "-"
+            need = "Ayrı kalem yok" if oi is not None else "-"
         name = r.name + (f" ({SETUP_UNUSED})" if setup_unused(an, r) else "")
-        rows.append([name, _setup_version(an, r), need if full else _wcap(need, 14), qty])
+        rows.append([name, _setup_version(an, r), need if full else _wcap(need, 14)])
+    if unknown:
+        rows.append([f"Tanınmayan author'lar: {_fmt_list(sorted(unknown), 6)}", "-",
+                     "Ayrı kalem yok; author'ların sahibini müşteriye sor"])
     return rows
 
 
@@ -1258,7 +1261,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
     doc.append(Heading(1, "Proje bilgileri"))
     doc.append(Bullets(_version_bullets(an)))
     if an.stations:
-        doc.append(Table(["AS", "MP", "CPU / haberleşme", "Saha I/O ve cihazlar", "V10.0 SP2"], _as_rows(an), cap("AS envanteri"),
+        doc.append(Table(["AS", "MP", "CPU / haberleşme", "Saha I/O ve cihazlar", "Released Modules V10.0 SP2"], _as_rows(an), cap("AS envanteri"),
                          widths=[9, 13, 28, 28, 22]))
     elif no_as_data(an):
         doc.append(Para(NO_AS_TEXT))
@@ -1278,7 +1281,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
     srows = required_setup_rows(an_all, full) if full else []                # Word'de yok (HTML / Excel'de; teklif kalemleri teklifle aynı)
     if srows:
         doc.append(Heading(1, OPTIONS_HEADING))
-        doc.append(Table(SETUP_HEADERS, srows, widths=[30, 16, 42, 12]))    # numarasız (Tablo 1-6 numaralandırması bozulmasın)
+        doc.append(Table(SETUP_HEADERS, srows, widths=[34, 16, 50]))    # numarasız (Tablo 1-6 numaralandırması bozulmasın)
 
     # ---------------- RİSKLER ----------------
     doc.append(Topline("RİSKLER"))

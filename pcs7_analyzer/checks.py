@@ -990,7 +990,7 @@ def hw_cpu_rt_sfc78(c, an):
         if not any(n.upper() == "CPU_RT" for n in b.block_names):
             continue
         for s in (x for x in an.stations if x.project == b.info.project):
-            for order, fw, name in s.cpus:
+            for order, fw, name in dict.fromkeys(s.cpus):     # H çiftinin aynı CPU / FW'si tek bulgu
                 t = _fw_tuple(fw)
                 h = bool(re.match(r"6ES7 ?41\d-\dH", order or "", re.I))
                 if t and ((h and t < (4, 5, 0)) or (not h and t < (5, 0, 0))):
@@ -1359,7 +1359,7 @@ CHECKS: list[Check] = [
     Check("HW_DISCONTINUED", "Discontinued modüller", "Released Modules'ta discontinuation tarihi olan modüller", L,
           f"{RELEASED}, Appendix A.1", hw_discontinued),
     # --- Block / library ---
-    Check("LIB_APL_V8", "APL library update", "APL V8.x block'ları: library update zorunlu", H, f"{SW_UPDATE}, 9.10.4", lib_apl_v8),
+    Check("LIB_APL_V8", "APL library update", "APL V8.x block'ları: library update zorunlu", L, f"{SW_UPDATE}, 9.10.4", lib_apl_v8),   # rutin adım (kullanıcı, 2026-12-09)
     Check("LIB_APL_MULTI_AS", "APL (OS çok AS)", "OS birden fazla AS'ye atanmışsa her AS APL >= V9.0.x olmalı", H,
           f"{SW_UPDATE}, 4.3", lib_apl_multi_as),
     Check("LIB_RESERVED_NUMBERS", "SFC ayrılmış numaralar", "FB245/246/300, FC240-250: SFC için ayrılmış, custom block çakışması", H,
@@ -1384,7 +1384,7 @@ CHECKS: list[Check] = [
     Check("LICENSES", "Lisanslar", "Kademeli upgrade paketleri ve opsiyon lisansları", M, f"{SW_UPDATE}, 4.3", licenses),
     Check("CAS_PH", "Arşiv (CAS / PH)", "CAS desteklenmiyor, PH/IS OS gereksinimi", M,
           f"{SW_UPDATE}, 4.2 / 4.3 / 9.8.2", cas_ph),
-    Check("BLK_CUSTOM", "Custom block'lar", "Custom block'lar (CFC kontrolü gerekli)", M, "-", blk_custom),
+    Check("BLK_CUSTOM", "Custom block'lar", "Custom block'lar (CFC kontrolü gerekli)", H, "-", blk_custom),   # en zor kalem (kullanıcı)
     Check("BLK_UNUSED", "Kullanılmayan block'lar", "Instance'sız custom/library FB'ler", L, "-", blk_unused),
     Check("BLK_SYMBOL_MISMATCH", "Symbol ↔ block", "Symbol'de olup block'u olmayan block'lar", M, "-", blk_symbol),
     Check("PROJ_MIN_VERSION", "Proje versiyonu", "Proje en az PCS 7 V7.1 SP4 olmalı", H, f"{SW_UPDATE}, 4.3",

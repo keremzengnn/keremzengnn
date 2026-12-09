@@ -61,7 +61,7 @@ WINCC_TO_PCS7 = {
 }
 
 # İç prosedür: kademeli yol
-STAGED_PATH = ["V8.2.4", "V9.1", "V10.0 SP2"]
+STAGED_PATH = ["V8.2 SP1", "V9.1 SP2", "V10.0 SP2"]     # iç prosedür (kullanıcı: 8.2.1 ve 9.1.2)
 
 
 def staged_path_from(pcs7: str | None) -> list[str]:
@@ -75,9 +75,9 @@ def staged_path_from(pcs7: str | None) -> list[str]:
     if major >= 10:
         return ["V10.0 SP2"]
     if major == 9:
-        return ["V10.0 SP2"] if minor >= 1 else ["V9.1", "V10.0 SP2"]
+        return ["V10.0 SP2"] if minor >= 1 else ["V9.1 SP2", "V10.0 SP2"]
     if major == 8 and minor >= 2:
-        return ["V9.1", "V10.0 SP2"]
+        return ["V9.1 SP2", "V10.0 SP2"]
     return STAGED_PATH
 
 
@@ -159,7 +159,7 @@ class CustomBlock:
     version: str
     instances: int
     headerless: bool
-    category: str = ""              # subblk.block_category (Custom / Şifreli, Siemens dışı / Tanınmayan author / Header'sız)
+    category: str = ""              # subblk.block_category (Custom / Şifreli, tanınmayan author / Tanınmayan author / Header'sız)
 
 
 @dataclass
@@ -615,7 +615,8 @@ def _stations_from_tree(src: Source, an: Analysis, project_dirs: list[str], tree
         for n in ts.nodes:
             if n.role == "head" and n.subsys == "DP":
                 if n.gsd:
-                    st.gsd[f"{n.family or n.gsd} ({n.gsd})"] += 1
+                    fam = n.family or n.gsd
+                    st.gsd[fam if fam == n.gsd else f"{fam} ({n.gsd})"] += 1      # ad = dosya adı ise tek yazılır
                 elif n.mlfb:
                     st.slaves[f"{n.family or n.mlfb} ({n.mlfb})"] += 1
         an.stations.append(st)
@@ -771,7 +772,7 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
     libs = set(summary)
     feat = []
     for lib, tag in [("APL", "APL"), ("Basis Library", "Basis"), ("Logic Matrix", "Logic Matrix"),
-                     ("SFC system", "SFC"), ("PCS 7 Library V7.1 COMM", "PCS 7 Lib V7.1"),
+                     ("SFC system", "SFC"), ("PCS 7 Library V7.1", "PCS 7 Lib V7.1"),
                      ("S7 F Systems Failsafe Blocks", "F-System"), ("CFC ELEMENTA", "ELEMENTA")]:
         if lib in libs:
             feat.append(tag)
@@ -819,6 +820,13 @@ def _dedupe_as_labels(an: Analysis) -> None:
     for lst in groups.values():
         if len(lst) < 2:
             continue
+        empty = [b for b in lst if getattr(b, "as_kind", "proses") == "boş"]
+        if empty and len(empty) < len(lst):     # H station'ın yedek CPU programı (yalnız OB1): asıl AS etiketi sade kalır
+            for b in empty:
+                b.as_label = f"{b.as_label} (boş S7 program)"
+            lst = [b for b in lst if b not in empty]
+            if len(lst) < 2:
+                continue
         projects = {b.info.project for b in lst}
         for b in lst:
             pname = (b.info.project or "-").rsplit("/", 1)[-1] or "-"
@@ -1516,7 +1524,7 @@ def _analyze_project_class(an: Analysis) -> None:
     confirmed = False
     prot = sum(len(b.protected) for b in folders)
     if prot:
-        reasons.append(f"know-how protected Siemens dışı block: {prot}")
+        reasons.append(f"know-how protected, tanınmayan author'lu block: {prot}")
     cats = Counter(c.category for b in folders for c in b.custom_blocks)
     integ = cats[CAT_CUSTOM]
     non_siemens = integ + cats[CAT_UNKNOWN_AUTHOR] + cats[CAT_PROTECTED_NON_SIEMENS]

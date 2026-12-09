@@ -167,10 +167,10 @@ def summary_lines(out_dir: Path) -> list[str]:
     elif rep or inv:
         lines.append("OS projeleri: bulunamadı")
 
-    # 4) Özel / custom block
-    special = _state_value(inv, "Library", "Özel block")
+    # 4) Dikkat edilecek block
+    special = _state_value(inv, "Library", "Dikkat edilecek block")
     if special:
-        lines.append(f"Özel / custom block: {special.split(' -> ')[0]}")
+        lines.append(f"Dikkat edilecek block: {special.split(' -> ')[0]}")
     elif isinstance(rep, dict) and rep.get("block_folders") is not None:
         n = sum(len(b.get("custom_blocks") or []) for b in rep["block_folders"])
         lines.append(f"Custom block: {n} ({len(rep['block_folders'])} block klasörü)")

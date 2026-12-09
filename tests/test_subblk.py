@@ -21,7 +21,7 @@ def test_decode_block_version(v, expected):
     ("AdvLib81", "APL"), ("AdvLib82", "APL"), ("AdvLib80", "APL"),
     ("AdvLibLM", "Logic Matrix"),          # en uzun prefix kazanır (AdvLib değil)
     ("DRIVER81", "Basis Library"), ("ELEMENTA", "CFC ELEMENTA"), ("ELEM_400", "CFC ELEMENTA"),
-    ("ES_MAP", "CFC generated"), ("ES_SFC", "SFC system"), ("COMM71", "PCS 7 Library V7.1 COMM"),
+    ("ES_MAP", "CFC generated"), ("ES_SFC", "SFC system"), ("COMM71", "PCS 7 Library V7.1"),
     ("F_SAFE13", "S7 F Systems Failsafe Blocks"), ("SIMATIC", "SIMATIC system / Standard Library"),
     ("SIEMENS", "Siemens add-on (ör. Modbus TCP)"),
     ("BM", "custom"), ("MANAR", "custom"), ("UK", "custom"),

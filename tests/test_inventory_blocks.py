@@ -1,4 +1,4 @@
-"""Envanter: kompakt block sayfaları ('Block klasörleri' + 'Özel bloklar'); standart library'ler tek tek listelenmez."""
+"""Envanter: kompakt block sayfaları ('Block klasörleri' + 'Bloklar'); standart library'ler tek tek listelenmez."""
 import re
 
 import pytest
@@ -23,7 +23,7 @@ def inv(tmp_path_factory):
 def _special(inv, proj):
     """{(tür, no): (satır, 'FB1990 ad (n inst.)' metni)} — gruplu detayın Block'lar hücresinden."""
     out = {}
-    for r in inv.sheet("Özel blok detayı").rows:
+    for r in inv.sheet("Blok detayı").rows:
         if r[0] != proj:
             continue
         for t in r[5].split(" · "):
@@ -34,7 +34,7 @@ def _special(inv, proj):
 
 
 def test_only_block_sheets(inv):
-    assert [s.name for s in inv.sheets] == ["Block klasörleri", "Özel bloklar", "Özel blok detayı"]
+    assert [s.name for s in inv.sheets] == ["Block klasörleri", "Bloklar", "Blok detayı"]
     assert inv.blockmap_diag and inv.block_data
 
 
@@ -53,11 +53,11 @@ def test_folders_compact(inv):
     assert "(APL: karışık versiyon)" in as01[3] and "Basis Library V8.1 – 1 block tipi" in as01[3]
     assert "CFC ELEMENTA" not in as01[3] and "ES_MAP" not in as01[3] and "CFC generated" not in as01[3]
     assert as01[3].split("; ")[-1].startswith("diğer Siemens: ")       # en sonda tek 'diğer Siemens: N'
-    assert as01[4].startswith("Custom ") and " · şifreli-Siemens dışı " in as01[4] and " · tanınmayan author " in as01[4]
+    assert as01[4].startswith("Custom ") and " · şifreli-tanınmayan author " in as01[4] and " · tanınmayan author " in as01[4]
     assert "Logic Matrix 2" in as01[4]
     as02 = next(r for r in sh.rows if r[0] == "AS02")
     assert "F-System 4" in as02[4]
-    assert "Custom 0 · şifreli-Siemens dışı 0 · tanınmayan author 0" in as02[4]     # risk kategorileri hep görünür
+    assert "Custom 0 · şifreli-tanınmayan author 0 · tanınmayan author 0" in as02[4]     # risk kategorileri hep görünür
     # AS02: çapraz kontrol (HW export station adı / symbol table) geçti -> doğrulanmış (analizle aynı mantık)
     assert as02[1].startswith("AS02 (S7 program AS02_Prog") and "DEMO_MP/AS02/ombstx/offline/0000000A" in inv.folder_as
     assert any(c.topic == "Block klasörü ↔ AS" for c in inv.confirm)
@@ -76,18 +76,18 @@ def test_special_blocks_custom_and_comm(inv):
 
 
 def test_special_summary_first(inv):
-    sm = inv.sheet("Özel bloklar")
+    sm = inv.sheet("Bloklar")
     assert sm.headers == ["Kategori", "Adet", "Block numaraları"]
     cats = [r[0] for r in sm.rows]
     order = I._cat_order()
     assert cats == sorted(cats, key=lambda c: order.get(c, 99))          # _cat_order sırası
     custom = next(r for r in sm.rows if r[0] == "Custom")
     assert "FB1990" in custom[2] and custom[1] >= 2
-    sh = inv.sheet("Özel blok detayı")
+    sh = inv.sheet("Blok detayı")
     assert sh.headers == ["Proje", "Klasör / AS", "Kategori", "Author", "Dil", "Block'lar"] and not sh.note
     assert all(len(r) == 6 for r in sh.rows)
     assert len({tuple(r[:5]) for r in sh.rows}) == len(sh.rows)           # (proje, AS, kategori, author, dil) başına tek satır
-    assert "Standart library" not in inv.sheet("Özel bloklar").note and "listelenmez" not in inv.sheet("Özel bloklar").note
+    assert "Standart library" not in inv.sheet("Bloklar").note and "listelenmez" not in inv.sheet("Bloklar").note
     assert "Klasörler (satır" not in inv.sheet("Block klasörleri").note
 
 
@@ -104,7 +104,7 @@ def test_summary_and_detail_no_truncation():
 
 
 def test_standard_libraries_not_listed(inv):
-    rows = inv.sheet("Özel blok detayı").rows
+    rows = inv.sheet("Blok detayı").rows
     authors = {r[3] for r in rows}
     assert not authors & {"AdvLib80", "AdvLib81", "AdvLib82", "DRIVER81", "ES_MAP"}     # ES_SFC = SFC kategorisi (WP1)
     s = _special(inv, "DEMO_MP/AS01")
@@ -113,7 +113,7 @@ def test_standard_libraries_not_listed(inv):
 
 
 def test_f_system_summarized(inv):
-    f = [r for r in inv.sheet("Özel blok detayı").rows if r[0] == "AS02" and r[2] == "F-System"]
+    f = [r for r in inv.sheet("Blok detayı").rows if r[0] == "AS02" and r[2] == "F-System"]
     assert len(f) == 2                                                   # author başına tek satır
     hl = next(r for r in f if "FB351" in r[5])
     assert [t.split(" ")[0] for t in hl[5].split(" · ")] == ["FB351", "FB352", "FB353"]
@@ -140,7 +140,7 @@ def _b(name="", author="", kind="FB", nr=1):
     ("", "", False, "", "Header'sız"),
     ("PUMP_CTRL", "BM", False, "", "Custom"),
     ("PUMP_CTRL", "BM", True, "", "Custom"),
-    ("PUMP_CTRL", "ZZZ", True, "", "Şifreli, Siemens dışı"),
+    ("PUMP_CTRL", "ZZZ", True, "", "Şifreli, tanınmayan author"),
     ("PUMP_CTRL", "ZZZ", False, "", "Tanınmayan author"),
     ("F_TRIG", "", False, "", None),
 ])
@@ -149,8 +149,8 @@ def test_special_category(name, author, protected, symbol, cat):
 
 
 def test_unknown_authors_one_line_in_note(inv):
-    unk = {r[3] for r in inv.sheet("Özel blok detayı").rows if r[2] == "Tanınmayan author"}
+    unk = {r[3] for r in inv.sheet("Blok detayı").rows if r[2] == "Tanınmayan author"}
     items = [c for c in inv.confirm if c.topic == "Block author'ları"]
     assert unk and len(items) == 1 and all(a in items[0].action for a in unk)      # tek madde, notta yok
-    assert "Tanınmayan author'lar" not in inv.sheet("Özel bloklar").note
-    assert "Tanınmayan author'lar" not in inv.sheet("Özel blok detayı").note
+    assert "Tanınmayan author'lar" not in inv.sheet("Bloklar").note
+    assert "Tanınmayan author'lar" not in inv.sheet("Blok detayı").note

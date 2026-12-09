@@ -20,10 +20,10 @@ def test_sheets(inv_out):
     inv, _ = inv_out
     names = [s.name for s in inv.sheets]
     assert names[:2] == ["Mevcut durum", "Hardware"] and names[-1] == "Teyit edilecekler"
-    for n in ("Projeler", "Block klasörleri", "Özel bloklar", "Özel blok detayı", "OS projeleri"):
+    for n in ("Projeler", "Block klasörleri", "Bloklar", "Blok detayı", "OS projeleri"):
         assert n in names
-    assert names.index("Özel bloklar") + 1 == names.index("Özel blok detayı")   # özet önce, detay altında
-    for gone in ("Bloklar", "Instance sayıları", "Library özeti", "DB family", "S7 program ↔ AS"):
+    assert names.index("Bloklar") + 1 == names.index("Blok detayı")   # özet önce, detay altında
+    for gone in ("Özel bloklar", "Instance sayıları", "Library özeti", "DB family", "S7 program ↔ AS"):
         assert gone not in names
 
 
@@ -37,7 +37,7 @@ def test_current_state(inv_out):
     assert rows[("Library", "APL")].startswith("V8.0: 1 block (AS01)") and "V9.1" in rows[("Library", "APL")] and "ESKI_BACKUP" not in rows[("Library", "APL")]
     assert "V10.0" not in rows[("Library", "APL")] and "karışık versiyon" in rows[("Library", "APL")]
     assert any(c.topic == "Library versiyonu" for c in inv.confirm)
-    # header'sız F-block'lar (AS02, symbol adıyla F_CH_DI…) 'Özel bloklar' sayfasındaki gibi F-System: header'sız custom değil
+    # header'sız F-block'lar (AS02, symbol adıyla F_CH_DI…) 'Bloklar' sayfasındaki gibi F-System: header'sız custom değil
     assert rows[("Library", "Custom FB")].startswith("4 FB integratör") and "1 FB header'sız (AS01 1)" in rows[("Library", "Custom FB")]
     assert "1 FB tanınmayan author'lu (AS01 1)" in rows[("Library", "Custom FB")]
     assert rows[("Hardware", "AS01")].startswith("CPU 414-5H PN/DP V6.0, CP 443-1 V3.0")
@@ -81,7 +81,7 @@ def test_diagnostics_field_type_and_length(tmp_path):
 
 def test_blocks_and_instances(inv_out):
     inv, _ = inv_out
-    rows = [r for r in inv.sheet("Özel blok detayı").rows if r[0] == "DEMO_MP/AS01"]
+    rows = [r for r in inv.sheet("Blok detayı").rows if r[0] == "DEMO_MP/AS01"]
     txt = " · ".join(r[5] for r in rows)
     assert "FB1827" not in txt                            # APL (Intlk16) tek tek listelenmez
     assert "FB1990 SINAMICS_G120 (1 inst.)" in txt

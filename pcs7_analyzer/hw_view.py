@@ -302,7 +302,7 @@ def station_summary(rows: list[list]) -> dict:
     by: dict[str, dict] = {}
     for r in rows:
         s = r[6]
-        d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0})
+        d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0, "oku_m": Counter()})
         n = r[5] if isinstance(r[5], int) else 1
         if s.startswith("Kontrol edilmedi"):
             d["nc"] += n
@@ -312,19 +312,21 @@ def station_summary(rows: list[list]) -> dict:
             d["yok"] += n
         elif "FW okunamadı" in s:
             d["oku"] += n
+            d["oku_m"][re.sub(r"\s*-\s+", " ", str(r[3] or r[2])).strip()] += n     # 'ET 200M- IM 153-2' -> 'ET 200M IM 153-2' 
         elif s.startswith("Released listesinde"):
             d["ok"] += n
     out = {}
     for st, d in by.items():
         parts = []
         if d["fw"]:
-            parts.append(f"{d['fw']} modül: FW güncellemesi gerekli")
+            parts.append(f"{d['fw']} modül FW güncellemesi gerektiriyor")
         if d["yok"]:
-            parts.append(f"{d['yok']} modül: Released listesinde yok")
+            parts.append(f"{d['yok']} modül listede yok")
         if d["oku"]:
-            parts.append(f"{d['oku']} modül: FW okunamadı")
+            mods = ", ".join(f"{m} ×{k}" for m, k in d["oku_m"].most_common(3))
+            parts.append(f"{mods}: tip listede var, FW backup'tan okunamadı (HW Config'te bak)")
         out[st] = "; ".join(parts) or ("Kontrol edilmedi (Released listesi yok)" if d["nc"] and not d["ok"]
-                                       else "Tümü Released listesinde")
+                                       else "Tüm modüller listede")
     return out
 
 

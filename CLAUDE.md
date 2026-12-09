@@ -210,6 +210,18 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
 - `.s7h` adı = station ID (hex); station listesinde olmayan .s7h silinmiş station kaydı, sayılmaz (`blockmap.orphan_s7h`).
 - NetPro "Partner backup'ta" sütunu (eski "Aynı proje" multiproject'te hep Hayır çıkıyordu).
 
+## Kullanıcı geri bildirimi (2026-12-09, Soda turu)
+- İç prosedür yolu `analyze.STAGED_PATH`: **V8.2 SP1 → V9.1 SP2 → V10.0 SP2** (8.2.4 / V9.1 yazılmaz).
+- `TECHN71` (DIG_MON, RATIO_P, STATEREP …) = PCS 7 Library V7.1; `RED_IO52` = Siemens Redundant IO library (custom değil).
+  Library etiketi "PCS 7 Library V7.1" (COMM eki yok). Tanınmayan author'lu şifreli block kategorisi "Şifreli, tanınmayan author".
+- Envanter sayfası "Bloklar" / "Blok detayı" ("özel" kelimesi yok). H station'ın yalnız OB içeren ikinci S7 programı listelenmez
+  (envanter notu; rapor etiketi sade "AS01", boş program "(boş S7 program)").
+- Etiketlerde "AS01 (As01 · 00000001)" parantezi yok; AS satırında SFC = o AS'in FB300 instance sayısı (OS chart sayısı yinelenmez).
+- Opsiyon tablosu `SETUP_HEADERS` = Ürün | Mevcut sürüm | Teklifte (Adet yok); tanınmayan author'lar tek satır.
+- Etki: `LIB_APL_V8` Düşük (rutin library update), `BLK_CUSTOM` Yüksek (en zor kalem).
+- `fark` alt komutu (`outdiff.py`): iki çıktı klasörü / zip'i -> `cikti_farki.md/.json` (Mevcut durum, Station, OS, Block klasörü,
+  Bulgu, Teklif, QA). Analizde `--compare-to <önceki çıktı>` revizyon.md'ye ek olarak cikti_farki.md de yazar.
+
 ## Readiness / güven / diagnostics
 - `readiness.py`: `backup_coverage` (ne var / ne yok + analize etkisi; Var / Kısmen / Yok / VERİ YOK), `quote_inputs`
   (teklif girdileri, süre/fiyat yok), `findings_rows` (güven: high -> KANIT, low -> ÇIKARIM; ÇIKARIM sarı). HTML/MD full

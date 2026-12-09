@@ -164,9 +164,9 @@ def _facts(an, has_pkgs: bool, ist=None) -> dict:
     sfc = any(o.sfc.get("filled") for o in an.os_projects if o.sfc)
     conn_txt = (" ".join(" ".join(o.opc) for o in an.os_projects) + " " + repr(getattr(an, "wincc_conn", ""))).lower()
     sis = [f"{x.kind}{x.number}" for b in an.as_folders for x in b.custom_blocks
-           if x.category.startswith(("Custom", "Şifreli, Siemens dışı")) and "F-System" in b.features]
+           if x.category.startswith(("Custom", "Şifreli, tanınmayan author")) and "F-System" in b.features]
     pcs = [f"{x.kind}{x.number}" for b in an.as_folders for x in b.custom_blocks
-           if x.category.startswith(("Custom", "Şifreli, Siemens dışı")) and "F-System" not in b.features]
+           if x.category.startswith(("Custom", "Şifreli, tanınmayan author")) and "F-System" not in b.features]
     cust = sis + pcs
 
     def _lst(lst):

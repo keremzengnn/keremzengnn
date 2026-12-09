@@ -144,7 +144,7 @@ def test_project_class_integrator_motor_is_not_standard_library():
 
 
 def test_project_class_legacy_library_and_no_data():
-    f = folder(libraries={"PCS 7 Library V7.1 COMM": {"COMM71": 3}}, features=["PCS 7 Lib V7.1"])
+    f = folder(libraries={"PCS 7 Library V7.1": {"COMM71": 3}}, features=["PCS 7 Lib V7.1"])
     an = an_([f])
     A._analyze_project_class(an)
     assert "eski library: PCS 7 Library V7.1" in "; ".join(an.project_class.reasons)
@@ -213,7 +213,7 @@ def test_required_setup_rows_and_architecture():
              net_structure=None)
     A._analyze_required_setups(an)
     rows = report.required_setup_rows(an)
-    assert rows[0][0] == "Advanced Process Library (APL)" and len(rows[0]) == len(report.SETUP_HEADERS) == 4
+    assert rows[0][0] == "Advanced Process Library (APL)" and len(rows[0]) == len(report.SETUP_HEADERS) == 3
     assert rows[0][1] == "V9.1"                                   # mevcut sürüm: block author'ından
     items = report.architecture_items(an)
     assert len(items) <= report.ARCH_MAX

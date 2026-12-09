@@ -75,7 +75,7 @@ def test_excel_no_caller_column_without_xutils(an, tmp_path):
 
 def test_inventory_special_blocks_caller_column(demo):
     inv = build_inventory(demo[1])
-    sh = inv.sheet("Özel blok detayı")
+    sh = inv.sheet("Blok detayı")
     # çağıran bilgisi kesin değil: envanterde sütun yok, tek teyit maddesi
     assert not any("Çağıran" in h for h in sh.headers)
     assert all(len(r) == len(sh.headers) for r in sh.rows) and sh.headers[-1] == "Block'lar"

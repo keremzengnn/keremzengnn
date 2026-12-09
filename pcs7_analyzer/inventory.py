@@ -59,7 +59,7 @@ class Inventory:
     block_data: list = field(default_factory=list)      # [(BlockFolderInfo, BlockFolder)] -> Mevcut durum
     blockmap_diag: str = ""                              # blockmap_tanisi.txt (isimler maskeli)
     folder_as: dict = field(default_factory=dict)        # {block klasörü rel: "AS02 (S7 program P, CPU 414-5H, S7-400H, rack/slot 0/3; ÇIKARIM)"}
-    special_blocks: list = field(default_factory=list)   # 'Özel bloklar' satırları (Kategori = sütun 2)
+    special_blocks: list = field(default_factory=list)   # 'Bloklar' satırları (Kategori = sütun 2)
     special_spans: list = field(default_factory=list)    # [(proje klasörü, block klasörü, ilk, son)] special_blocks içinde
     special_cats: Counter = field(default_factory=Counter)   # kategori -> block sayısı (eski kopyalar hariç; özet sayfası)
     blockmap: object = None                              # blockmap.BlockMap (bir kez çözülür)
@@ -325,12 +325,12 @@ def _scan_by_project(inv: Inventory, stale: set) -> dict:
     return out
 
 
-# --- Block klasörleri / Özel bloklar ---------------------------------------------------------------------------
+# --- Block klasörleri / Bloklar ---------------------------------------------------------------------------
 # Standart library block'ları (APL, Basis, Industry Library, ELEMENTA, CFC'nin ürettiği FC/DB, SFC system, SIMATIC
 # system, isimden tanınan IEC standart block'ları) tek tek listelenmez: sayıları 'Block klasörleri' -> "Library'ler".
 _OTHER_SIEMENS_LIBS = {"CFC ELEMENTA", "CFC generated", "SFC system", "SIMATIC system / Standard Library"}
 def _cat_order() -> dict:
-    """'Özel bloklar' sıralaması (risk önce); kategori tanımı parsers.subblk.block_category'de."""
+    """'Bloklar' sıralaması (risk önce); kategori tanımı parsers.subblk.block_category'de."""
     S = subblk
     cats = (S.CAT_PROTECTED_NON_SIEMENS, S.CAT_CUSTOM, S.CAT_UNKNOWN_AUTHOR, S.CAT_HEADERLESS, S.CAT_MODBUS, S.CAT_ADDON,
             S.CAT_COMM, S.CAT_LM, S.CAT_SFC, S.CAT_V71, S.CAT_FSYS)
@@ -340,14 +340,14 @@ def _cat_order() -> dict:
 def _cat_labels() -> dict:
     """'Dikkat edilecek block' hücresinde kısa etiketler."""
     S = subblk
-    return {S.CAT_CUSTOM: "Custom", S.CAT_PROTECTED_NON_SIEMENS: "şifreli-Siemens dışı",
+    return {S.CAT_CUSTOM: "Custom", S.CAT_PROTECTED_NON_SIEMENS: "şifreli-tanınmayan author",
             S.CAT_UNKNOWN_AUTHOR: "tanınmayan author", S.CAT_HEADERLESS: "header'sız", S.CAT_MODBUS: "Modbus",
             S.CAT_ADDON: "Siemens add-on", S.CAT_COMM: "haberleşme", S.CAT_LM: "Logic Matrix", S.CAT_SFC: "SFC",
             S.CAT_V71: "V7.1", S.CAT_FSYS: "F-System"}
 
 
 def special_category(b, protected: bool = False, symbol: str = "") -> str | None:
-    """Block (parsers.subblk.BlockHeader) 'Özel bloklar'da listelenecek mi? Kategori ya da None (standart library).
+    """Block (parsers.subblk.BlockHeader) 'Bloklar'da listelenecek mi? Kategori ya da None (standart library).
     Tek tanım: parsers.subblk.block_category."""
     return subblk.block_category(b, protected, symbol)
 
@@ -501,8 +501,11 @@ def _library_cell(bf, unv: set | None = None) -> str:
         vers: Counter = Counter()
         for a, n in cnt.items():
             vers[_author_ver(a, unv)] += n
+        labels: Counter = Counter()                 # aynı etiket (ör. 'PCS 7 Library V7.1' + sürümsüz author) tek satır
         for v, n in sorted(vers.items(), key=lambda kv: _ver_key(kv[0])):
-            parts.append(f"{lib + ' ' + v if v and v not in lib else lib} – {n} block tipi")
+            labels[lib + " " + v if v and v not in lib else lib] += n
+        for label, n in labels.items():
+            parts.append(f"{label} – {n} block tipi")
         if sum(1 for v in vers if re.match(r"V\d", v)) > 1:
             parts.append(f"({lib}: karışık versiyon)")
     if other:
@@ -521,7 +524,7 @@ def _block_text(kind: str, nr, name: str, n) -> str:
 
 def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = None,
                   detail: list | None = None) -> tuple[list[list], Counter, set]:
-    """Bir block klasörünün 'Özel bloklar' satırları + kategori başına block sayısı + tanınmayan author'lar.
+    """Bir block klasörünün 'Bloklar' satırları + kategori başına block sayısı + tanınmayan author'lar.
     F-System author başına tek satır (özet). nums verilirse {kategori: ["FB1990", ...]} doldurulur (özet sayfası)."""
     from .checks import STD_COMM_SFB
     order = _cat_order()
@@ -540,7 +543,7 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
             unk_authors.add(b.author.strip())
         n = bf.instances_per_fb.get(("FB", b.number), 0) if b.kind == "FB" and bf.memo_available else ""
         name = b.name or (f"{sym} (symbol)" if sym else "")
-        if detail is not None:        # 'Özel blok detayı': (proje, AS, kategori, author, dil, sıra, metin)
+        if detail is not None:        # 'Blok detayı': (proje, AS, kategori, author, dil, sıra, metin)
             detail.append((proj, label, cat, b.author, "" if cat == subblk.CAT_FSYS else b.language,
                            (b.kind, b.number), _block_text(b.kind, b.number, name, n)))
         if cat == subblk.CAT_FSYS:
@@ -567,7 +570,7 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
 
 
 def _attention_cell(cats: Counter) -> str:
-    """'Custom 5 · şifreli-Siemens dışı 0 · tanınmayan author 2 · Modbus 1' (risk kategorileri hep, diğerleri sıfır değilse)."""
+    """'Custom 5 · şifreli-tanınmayan author 0 · tanınmayan author 2 · Modbus 1' (risk kategorileri hep, diğerleri sıfır değilse)."""
     if not any(cats.values()):
         return "-"
     S, lab = subblk, _cat_labels()
@@ -581,7 +584,7 @@ SPECIAL_SUMMARY_NUMBERS = 15   # özet satırında listelenen block numarası sa
 
 
 def _special_rows_of(inv, info) -> list[list]:
-    """Bir block klasörünün 'Özel bloklar' satırları (inv.special_spans ile)."""
+    """Bir block klasörünün 'Bloklar' satırları (inv.special_spans ile)."""
     for _proj, path, s, e in getattr(inv, "special_spans", None) or []:
         if path == info.path:
             return inv.special_blocks[s:e]
@@ -589,7 +592,7 @@ def _special_rows_of(inv, info) -> list[list]:
 
 
 def _special_rows_current(inv, stale: set) -> list[list]:
-    """Eski kopyalar hariç 'Özel bloklar' satırları (Mevcut durum sayımı; 'Özel bloklar' özet sayfası ile aynı küme)."""
+    """Eski kopyalar hariç 'Bloklar' satırları (Mevcut durum sayımı; 'Bloklar' özet sayfası ile aynı küme)."""
     spans = getattr(inv, "special_spans", None) or []
     if not spans:
         return list(getattr(inv, "special_blocks", None) or [])
@@ -597,7 +600,7 @@ def _special_rows_current(inv, stale: set) -> list[list]:
 
 
 def _special_summary(cats: Counter, nums: dict) -> list[list]:
-    """'Özel bloklar' özet satırları: Kategori · Adet · Block numaraları (_cat_order sırası)."""
+    """'Bloklar' özet satırları: Kategori · Adet · Block numaraları (_cat_order sırası)."""
     order = _cat_order()
     out = []
     for cat in sorted((c for c in cats if cats[c]), key=lambda c: (order.get(c, 99), c)):
@@ -631,16 +634,17 @@ def _count_cell(counts: dict) -> str:
 
 
 def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, set[int]]:
-    """Kompakt block envanteri: dolu klasör başına bir satır + sadece özel block'lar tek tek (standart library'ler sayı)."""
+    """Kompakt block envanteri: dolu klasör başına bir satır + sadece dikkat edilecek block'lar tek tek (standart library'ler sayı)."""
     folders = Sheet("Block klasörleri", ["Proje", "AS / S7 program", "Block sayısı", "Library'ler",
                                          "Dikkat edilecek block"])
     folder_paths: list[str] = []
     unknown_auth: set = set()
-    special = Sheet("Özel bloklar", ["Proje", "Klasör / AS", "Kategori", "Tür", "No", "İsim", "Author", "Dil",
+    special = Sheet("Bloklar", ["Proje", "Klasör / AS", "Kategori", "Tür", "No", "İsim", "Author", "Dil",
                                      "Instance sayısı"],
-                    note="Sadece özel block'lar: custom (integratör), header'sız, know-how protected, Modbus / Siemens "
-                         "add-on, haberleşme (PUT/GET/BSEND/TSEND/TCON…), Logic Matrix, PCS 7 Library V7.1, F-System "
-                         "(author başına özet). Header'sız block adı '(symbol)' = projenin symbol table'ından.")
+                    note="Upgrade'de dikkat edilecek block'lar (kategori sütunu): custom (integratör), tanınmayan author, "
+                         "header'sız, Siemens kalıbına uymayan şifreli block; Siemens library'lerinden ayrı işlem gerektirenler "
+                         "(Modbus / Siemens add-on, haberleşme, Logic Matrix, SFC, F-System, PCS 7 Library V7.1). Header'sız block "
+                         "adı '(symbol)' = projenin symbol table'ından.")
     bm = _resolve_blockmap(src, d, inv)
     names = Counter(Path(i.project).name for i in d.block_folders)
     fb_sets: dict[str, set[int]] = {}
@@ -649,6 +653,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     all_nums: dict = {}
     detail: list = []
     no_as: list[str] = []
+    ob_only: list[str] = []
     spans = []                                       # [(info, bf, ilk satır, son satır)] -> çağıran sütunu
     stale, _ = _stale_dirs(inv)                      # 'Mevcut durum' ile aynı kural: eski kopyalar özet sayımına girmez
     for i, info in enumerate(d.block_folders, 1):
@@ -671,6 +676,11 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             folders.rows.append([proj, as_lab, "", f"HATA: {e}", ""])
             folder_paths.append(info.path)
             continue
+        if set(bf.counts) <= {"OB"} and bf.n_records <= 10 and any(
+                o.project == info.project and o.path != info.path and not o.is_empty and o.n_records > 10
+                for o in d.block_folders):
+            ob_only.append(proj)   # H station yedek CPU'sunun yalnız OB içeren S7 programı: AS ikinci kez listelenmez
+            continue
         fb_sets[info.path] = {b.number for b in bf.blocks if b.kind == "FB"}
         old_copy = info.project in stale        # aynı projenin eski kopyası: satırlar sayfada, özet sayımında yok
         rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info),
@@ -691,22 +701,25 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             inv.warnings.append(f"{info.path}: {bf.bad_records} SUBBLK kaydı okunamadı (atlandı)")
         inv.block_data.append((info, bf))
     _confirm_author_versions(inv, unv_authors)
+    if ob_only:
+        folders.note = ((folders.note + " ") if folders.note else "") + (
+            f"Yalnız OB içeren ikinci S7 programı (H station yedek CPU) listelenmedi: {_short_list(sorted(set(ob_only)), 8)}.")
     if no_as:
         inv.add_confirm("Block klasörü ↔ AS", f"{len(no_as)} block klasörünün (proje: {_short_list(sorted(set(no_as)), 8)}) "
                         "AS bağlantısı bulunamadı: HW Config export'u (.cfg) alın veya klasör ↔ AS eşlemesini proje "
                         "sahibinden isteyin", "Block klasörleri")
     if unknown_auth:
         inv.add_confirm("Block author'ları", f"Tanınmayan author kodları ({', '.join(sorted(unknown_auth))}): Siemens "
-                        "library mi integratör kodu mu, proje sahibinden teyit alın", "Özel bloklar")
+                        "library mi integratör kodu mu, proje sahibinden teyit alın", "Bloklar")
     try:
         _caller_column(src, d, bm, inv, spans, log)
     except Exception as e:  # noqa: BLE001 - çağıran bilgisi opsiyonel; envanter devam eder
         inv.warnings.append(f"XUTILS çağrı ağacı okunamadı ({type(e).__name__}: {e})")
     inv.special_blocks = list(special.rows)                      # tam liste (eski kopyalar dahil)
     inv.special_cats = Counter(all_cats)                         # Mevcut durum + özet sayfası sayımı (eski kopyalar hariç)
-    summary = Sheet("Özel bloklar", ["Kategori", "Adet", "Block numaraları"], _special_summary(all_cats, all_nums),
+    summary = Sheet("Bloklar", ["Kategori", "Adet", "Block numaraları"], _special_summary(all_cats, all_nums),
                     note=special.note + (" Adet: aynı projenin eski kopyaları hariç (en yeni kopya sayılır)." if stale else ""))
-    det = Sheet("Özel blok detayı", list(SPECIAL_DETAIL_HEADERS), _special_detail_rows(detail),
+    det = Sheet("Blok detayı", list(SPECIAL_DETAIL_HEADERS), _special_detail_rows(detail),
                 widths=[22, 22, 20, 18, 8, 100], wrap_cols=[5])
     inv.sheets += [folders, summary, det]
     return fb_sets
@@ -732,8 +745,8 @@ def _caller_column(src: Source, d: DiscoveryResult, bm, inv: Inventory, spans: l
     if not any(sh.callers or sh.fc_callers for sh in shims):
         return
     # Çağıran bilgisi (XUTILS cross-reference) kesin değil: ana sayfada sütun yok, teyit listesinde aksiyon
-    inv.add_confirm("Çağıran block'lar", "Özel block'ları çağıran FC / OB bilgisi kesin okunamadı: SIMATIC Manager'da "
-                    "Cross-reference (Extras > Reference Data) ile çağıranları kontrol edin", "Özel bloklar")
+    inv.add_confirm("Çağıran block'lar", "Bu block'ları çağıran FC / OB bilgisi kesin okunamadı: SIMATIC Manager'da "
+                    "Cross-reference (Extras > Reference Data) ile çağıranları kontrol edin", "Bloklar")
 
 
 def _programs(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
@@ -1294,7 +1307,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                 v = _author_ver(author, unv) or author or "-"
                 libs[lib][v][0] += n
                 libs[lib][v][1].add(lab)
-        # 'Özel bloklar' sayfasıyla aynı kategori (subblk.block_category, symbol adıyla): header'sız F-block'lar
+        # 'Bloklar' sayfasıyla aynı kategori (subblk.block_category, symbol adıyla): header'sız F-block'lar
         # F-System sayılır, 'header'sız custom' sayılmaz (sayfa ile özet satırı çelişmesin)
         for r in _special_rows_of(inv, info):
             if len(r) > 3 and r[3] == "FB":
@@ -1315,7 +1328,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     if nc or nh or nu:
         rows.append(["Library", "Custom FB", f"{nc} FB integratör author'lu ({per(custom['custom']) or '-'}); "
                      + (f"{nu} FB tanınmayan author'lu ({per(custom['unknown'])}); " if nu else "") + f"{nh} FB "
-                     f"header'sız ({per(custom['headerless']) or '-'}) -> 'Özel bloklar'"])
+                     f"header'sız ({per(custom['headerless']) or '-'}) -> 'Bloklar'"])
     # Kullanılan opsiyon / add-on: tek satır (library author'larından; data/required_setups.json, analiz raporuyla aynı eşleme)
     from .analyze import _load_required_setups
     lib_names = {lib for info, bf in inv.block_data if info.project not in stale for lib in library_summary(bf)}
@@ -1335,9 +1348,9 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     cats = Counter({k: n for k, n in (getattr(inv, "special_cats", None) or {}).items() if n})
     if not cats:      # eski envanter nesnesi (special_cats yok): satır sayımı
         cats = Counter(str(r[2]) if len(r) > 2 else "-" for r in _special_rows_current(inv, stale))
-    if cats:          # 'Özel bloklar' özet sayfasındaki Adet sütunuyla aynı sayılar (block başına, eski kopyalar hariç)
-        rows.append(["Library", "Özel block", f"{sum(cats.values())} block ({', '.join(f'{k} {n}' for k, n in cats.most_common())})"
-                     " -> 'Özel bloklar' sayfası"])
+    if cats:          # 'Bloklar' özet sayfasındaki Adet sütunuyla aynı sayılar (block başına, eski kopyalar hariç)
+        rows.append(["Library", "Dikkat edilecek block", f"{sum(cats.values())} block ({', '.join(f'{k} {n}' for k, n in cats.most_common())})"
+                     " -> 'Bloklar' sayfası"])
 
     # 3) Hardware: station başına tek satır (export); export'u olmayan proje -> backup taraması (çıkarım)
     for st in sorted(inv.hw_stations, key=lambda s: s["name"].lower()):
@@ -1425,7 +1438,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     authors = Counter()
     for _info, bf in inv.block_data:
         for lib, cnt in library_summary(bf).items():
-            if lib in ("APL", "Basis Library", "S7 F Systems Failsafe Blocks", "Logic Matrix", "PCS 7 Library V7.1 COMM"):
+            if lib in ("APL", "Basis Library", "S7 F Systems Failsafe Blocks", "Logic Matrix", "PCS 7 Library V7.1"):
                 for author, n in cnt.items():
                     authors[f"{lib}: {author}"] += n
     step7 = sorted({st["used_s7"] for st in inv.hw_stations if st["used_s7"]})
@@ -1452,9 +1465,9 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     return inv
 
 
-# Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Özel bloklar'dan sonra gelir. Boş sayfa yazılmaz.
+# Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
-SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Özel bloklar", "Özel blok detayı", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
+SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
                "Projeler", "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 

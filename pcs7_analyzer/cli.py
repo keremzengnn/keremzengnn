@@ -326,6 +326,14 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
         html_p = alt
     from .parsers.subblk import clear_cache
     clear_cache()
+    if compare_to:                      # önceki çıktıyla tüm çıktı farkı (station, OS, block, bulgu, teklif, QA)
+        try:
+            from .outdiff import compare_outputs, write_outputs as write_diff
+            rows, meta = compare_outputs(Path(compare_to), out_dir)
+            write_diff(rows, meta, out_dir)
+            log(f"Önceki çıktıyla fark: {len(rows)} satır (cikti_farki.md)")
+        except Exception as e:  # noqa: BLE001 - fark dosyası analiz çıktısını engellemez
+            log(f"Çıktı farkı yazılamadı: {type(e).__name__}: {e}")
     log(f"Rapor: {html_p}")
     _index(out_dir, source, "analysis", log)
     return html_p
@@ -343,7 +351,7 @@ def _revision(ir: dict, compare_to: Path, out_dir: Path, log) -> None:
 
 
 SUBCOMMANDS = ("compare", "kb", "diag", "qa", "learn", "extract-style", "release-check", "teklif", "fiyatlama",
-               "isterler-formu")
+               "isterler-formu", "fark")
 
 
 def _support_bundle(folder: Path, dest: Path | None) -> int:
@@ -418,6 +426,26 @@ def _sub_main(argv: list[str]) -> int:
             fp.error(str(e))
         for p in files:
             print(p)
+        return 0
+    if cmd == "fark":
+        dp = argparse.ArgumentParser(prog="pcs7_analyzer fark",
+                                     description="İki çıktı klasörünü (veya zip'ini) karşılaştır: eski ↔ yeni sürüm, tam backup ↔ paket")
+        dp.add_argument("a", type=Path, help="Çıktı A (klasör / zip)")
+        dp.add_argument("b", type=Path, help="Çıktı B (klasör / zip)")
+        dp.add_argument("-o", "--out-dir", type=Path, help="cikti_farki.md klasörü (varsayılan: B klasörü)")
+        fa = dp.parse_args(rest)
+        for p in (fa.a, fa.b):
+            if not p.exists():
+                dp.error(f"bulunamadı: {p}")
+        from .outdiff import compare_outputs, write_outputs as write_diff
+        try:
+            rows, meta = compare_outputs(fa.a, fa.b)
+        except FileNotFoundError as e:
+            dp.error(str(e))
+        out = fa.out_dir or (fa.b if fa.b.is_dir() else fa.b.parent)
+        md = write_diff(rows, meta, out)
+        print(md)
+        print(f"{len(rows)} fark", file=sys.stderr)
         return 0
     if cmd == "qa":
         qp = argparse.ArgumentParser(prog="pcs7_analyzer qa", description="Rapor klasöründe QA (qa_report.md)")

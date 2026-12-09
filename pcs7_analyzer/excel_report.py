@@ -281,7 +281,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                          c.instances if b.memo_available else "",
                          "header'sız" if c.headerless else
                          ("Tanınmayan author" if c.category == "Tanınmayan author" else
-                          "Şifreli, Siemens dışı" if c.category == "Şifreli, Siemens dışı" else "")])
+                          "Şifreli, tanınmayan author" if c.category == "Şifreli, tanınmayan author" else "")])
         for s in b.symbol_only:
             rows.append([b.as_label, s.split(" ", 1)[0], s.split(" ", 1)[-1], "", "", "", "", "",
                          "symbol table'da var, block klasöründe yok"])
@@ -297,13 +297,18 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
                  widths=[10, 28, 12, 10, 8, 9, 80, 22])
 
     # ---------------- 5b Setup_Addon ----------------
-    # rapor 'Kullanılan opsiyon / add-on' tablosuyla aynı ilk 4 sütun (required_setup_rows) + detay
+    # rapor 'Kullanılan opsiyon / add-on' tablosuyla aynı ilk 3 sütun (required_setup_rows) + detay
     rows = [list(SETUP_HEADERS) + ["Neden", "Kurulu mu", "Kaynak", "Tür"]]
-    for r, base in zip(an.required_setups, required_setup_rows(an)):
-        rows.append(base + [r.reason, r.installed, r.source, "Tanınmayan add-on" if r.setup_id == "unknown_author"
-                            else "Kurulu, kullanılmıyor" if setup_unused(an, r) else "Kullanılan"])
+    known = [r for r in an.required_setups if r.setup_id != "unknown_author"]
+    unk = [r for r in an.required_setups if r.setup_id == "unknown_author"]
+    base_rows = required_setup_rows(an)
+    for r, base in zip(known, base_rows):
+        rows.append(base + [r.reason, r.installed, r.source, "Kurulu, kullanılmıyor" if setup_unused(an, r) else "Kullanılan"])
+    if unk and len(base_rows) > len(known):
+        rows.append(base_rows[-1] + ["; ".join(f"{r.name.split(': ', 1)[-1]}: {r.reason}" for r in unk), "-",
+                                     unk[0].source, "Tanınmayan author"])
     _no_data(rows, "block / HW / OS izinden kullanılan opsiyon veya add-on tespit edilmedi")
-    wb.add_sheet("Setup_Addon", rows, header_rows={0}, filter_row=0, freeze=1, widths=[34, 14, 50, 7, 60, 24, 50, 18])
+    wb.add_sheet("Setup_Addon", rows, header_rows={0}, filter_row=0, freeze=1, widths=[34, 14, 50, 60, 24, 50, 18])
 
     # ---------------- 6 OS_WinCC ----------------
     rows = [[Cell("A) OS projeleri", "section")], ["MP", "OS projesi", "Rol", "Rol notu", "Yer", "Client grubu", "Dosya", "Custom picture",

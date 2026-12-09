@@ -55,7 +55,7 @@ def test_fallback_when_offer_fails(an, monkeypatch):
         sec = _section(build_document(an, full=True), "Gerekli upgrade lisansları")
         assert any(isinstance(b, Table) and b.headers[0] == "Paket" for b in sec)          # eski kademe görünümü
         rows = report.required_setup_rows(an)
-        assert rows and all(r[2] == "-" and r[3] == "-" for r in rows)
+        assert rows and all(r[2] == "-" for r in rows if not r[0].startswith("Tanınmayan"))
         build_workbook(an)                                                               # çökme yok
     finally:
         report._OFFER_CACHE.clear()
@@ -68,7 +68,7 @@ def test_options_table_in_html_and_excel_not_in_word(an):
     t = next(b for b in full if isinstance(b, Table) and b.headers == report.SETUP_HEADERS)
     assert t.caption == ""                                                               # numarasız (Tablo 1-6 bozulmaz)
     sh = next(s for s in build_workbook(an).sheets if s["name"] == "Setup_Addon")
-    assert sh["rows"][0][:4] == report.SETUP_HEADERS
+    assert sh["rows"][0][:3] == report.SETUP_HEADERS
     assert [r[0] for r in sh["rows"][1:]] == [r[0] for r in t.rows]
     assert "Gerekli setup ve add-on'lar" not in [getattr(b, "text", "") for b in word]
 

@@ -168,8 +168,9 @@ def test_empty_source(tmp_path):
     assert "Sonuç: Mevcut versiyon tespit edilemedi" in md
 
 
-@pytest.mark.parametrize("fam, path", [("V8.1", ["V8.2.4", "V9.1", "V10.0 SP2"]), ("V8.2", ["V9.1", "V10.0 SP2"]),
-                                       ("V9.1", ["V10.0 SP2"]), (None, ["V8.2.4", "V9.1", "V10.0 SP2"])])
+@pytest.mark.parametrize("fam, path", [("V8.1", ["V8.2 SP1", "V9.1 SP2", "V10.0 SP2"]),
+                                       ("V8.2", ["V9.1 SP2", "V10.0 SP2"]), ("V9.0", ["V9.1 SP2", "V10.0 SP2"]),
+                                       ("V9.1", ["V10.0 SP2"]), (None, ["V8.2 SP1", "V9.1 SP2", "V10.0 SP2"])])
 def test_staged_path(fam, path):
     assert staged_path_from(fam) == path
 

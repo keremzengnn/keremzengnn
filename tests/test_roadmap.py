@@ -56,7 +56,7 @@ def test_staged_path_steps(an, phases):
     path = staged_path_from(an.pcs7_family)
     p2 = next(p for p in phases if p.id == "P2")
     mig = [s for s in p2.steps if s.title.startswith("Migration adımı")]
-    assert [s.title.rsplit(": ", 1)[1] for s in mig] == path == ["V8.2.4", "V9.1", "V10.0 SP2"]
+    assert [s.title.rsplit(": ", 1)[1] for s in mig] == path == ["V8.2 SP1", "V9.1 SP2", "V10.0 SP2"]
     assert "@PCS7TypicalsAPC" not in mig[0].detail      # '@' dosyaları bulgu / adım üretmez
     assert " → ".join(path) in _step(phases, "P1", "Kademeli yol").title
 
