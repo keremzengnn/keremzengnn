@@ -1063,9 +1063,10 @@ def step7_label(used: str) -> str:
 
 def _hw_line(items: Counter, extra: list[str]) -> str:
     """'CPU 410-5H V8.1 ×2, CP 443-1 V3.0 ×2; 14 IM, 53 modül, 2 GSD' — items: {(tür, mlfb, model, fw): n}."""
+    from .hw_view import merge_items
     main: Counter = Counter()
     rest: Counter = Counter()
-    for (kind, mlfb, model, fw), n in items.items():
+    for (kind, mlfb, model, fw), n in merge_items(items).items():
         if kind in ("CPU", "CP"):
             short = model or mlfb
             main[(0 if kind == "CPU" else 1, f"{short} {fw}".strip())] += (1 if n is None else n)

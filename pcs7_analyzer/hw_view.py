@@ -161,6 +161,12 @@ GSD_STATUS = "GSD cihazı, Released listesi kapsamı dışında"
 NOT_FOUND_STATUS = "Released listesinde yok, halef belirlenemedi"
 
 
+def is_network_component(mlfb: str) -> bool:
+    """6GK5 (SCALANCE switch, SFP transceiver …): PCS 7 upgrade kapsamı dışı; hardware tabloları, Released kontrolü ve
+    teklif dışında tutulur (kullanıcı kararı, 2026-12-09)."""
+    return re.sub(r"[\s-]", "", (mlfb or "").upper()).startswith("6GK5")
+
+
 def kind_of(mlfb: str, header: bool = False, gsd: bool = False) -> str:
     """MLFB -> Hardware tablosu türü (Rack / PS / CPU / CP / IM / modül / GSD / Aksesuar / diğer)."""
     m = (mlfb or "").strip()
@@ -259,22 +265,28 @@ def tree_items(nodes: list) -> dict:
     return out
 
 
+def merge_items(items) -> Counter:
+    """Network bileşenleri (6GK5) çıkar; aynı MLFB'nin FW'siz + FW'li aynı adetli kaydı tek (FW'li). Rapor / envanter ortak."""
+    out = Counter({k: n for k, n in dict(items).items() if not is_network_component(k[1])})
+    with_fw = Counter()
+    for (kind, mlfb, model, fw), n in out.items():
+        if fw and mlfb and isinstance(n, int):
+            with_fw[(kind, mlfb)] += n
+    for key in [k for k in out if not k[3] and k[1] and isinstance(out[k], int) and out[k]
+                and with_fw.get((k[0], k[1])) == out[k]]:
+        del out[key]
+    return out
+
+
 def rows_from_items(by_station: dict, released=None) -> list[list]:
     """{station: Counter{(tür, mlfb, model, fw): adet}} -> Hardware tablosu satırları (station başına tür sırası, tekrarsız)."""
     order = {k: i for i, k in enumerate(KIND_ORDER)}
     rows = []
     for st in sorted(by_station, key=lambda s: str(s).lower()):
-        items = Counter(by_station[st])
-        with_fw = Counter()
-        for (kind, mlfb, model, fw), n in items.items():
-            if fw and mlfb and isinstance(n, int):
-                with_fw[(kind, mlfb)] += n
-        for key in [k for k in items if not k[3] and k[1] and isinstance(items[k], int) and items[k]
-                    and with_fw.get((k[0], k[1])) == items[k]]:
-            del items[key]          # aynı cihazın FW'siz ana kaydı + FW'li arayüz kaydı: aynı adet -> tek satır (FW'li)
+        items = merge_items(by_station[st])     # aynı cihazın FW'siz + FW'li kaydı tek, 6GK5 yok
         for (kind, mlfb, model, fw), n in sorted(items.items(),
                                                  key=lambda x: (order.get(x[0][0], 99), x[0][1], x[0][3])):
-            if not mlfb and kind != "Rack":
+            if (not mlfb and kind != "Rack") or is_network_component(mlfb):
                 continue
             if kind == "Aksesuar":
                 continue                 # H-Sync vb. aksesuar Hardware satırı değil (rapordaki aksesuar notu analizde kalır)

@@ -654,9 +654,12 @@ def _analyze_released(an: Analysis, released_csv: Path | None) -> None:
     if csv_path is None:
         cands = [p for d in data_dirs() if d.is_dir() for p in sorted(d.glob(f"released_modules_{an.target}*.csv"))]
         csv_path = cands[0] if cands else None
+    from .hw_view import is_network_component
     agg: dict[tuple[str, str], list] = {}
     for st in an.stations:
         for (order, fw), n in st.inventory.items():
+            if is_network_component(order):
+                continue                     # SCALANCE / SFP: upgrade kapsamı dışı
             a = agg.setdefault((order, fw), [0, set()])
             a[0] += n
             a[1].add(st.name)

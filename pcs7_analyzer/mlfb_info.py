@@ -38,6 +38,15 @@ def _released() -> dict[str, str]:
     return out
 
 
+def near_released(mlfb: str) -> list[str]:
+    """Released listesinde aynı ürünün başka MLFB varyantları (ilk iki grup aynı, son grup farklı: 6ES7655-5PX11-0XX0 ->
+    6ES7655-5PX11-1XX0). Birebir varsa / yoksa boş."""
+    n = norm(mlfb)
+    if len(n) < 12 or n in _released():
+        return []
+    return sorted(k for k in _released() if k[:12] == n[:12] and k != n)
+
+
 def _cpu4(m: re.Match) -> str:
     h = "H" if m.group(3) == "H" else ""
     return f"CPU 41{m.group(1)}-{m.group(2)}{h} (S7-400{'H' if h else ''})"

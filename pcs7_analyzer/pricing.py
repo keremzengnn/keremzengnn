@@ -605,8 +605,14 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
     out.extend(_extra_items(an, facts, out, confirm, st, ist))
     out.extend(_ister_items(an, ist, want, confirm, inotes))
     from .report import module_model
+    from .mlfb_info import near_released
     for m in an.hw_matches:
         if m.kind != "modül" or "bulunamadı" not in str(m.status) or "aksesuar" in (m.note or "").lower():
+            continue
+        near = near_released(m.order)
+        if near:          # listede aynı ürünün başka MLFB varyantı var (ör. …-0XX0 / …-1XX0): değişim satırı yazılmaz
+            confirm.append((f"Released: {m.order}", f"{m.order} listede birebir yok, aynı ürünün {', '.join(near[:3])} "
+                                                    "varyantı listede: uyumu Compatibility Tool / SIOS'tan teyit et."))
             continue
         model = module_model(an, m.order)
         out.append(Product("", m.count, f"Mevcut {m.order}{' ' + model if model else ''} yerine: halef belirlenemedi",
