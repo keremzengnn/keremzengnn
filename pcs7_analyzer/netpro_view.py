@@ -163,14 +163,10 @@ def confirm_items(netpro) -> list[tuple[str, str, str]]:
         out.append(("NetPro partner projesi",
                     f"{len(unknown_same)} bağlantıda partner proje adı doluyken yerel proje adı okunamadı, 'Partner backup\'ta' sütunu '-' bırakıldı; "
                     "partner projeyi NetPro'da doğrula.", "CONN/CO_*/HOMTABV5.DBF"))
-    if netpro.pc_stations:
-        labels = {"wincc": "WinCC Appl.", "wincc_ref": "WinCC Appl. Ref.", "ph": "Process Historian"}
-        by_app: dict[str, list[str]] = {}
-        for p in netpro.pc_stations:
-            for a in sorted(set(getattr(p, "apps", None) or [])) or ["-"]:
-                by_app.setdefault(labels.get(a, "uygulama okunamadı"), []).append(p.name)
-        apps = "; ".join(f"{k}: {_names(v)}" for k, v in sorted(by_app.items()))
+    unread = [p.name for p in netpro.pc_stations if not (getattr(p, "apps", None) or [])]
+    if unread:     # uygulaması okunan PC'nin rolü belli (istasyon sayılarına girdi); yalnız okunamayanlar teyit edilir
         out.append(("PC station",
-                    f"HW Config'te {len(netpro.pc_stations)} PC station var ({apps}); ES / OS / PH rollerini ve PC "
-                    "sayısını NetPro'da doğrula.", "hOmSave7/*/HOBJECT1.DBF"))
+                    f"{len(unread)} PC station'ın uygulaması (WinCC Appl. / Client / PH …) HW Config'ten okunamadı: "
+                    f"{_names(unread)}. Rolünü ve istasyon sayısına girip girmediğini NetPro'da doğrula.",
+                    "hOmSave7/*/HOBJECT1.DBF"))
     return out

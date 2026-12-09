@@ -61,7 +61,8 @@ def test_excel_sheet_and_confirm(tmp_path):
     text = " ".join(str(getattr(c, "value", c)) for r in sh["rows"] for c in r)
     assert "Conn_A" in text and "Partner backup'ta" in text
     items = netpro_view.confirm_items(an.netpro)
-    assert [i for i in items if i[0] == "PC station" and "PC_ONE" in i[1]]          # PC station listesi yalnız teyit maddesinde
+    pcs = [i for i in items if i[0] == "PC station"]         # yalnız uygulaması okunamayan PC teyit edilir
+    assert pcs and "PC_EMPTY" in pcs[0][1] and "PC_ONE" not in pcs[0][1]
     assert not [r for r in netpro_view.rows(an.netpro) if r[0] == "PC_EMPTY"]       # bağlantısız PC station tabloda yok
 
 
