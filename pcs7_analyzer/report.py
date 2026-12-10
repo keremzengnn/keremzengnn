@@ -1430,6 +1430,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
         _netpro_section(an, doc)
         _comm_section(an, doc)
         _wincc_conn_section(an, doc)
+        _wincc_mdf_section(an, doc)
         license_section(an, doc, an_all)
         _open_section(an, doc)
         _readiness_section(an, doc)
@@ -1549,6 +1550,30 @@ def _wincc_conn_section(an: Analysis, doc: list) -> None:
     doc.append(Heading(1, "WinCC bağlantıları"))
     doc.append(Table(["OS projesi", "Tür dağılımı", "Bağlantı adları"], rows, widths=[20, 30, 50]))
     doc.append(Note(f"{sum(1 for _ in rows)} OS projesi. IP / parametre dizesi listelenmez."))
+
+
+def wincc_mdf_rows(an: Analysis) -> list[list[str]]:
+    """OS projesi başına WinCC veritabanı (.mdf) sayıları: tag, alarm, text library dili, bağlantı, User Administrator.
+    Yalnız doğrulanmış okumadan (parsers.wincc_mdf, canlı kayıt). Boşsa []."""
+    from .parsers.wincc_mdf import summarize
+    rows = []
+    for osn, c in sorted(summarize(getattr(an, "wincc_mdf", None) or []).items()):
+        if c:
+            rows.append([osn] + [fmt_num(c[k]) if k in c else "-"
+                                 for k in ("tags", "alarms", "languages", "connections", "user_admin")])
+    return rows
+
+
+def _wincc_mdf_section(an: Analysis, doc: list) -> None:
+    """HTML / MD (full): OS projesi veritabanından okunan sayılar. Word'de yok."""
+    rows = wincc_mdf_rows(an)
+    if not rows:
+        return
+    doc.append(Heading(1, "WinCC veritabanı (OS projesi .mdf)"))
+    doc.append(Table(["OS projesi", "WinCC tag", "Alarm (mesaj)", "Text library dili", "Bağlantı",
+                      "User Administrator kaydı (kullanıcı + grup)"], rows))
+    doc.append(Note("WinCC proje veritabanındaki kayıt sayıları (silinmiş kayıtlar sayılmaz). Archive tag sayısı lisans "
+                    "bölümünde (Info.LicCount)."))
 
 
 def _open_section(an: Analysis, doc: list) -> None:

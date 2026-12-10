@@ -34,10 +34,15 @@ def is_segment(rel: str) -> bool:
     return "archivemanager" in parts[:-1] or bool(_SEGMENT_NAME.match(parts[-1]))
 
 
-METRICS = {"tags_internal": "İç tag", "tags_external": "Dış tag", "alarms": "Alarm", "archive_tags": "Archive tag",
-           "languages": "Text library dili", "users": "Kullanıcı", "groups": "Kullanıcı grubu"}
-# metrik -> tablo adları (büyük harf). GERÇEK ADLAR görülmeden doldurulmaz (probe -> yapı teyidi -> buraya).
-COUNT_TABLES: dict[str, tuple[str, ...]] = {}
+METRICS = {"tags": "WinCC tag", "alarms": "Alarm (mesaj)", "languages": "Text library dili",
+           "connections": "Bağlantı", "user_admin": "User Administrator kaydı"}
+# metrik -> tablo adları (büyük harf). İki gerçek projenin .mdf'inde görülen WinCC tabloları (2026-12-10):
+# MCPTVARIABLEDESC = Tag Management tag listesi, MSMsgs = Alarm Logging mesajları, TXTLanguages = text library dilleri,
+# MCPTCONNECTION = bağlantılar, PW_USER = User Administrator (kullanıcı + grup kayıtları). Archive tag tablosu ana .mdf'te
+# yok (Info.LicCount kullanılır). Sayım yalnız canlı (silinmemiş) kayıtlarla (TableInfo.live).
+COUNT_TABLES: dict[str, tuple[str, ...]] = {"tags": ("MCPTVARIABLEDESC",), "alarms": ("MSMSGS",),
+                                            "languages": ("TXTLANGUAGES",), "connections": ("MCPTCONNECTION",),
+                                            "user_admin": ("PW_USER",)}
 
 
 @dataclass
@@ -46,6 +51,7 @@ class TableInfo:
     rows: int                    # veri sayfalarındaki slot toplamı
     ncols: int | None = None     # ayrıştırılabilen satırlardaki sütun sayısı (en sık görülen); yoksa None
     obj_type: str | None = None  # sysschobjs type ('U ' = kullanıcı tablosu, 'S ' = sistem); okunamazsa None
+    live: int | None = None      # yalnız birincil (silinmemiş / ghost olmayan) kayıtlar; sayım için bu kullanılır
 
 
 @dataclass
@@ -185,7 +191,7 @@ def scan_mdf(data: bytes) -> MdfScan:
         res.objects[oid] = (rows, nc)
         if oid in names:
             n, t = names[oid]
-            res.tables[n.upper()] = TableInfo(n, rows, nc, t)
+            res.tables[n.upper()] = TableInfo(n, rows, nc, t, sum(c.values()) if c else 0)
             if t is None or t == "U ":
                 res.user_tables.add(n.upper())
     return res
@@ -199,7 +205,7 @@ def counts_from_scan(scan: MdfScan) -> dict[str, int]:
     for metric, tabs in COUNT_TABLES.items():
         found = [scan.tables[t.upper()] for t in tabs if t.upper() in scan.tables]
         if found:
-            out[metric] = sum(t.rows for t in found)
+            out[metric] = sum(t.live if t.live is not None else t.rows for t in found)
     return out
 
 

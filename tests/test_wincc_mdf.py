@@ -79,7 +79,8 @@ def test_read_and_summarize(monkeypatch):
     assert read_wincc_mdf(src, unk, ["OS1"], max_mdf=10) == [] and len(unk) == 3     # P.mdf + PTLG.mdf + Q.mdf
 
 
-def test_unknown_when_tables_not_mapped():
+def test_unknown_when_tables_not_mapped(monkeypatch):
+    monkeypatch.setattr(wincc_mdf, "COUNT_TABLES", {})
     files = {"OS1/wincproj/P/P.mdf": _good(4)}
     src = SimpleNamespace(entries=[SimpleNamespace(rel=r, name=r.rsplit("/", 1)[-1], size=len(d)) for r, d in files.items()],
                           read_bytes=lambda rel: files[rel])
@@ -254,3 +255,11 @@ def test_fixed_only_rows_and_user_idx_256_chain():
     sc = scan_mdf(d)
     assert sc.chain_ok and sc.validated
     assert sc.tables["ALG_THING"].rows == 5 and sc.tables["MCPTCHANNELUNIT"].rows == 2
+
+
+def test_real_table_names_mapped_and_live_rows_used(monkeypatch):
+    """Gerçek WinCC tablo adları eşlenir; sayım canlı (silinmemiş) kayıtla yapılır (slot toplamı değil)."""
+    assert wincc_mdf.COUNT_TABLES["tags"] == ("MCPTVARIABLEDESC",) and wincc_mdf.COUNT_TABLES["alarms"] == ("MSMSGS",)
+    from pcs7_analyzer.parsers.wincc_mdf import MdfScan, TableInfo
+    sc = MdfScan(validated=True, tables={"MCPTVARIABLEDESC": TableInfo("MCPTVARIABLEDESC", 4800, 29, "U ", 188)})
+    assert counts_from_scan(sc) == {"tags": 188}
