@@ -110,11 +110,12 @@ def test_no_export_means_none(tmp_path):
     assert an.discovery.installed_sw_files == [] and an.discovery.alm_key_files == []
 
 
-def test_three_digit_author_never_sets_pcs7_family(tmp_path):
-    assert author_version_confirmed("AdvLb100") == "" and author_version_confirmed("AdvLib91") == "V9.1"
+def test_v10_author_confirmed_but_not_family_when_others_older(tmp_path):
+    """AdvLb100 = APL V10.0 (teyitli). V10 block'ları eski projeye kopyalanmış olabilir: WinCC / STEP 7 V10'dan eski
+    gösteriyorsa proje sürümü V10.0 yazılmaz."""
+    assert author_version_confirmed("AdvLb100") == "V10.0" and author_version_confirmed("AdvLib91") == "V9.1"
     an = analyze(build_demo_project(tmp_path))
-    vals = " ".join(v.value for v in an.versions)
-    assert "AdvLb100 (APL V10.0 author kodu)" in vals
+    assert "V10.0" in " ".join(v.value for v in an.versions)
     assert an.pcs7_family != "V10.0" or an.pcs7_family_confidence != "high"
 
 

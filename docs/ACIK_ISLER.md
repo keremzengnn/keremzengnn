@@ -22,7 +22,7 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 ## Gerçek proje turu (2026-12-10)
 - Dört paket analiz edildi, QA geçti; düzeltmeler genel (CLAUDE.md "Gerçek proje turu (2026-12-10)"). OS `.mdf` sayımları
   rapora bağlandı (`COUNT_TABLES` dolu; archive tag hâlâ Info.LicCount'tan).
-- Açık: AdvLb100 / DRIVR100 kodlarının hangi library sürümü olduğu (iki V8.1 projesinde görüldü) · tag iç / dış ayrımı ·
+- Açık: tag iç / dış ayrımı ·
   PW_USER kullanıcı / grup ayrımı · `--collect` exe komut satırından sessiz döner (pencereli exe), pencerede "Paketle" önerildi.
 
 ## Senden bekleyen (kullanıcı)
@@ -37,7 +37,7 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 - **WinCC faz 2:** gerçek `.mdf` kullanıcı tablo adları görülünce `COUNT_TABLES` doldurulur (LIC_ARCHIVE_TAGS / OS_LANGUAGE kesinleşir); PDL içerik (ActiveX/CLSID: bir örnekte CLSID=24) ve ikili script formatı.
 - **Teklif:** Single → Server dönüşümü için ConversionPack hesaplanmıyor (teyit); Web / PH/IS / Maintenance / SIDSI / remote service için katalog anahtarı yok (ister cevabı yalnız Teknik madde + teyit); OPC UA kalemi yok.
 - **Açık geliştirme:** Drive ES kalıbı · plant hierarchy okuyucu · Safety Matrix proje tespiti · safety / standart OB kuralı (kaynak yok) · Basis/APL Readme + Released V10.0 SP2 sayfa eşlemesi.
-- **Gerçek veriyle doğrulanacak:** NetPro subnet tipi 0x145101 ve ART/TYPE · WinCC bağlantı tipleri (OPC / IE) · RELID 1315839 · COMM_HIDDEN · LOCALID (bağlantı ID) · SETTINGS.OM ProjectType · `.mdf` allocation-unit zinciri · "3 hane = V10.0" author.
+- **Gerçek veriyle doğrulanacak:** NetPro subnet tipi 0x145101 ve ART/TYPE · WinCC bağlantı tipleri (OPC / IE) · RELID 1315839 · COMM_HIDDEN · LOCALID (bağlantı ID) · SETTINGS.OM ProjectType · `.mdf` allocation-unit zinciri.
 - Envanter `.mdf`'leri analizden ayrı ikinci kez okur (önbellek yok); `.mdf` 256 MB'a kadar belleğe alınır.
 - `log.txt` ve `compare` etiketleri mutlak yol taşıyor (destek paketi maskeli).
 - Ajan kuralı: dosya yalnız Edit/Write ile; yeni dosya adlarında catalog / katalog / price / fiyat / offer_eval geçmez (.gitignore bunları yok sayar; bir kez CI kırıldı).
@@ -57,7 +57,7 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 
 ## Riskli / bilinen sınır
 - Destek paketi maskelemesi yalnız mutlak yolları kapsar; serbest metin (proje/station adı) maskelenmez, kullanıcıya yazılı uyarı var.
-- "3 hane = V10.0" author sürüm çıkarımı gerçek veriyle teyitsiz.
+- "3 hane = V10.0" author sürümü kullanıcı tarafından teyit edildi (2026-12-10): AdvLb100 = APL V10.0, DRIVR100 = Basis V10.0.
 - OS PO: License Information ile backup arasında 1 fark görülen bir proje var (1059 / 1060); neden bilinmiyor.
 - code.siemens.com taşıması şimdilik yok (FAZ 4 listesinde).
 

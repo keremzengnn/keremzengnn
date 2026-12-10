@@ -99,11 +99,12 @@ def test_unclean_warning_moves_to_confirm():
     assert inv.warnings == ["Düz uyarı"] and len(inv.confirm) == 1
 
 
-def test_three_digit_author_not_shown_as_version():
+def test_three_digit_author_shown_as_v10():
+    """AdvLb100 / DRIVR100 = APL / Basis Library V10.0 (kullanıcı teyitli, 2026-12-10): sürüm olarak gösterilir, teyit maddesi yok."""
     from pcs7_analyzer.inventory import _author_ver
     unv = set()
-    assert _author_ver("AdvLb100", unv) == "AdvLb100" and unv == {"AdvLb100"}
-    assert _author_ver("AdvLib91", unv) == "V9.1" and unv == {"AdvLb100"}
+    assert _author_ver("AdvLb100", unv) == "V10.0" and _author_ver("DRIVR100", unv) == "V10.0" and unv == set()
+    assert _author_ver("AdvLib91", unv) == "V9.1"
 
 
 def test_inventory_verified_folders_match_analysis(tmp_path):

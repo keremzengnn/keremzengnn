@@ -526,13 +526,7 @@ def _author_ver(author: str, unv: set | None = None) -> str:
     """Author -> versiyon etiketi; 3 haneli sürüm kodları (AdvLb100 -> V10.0) dahili olarak doğrulanmadığı için ana
     sayfada ham author kodu gösterilir ve teyit listesine girer (unv'ye eklenir)."""
     from .analyze import author_version
-    v = author_version(author)
-    a = (author or "").strip()
-    if v and _THREE_DIGIT_AUTHOR.search(a) and not a.upper().startswith("F_SAFE"):
-        if unv is not None:
-            unv.add(a)
-        return a
-    return v
+    return author_version(author)      # 3 haneli kodlar teyitli (AdvLb100 / DRIVR100 = V10.0, kullanıcı 2026-12-10)
 
 
 def _confirm_author_versions(inv: Inventory, unv: set) -> None:
@@ -1433,6 +1427,12 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     lib_pick = next(((lib, c.most_common(1)[0][0]) for lib, c in lib_fam.items() if c), None)
     s7_fams = [re.search(r"PCS 7 (V[\d.]+) ailesi", k).group(1) for k in s7 if "ailesi" in k]
     wincc_fams = {f for f, _ in fams} | {f for b in builds for f in [wincc_family(b)[1]] if f and not b.endswith(".00.00")}
+    if lib_pick and lib_pick[1].startswith("V10") and any(not f.startswith("V10") for f in wincc_fams | set(s7_fams)):
+        # analyze._versions ile aynı: V10 library block'ları eski projeye kopyalanmış olabilir, sürümü WinCC / STEP 7 belirler
+        inv.add_confirm("PCS 7 versiyonu", f"AS'te {lib_pick[0]} V10 block'ları var, WinCC / STEP 7 "
+                        f"{', '.join(sorted((wincc_fams | set(s7_fams)) - {lib_pick[1]}))} gösteriyor: projenin kısmen V10'a "
+                        "taşınıp taşınmadığını müşteriden öğrenin", wincc_src or "-")
+        lib_pick = None
     if lib_pick:
         val = f"{lib_pick[1]} (AS'teki {lib_pick[0]} sürümünden)"
         other = sorted((wincc_fams | set(s7_fams)) - {lib_pick[1]})

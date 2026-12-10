@@ -50,7 +50,7 @@ def test_folders_compact(inv):
     assert "APL V8.0 – 1 block tipi; APL V8.1 – 2 block tipi; APL V8.2 – 1 block tipi" in as01[4]
     pos = [as01[4].index(f"APL V{v} –") for v in ("8.0", "8.1", "8.2", "9.1")]
     assert pos == sorted(pos)                                            # sürümler sayısal sıralı
-    assert "V10.0" not in as01[4]                                        # 3 haneli author sürümü doğrulanmadı: ham kod
+    assert "V10.0" in as01[4]                                            # AdvLb100 = APL V10.0 (kullanıcı teyitli)
     assert "(APL: karışık versiyon)" in as01[4] and "Basis Library V8.1 – 1 block tipi" in as01[4]
     assert "CFC ELEMENTA" not in as01[4] and "ES_MAP" not in as01[4] and "CFC generated" not in as01[4]
     assert as01[4].split("; ")[-1].startswith("diğer Siemens: ")       # en sonda tek 'diğer Siemens: N'

@@ -57,8 +57,8 @@ Aynı isimli dosyalar (SUBBLK.DBF vb.) her block klasöründe tekrar eder: **her
   `COMM71`=eski PCS 7 Library V7.1, `F_SAFE13`=S7 F Failsafe Blocks V1_3, `SIEMENS`=Siemens add-on (Modbus TCP vb.).
   Diğer author'lar (ör. `BM`, `MANAR`, `UK`) = integratör/custom.
 - **Author kalıpları genel (2026-11-16, `subblk.classify_author` regex):** `AdvLi?b\d{2,3}` (`AdvLib81/91`, **`AdvLb100`** = APL V10.0),
-  `DRIV(ER|R)\d{2,3}` (`DRIVER81`, **`DRIVR100`**). Versiyon: 2 hane `91`→V9.1, 3 hane `100`→V10.0 (ÇIKARIM, gerçek projeyle teyit
-  edilmedi). Tek kategori tanımı `subblk.block_category` (envanter, rapor, Excel, checks hepsi bunu kullanır): Siemens library block'u
+  `DRIV(ER|R)\d{2,3}` (`DRIVER81`, **`DRIVR100`**). Versiyon: 2 hane `91`→V9.1, 3 hane `100`→V10.0 (kullanıcı teyitli,
+  2026-12-10). Tek kategori tanımı `subblk.block_category` (envanter, rapor, Excel, checks hepsi bunu kullanır): Siemens library block'u
   şifreli olsa da NORMAL, listelenmez (Modbus / haberleşme / Logic Matrix / SFC / F-System / V7.1 hariç); listelenenler: Custom
   (`data/known_integrators.json`: BM, MANAR, UK), **Şifreli, Siemens dışı** (asıl risk), **Tanınmayan author** (ÇIKARIM, kullanıcı
   teyit eder), Header'sız. Siemens sayılmayan / teyitsiz kodlar: `BTECN100`, `LibBCM`, `S7LibIL`, `IK_RTSYS`, `AdvLibMK`, `TEAMPA`.
@@ -246,7 +246,10 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
 - PC station'ın S7 programı AS değil (`Analysis.as_folders`).
 - Library'den sürüm: en çok block'u olan sürüm (teyitsiz V10 kodu dahil sayılır) teyitliyse aday; library projeleri hariç
   (`analyze._top_confirmed`, envanter aynı). V10 kodlu block + sürüm V10 değil -> açık konu. Sürüm başlığı gerçek kaynağı yazar
-  (`pcs7_family_source`). İki projede WinCC 7.3 yanında AdvLb100 / DRIVR100 görüldü: "3 hane = V10.0" hâlâ teyitsiz.
+  (`pcs7_family_source`). İki projede WinCC 7.3 yanında AdvLb100 / DRIVR100 görüldü.
+- **AdvLb100 = APL V10.0, DRIVR100 = Basis Library V10.0 (kullanıcı teyitli, 2026-12-10):** sürüm olarak gösterilir, teyit maddesi
+  yok. V10 library sürümü proje sürümünü yalnız WinCC / STEP 7 V10'dan eski göstermiyorsa belirler (V10 block'ları eski projeye
+  kopyalanmış / kısmi geçiş olabilir -> açık konu).
 - Envanter `.s7h` satırı station adıyla (`blockmap.s7h_station_name`); ağaçtan okunan station tekrar sayılmaz.
 
 ## Readiness / güven / diagnostics

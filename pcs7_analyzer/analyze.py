@@ -1696,10 +1696,10 @@ def _analyze_project_class(an: Analysis) -> None:
 
 
 def author_version_confirmed(author: str) -> str:
-    """PCS 7 sürümü için kullanılabilir author sürümü: yalnız 2 haneli ('AdvLib91' -> 'V9.1'). 3 haneli kod
-    ('AdvLb100' = APL V10.0 author kodu) teyitsizdir: PCS 7 sürümü olarak kullanılmaz."""
+    """PCS 7 sürümü için kullanılabilir author sürümü: 'AdvLib91' -> 'V9.1', 'AdvLb100' / 'DRIVR100' -> 'V10.0'
+    (3 haneli kodlar kullanıcı teyitli, 2026-12-10: APL V10 / Basis Library V10)."""
     m = _VERSIONED_AUTHOR.match(author.strip())
-    return author_version(author) if m and len(m.group(2)) == 2 else ""
+    return author_version(author) if m else ""
 
 
 def _versions(an: Analysis) -> None:
@@ -1768,10 +1768,12 @@ def _versions(an: Analysis) -> None:
         val = "; ".join(f"{v} ({', '.join(sorted(set(a)))})" for v, a in sorted(
             vs.items(), key=lambda x: ([int(t) for t in re.findall(r"\d+", x[0])], x[0])))
         an.versions.append(VersionInfo(lib, val, "block header author (SUBBLK.DBF)"))
-    if apl_fams:
-        cands.append((apl_fams.most_common(1)[0][0], "APL", False))
-    elif basis_fams:            # APL yoksa Basis Library author'ı (DRIVER90 -> V9.0) aynı öncelikte
-        cands.append((basis_fams.most_common(1)[0][0], "APL", False))
+    lib_fam = (apl_fams.most_common(1)[0][0] if apl_fams          # APL yoksa Basis Library author'ı aynı öncelikte
+               else basis_fams.most_common(1)[0][0] if basis_fams else None)
+    # V10 library block'ları V10'dan eski bir projeye kopyalanmış olabilir (iki gerçek projede WinCC 7.3 yanında AdvLb100):
+    # WinCC / STEP 7 V10'dan eski gösteriyorsa library proje sürümünü belirlemez (açık konu aşağıda).
+    if lib_fam and not (lib_fam.startswith("V10") and any(not f.startswith("V10") for f, _k, _o in cands)):
+        cands.append((lib_fam, "APL", False))
 
     # Öncelik (kullanıcı, 2026-12-09): WinCC sürümü PCS 7 sürümünü göstermeyebilir (Update Collection / yalnız WinCC
     # yükseltilmiş). AS library author'ı (APL / Basis, projenin derlendiği library) > STEP 7 (HW export) > WinCC.
@@ -1784,7 +1786,7 @@ def _versions(an: Analysis) -> None:
     v10 = sorted({a for bfr in an.block_folders for lib in ("APL", "Basis Library")
                   for a in bfr.libraries.get(lib, {}) if (author_version(a) or "").startswith("V10")})
     if v10 and an.pcs7_family and not an.pcs7_family.startswith("V10"):
-        an.open_items.append(f"AS block klasöründe V10 library author'lı block'lar var ({', '.join(v10)}) ama proje "
+        an.open_items.append(f"AS block klasöründe V10 library block'ları var ({', '.join(v10)}) ama proje "
                              f"sürümü {an.pcs7_family} görünüyor: projenin kısmen V10'a taşınıp taşınmadığını ya da "
                              "block'ların V10 library'den kopyalanıp kopyalanmadığını müşteriden öğren")
     sw_fam = _installed_versions(an)

@@ -33,10 +33,10 @@ def test_current_state(inv_out):
     assert rows[("Yazılım", "PCS 7")] == "V8.1 (AS'teki APL sürümünden)"     # library > STEP 7 > WinCC
     assert ("Yazılım", "STEP 7") not in rows                    # STEP 7 satırı yok (yalnız PCS 7 / WinCC)
     # eski kopya (ESKI_BACKUP) özete katılmaz: APL sayıları çift sayılmaz
-    # 3 haneli author (AdvLb100): sürüm doğrulanmadığı için ham kod gösterilir, teyit listesine girer
+    # 3 haneli author (AdvLb100): APL V10.0 (kullanıcı teyitli, 2026-12-10); ayrı "Library versiyonu" teyit maddesi yok
     assert rows[("Library", "APL")].startswith("V8.0: 1 block (AS01)") and "V9.1" in rows[("Library", "APL")] and "ESKI_BACKUP" not in rows[("Library", "APL")]
-    assert "V10.0" not in rows[("Library", "APL")] and "karışık versiyon" in rows[("Library", "APL")]
-    assert any(c.topic == "Library versiyonu" for c in inv.confirm)
+    assert "V10.0" in rows[("Library", "APL")] and "karışık versiyon" in rows[("Library", "APL")]   # AdvLb100 = APL V10.0 (teyitli)
+    assert not any(c.topic == "Library versiyonu" for c in inv.confirm)
     # header'sız F-block'lar (AS02, symbol adıyla F_CH_DI…) 'Bloklar' sayfasındaki gibi F-System: header'sız custom değil
     assert rows[("Library", "Custom FB")].startswith("4 FB integratör") and "1 FB header'sız (AS01 1)" in rows[("Library", "Custom FB")]
     assert "1 FB tanınmayan author'lu (AS01 1)" in rows[("Library", "Custom FB")]
