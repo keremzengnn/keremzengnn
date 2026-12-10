@@ -291,11 +291,19 @@ def _mdf_rows(d: bytes):
                 off = struct.unpack_from("<H", b, 8190 - 2 * s)[0]
                 if off < 96 or off > 8000:
                     continue
+                st = b[off]
+                if (st >> 1) & 7 != 0:          # yalnız birincil kayıt (ghost / forwarding / index kaydı atlanır)
+                    continue
                 fe = struct.unpack_from("<H", b, off + 2)[0]
                 nc = struct.unpack_from("<H", b, off + fe)[0]
                 nb = (nc + 7) // 8
+                if nc > 60 or fe < 4:
+                    continue
+                if not st & 0x20:               # değişken sütun yok (sabit sütunlu satır, ör. sysallocunits)
+                    yield pg, nc, bytes(b[off + 4:off + fe]), []
+                    continue
                 vc = struct.unpack_from("<H", b, off + fe + 2 + nb)[0]
-                if vc > 8 or nc > 60 or fe < 4:
+                if vc > 8:
                     continue
                 offs = struct.unpack_from("<%dH" % vc, b, off + fe + 4 + nb)
                 prev = off + fe + 4 + nb + 2 * vc

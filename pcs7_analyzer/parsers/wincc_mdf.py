@@ -25,7 +25,14 @@ MAX_MDF = 256 * 1024 * 1024
 _SYSSCHOBJS = 34
 _ANCHORS = ("MCPTCONNECTION", "MCPTCHANNELUNIT")
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$# ]{0,127}$")
-_SEGMENT = re.compile(r"(?:alg|tlg)(?:_.*)?\.mdf$", re.I)
+# Archive segmentleri: ArchiveManager/ altındakiler veya Alg_* / Tlg_* adlı dosyalar. <os>Alg.mdf / <os>Tlg.mdf segment DEĞİL.
+_SEGMENT_NAME = re.compile(r"^(?:alg|tlg)_.*\.mdf$", re.I)
+
+
+def is_segment(rel: str) -> bool:
+    parts = rel.replace("\\", "/").lower().split("/")
+    return "archivemanager" in parts[:-1] or bool(_SEGMENT_NAME.match(parts[-1]))
+
 
 METRICS = {"tags_internal": "İç tag", "tags_external": "Dış tag", "alarms": "Alarm", "archive_tags": "Archive tag",
            "languages": "Text library dili", "users": "Kullanıcı", "groups": "Kullanıcı grubu"}
@@ -70,6 +77,7 @@ def _dec(v: bytes) -> str | None:
 
 
 _SYSALLOC, _SYSROWSETS, _SYSCOLPARS = 7, 5, 41
+_USER_IDX = 256         # WinCC OS .mdf kullanıcı tablolarında sayfa başlığı m_indexId (gerçek Alg/Tlg .mdf, 2026-12)
 _SYS_MAX = 100          # sistem tablolarında sayfa başlığındaki nesne kimliği doğrudan object_id
 # Beklenen sütun adları (syscolpars ile teyit edilir; sabit alan ofsetleri bu şemanın sabit genişlikli sırasından):
 # sysallocunits: auid bigint @0, type tinyint @8, ownerid bigint @9
@@ -101,7 +109,7 @@ def scan_mdf(data: bytes) -> MdfScan:
         if data[o + 1] != 1:
             continue
         idx = struct.unpack_from("<H", data, o + 6)[0]
-        if idx in (0, 1):
+        if idx in (0, 1, _USER_IDX):
             slots[(struct.unpack_from("<i", data, o + 24)[0], idx)] += struct.unpack_from("<H", data, o + 22)[0]
     names: dict[int, tuple[str, str | None]] = {}
     ncols: dict[tuple[int, int], Counter] = {}
@@ -114,7 +122,7 @@ def scan_mdf(data: bytes) -> MdfScan:
         if key is None:
             key = page_key[pg] = (struct.unpack_from("<i", data, pg * 8192 + 24)[0],
                                   struct.unpack_from("<H", data, pg * 8192 + 6)[0])
-        obj = key[0]
+        obj = key[0] if key[1] in (0, 1) else -1     # sistem tabloları: heap / clustered; kullanıcı tablosu idx 256
         if obj == _SYSSCHOBJS:
             if vals and len(fx) >= 4:
                 n = _dec(vals[0])
@@ -152,9 +160,10 @@ def scan_mdf(data: bytes) -> MdfScan:
         oid = resolve(key)
         if oid is not None:
             key_oid[key] = oid
-    res.chain_ok = any(k[0] >= _SYS_MAX for k in key_oid)
+    # Kullanıcı tablolarının sayfa başlığı küçük m_objId taşır ((30,256) gibi): zincir, çözülen object_id'ye bakılır
+    res.chain_ok = any(oid >= _SYS_MAX for oid in key_oid.values())
     for key in set(slots) | set(ncols):
-        if key not in key_oid and (key[0] < _SYS_MAX or not res.chain_ok):
+        if key not in key_oid and key[1] in (0, 1) and (key[0] < _SYS_MAX or not res.chain_ok):
             key_oid[key] = key[0]
     oid_rows: Counter = Counter()
     oid_nc: dict[int, Counter] = {}
@@ -201,7 +210,7 @@ def read_wincc_mdf(src, unknown, os_project_paths: list[str], max_mdf: int = MAX
         osname = osp.rsplit("/", 1)[-1] if osp else "?"
         for e in src.entries:
             low = e.rel.lower()
-            if not low.endswith(".mdf") or not e.rel.startswith(pref) or "wincproj" not in low or _SEGMENT.search(e.name):
+            if not low.endswith(".mdf") or not e.rel.startswith(pref) or "wincproj" not in low or is_segment(e.rel):
                 continue
             if e.size > max_mdf:
                 unknown.add("wincc_mdf", e.rel, f".mdf {e.size} bayt > {max_mdf}: tablo sayıları okunmadı")

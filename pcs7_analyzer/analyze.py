@@ -392,6 +392,7 @@ class Analysis:
     diag: object = None                                              # parsers.diag.DiagResult (DIAGNOSTICS arşivi varsa)
     wincc_conn: list = field(default_factory=list)                   # parsers.wincc_conn.WinccConn (OS .mdf Tag Management)
     wincc_mdf: list = field(default_factory=list)                    # parsers.wincc_mdf.MdfCounts (OS .mdf tablo sayıları)
+    wincc_alg: dict = field(default_factory=dict)                    # {os_proje: {languages, as_prefixes, archive_tags_table, source}} (<os>Alg.mdf / <os>Tlg.mdf)
     xutils: list = field(default_factory=list)                       # parsers.xutils.XutilsSet.summary() (çağrı ağacı setleri)
     installed_software: object = None                                # parsers.installed_sw.InstalledSoftware (export yoksa None)
     alm_licenses: object = None                                      # parsers.alm_keys.AlmKeys (list[LicenseKey]; export yoksa None)
@@ -1318,6 +1319,50 @@ def _analyze_wincc_mdf(src: Source, d, an: Analysis) -> None:
         an.wincc_mdf = read_wincc_mdf(src, an.unknown, paths)
 
 
+def _analyze_wincc_alg(src: Source, d, an: Analysis) -> None:
+    """ES içindeki OS projesi kökündeki <os>Alg.mdf (alarm metin dilleri, AS önekleri) ve <os>Tlg.mdf (archive tag tablosu).
+    ArchiveManager segmentleri okunmaz. Tablo adı zinciri doğrulanamazsa değer yazılmaz (tahmin yok)."""
+    from .parsers.wincc_alg import read_alg, read_tlg
+    from .parsers.wincc_mdf import MAX_MDF, is_segment
+    out: dict = {}
+    for o in an.os_projects:
+        if o.info.is_library or not getattr(o, "in_es", True):
+            continue
+        pref = (o.info.path + "/") if o.info.path else ""
+        under = [e for e in src.entries if e.rel.startswith(pref)]
+        roots = {e.rel.rsplit("/", 1)[0] if "/" in e.rel else "" for e in under if e.name.lower().endswith(".mcp")}
+        rec: dict = {}
+        for e in under:
+            low = e.name.lower()
+            if not low.endswith(("alg.mdf", "tlg.mdf")) or is_segment(e.rel):
+                continue
+            parent = e.rel.rsplit("/", 1)[0] if "/" in e.rel else ""
+            if roots and parent not in roots:
+                continue
+            if e.size > MAX_MDF:
+                an.unknown.add("wincc_alg", e.rel, f".mdf {e.size} bayt > {MAX_MDF}: okunmadı")
+                continue
+            try:
+                data = src.read_bytes(e.rel)
+                res = read_alg(data) if low.endswith("alg.mdf") else read_tlg(data)
+            except Exception as ex:  # noqa: BLE001
+                an.unknown.add("wincc_alg", e.rel, f".mdf okunamadı ({type(ex).__name__}: {ex})")
+                continue
+            if res is None:
+                an.unknown.add("wincc_alg", e.rel, "tablo adı zinciri doğrulanamadı / beklenen tablo yok: sayı yazılmadı")
+                continue
+            if low.endswith("alg.mdf"):
+                rec.update(res)
+                rec["source"] = e.rel
+            else:
+                rec["archive_tags_table"] = res["archive_tags"]
+                rec.setdefault("source", e.rel)
+                rec["source_tlg"] = e.rel
+        if rec:
+            out[o.info.name] = rec
+    an.wincc_alg = out
+
+
 def _analyze_wincc_scripts(src: Source, d, an: Analysis) -> None:
     """Script analizi + opsiyon tespiti; OS projesi başına yalıtılmış (hata -> unknown)."""
     from .parsers.wincc import detect_options
@@ -1783,6 +1828,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "WinCC export", log, _analyze_wincc_exports, src, d, an, list(extra_exports or []), log)
     _stage(an, "WinCC bağlantıları (.mdf)", log, _analyze_wincc_conn, src, d, an)
     _stage(an, "WinCC tablo sayıları (.mdf)", log, _analyze_wincc_mdf, src, d, an)
+    _stage(an, "WinCC alarm / archive tabloları (.mdf)", log, _analyze_wincc_alg, src, d, an)
     _stage(an, "WinCC script'leri / opsiyonlar", log, _analyze_wincc_scripts, src, d, an)
     _stage(an, "Logic Matrix kullanımı", log, _lm_status, an)
     _stage(an, "Diagnostics (SQL / WinCC / event log)", log, _analyze_diag, src, an, log)

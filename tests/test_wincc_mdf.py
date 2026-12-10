@@ -68,15 +68,15 @@ def test_scan_not_validated_gives_no_counts(monkeypatch):
 
 def test_read_and_summarize(monkeypatch):
     monkeypatch.setitem(wincc_mdf.COUNT_TABLES, "languages", ("FOO_TAGS",))
-    files = {"OS1/wincproj/P/P.mdf": _good(4), "OS1/wincproj/P/PTLG.mdf": _good(9), "OS1/wincproj/P/Q.mdf": bytes(8192 * 3),
+    files = {"OS1/wincproj/P/P.mdf": _good(4), "OS1/wincproj/P/ArchiveManager/Seg/Tlg_1.mdf": _good(9), "OS1/wincproj/P/PTLG.mdf": _good(5), "OS1/wincproj/P/Q.mdf": bytes(8192 * 3),
              "OS2/wincproj/R/R.mdf": _good(2)}
     ents = [SimpleNamespace(rel=r, name=r.rsplit("/", 1)[-1], size=len(d)) for r, d in files.items()]
     src = SimpleNamespace(entries=ents, read_bytes=lambda rel: files[rel])
     unk = UnknownRecorder()
     items = read_wincc_mdf(src, unk, ["OS1"])
-    assert [(m.os_project, m.counts) for m in items] == [("OS1", {"languages": 4})]     # TLG segmenti ve boş .mdf atlandı
-    assert summarize(items) == {"OS1": {"languages": 4}}
-    assert read_wincc_mdf(src, unk, ["OS1"], max_mdf=10) == [] and len(unk) == 2     # P.mdf + Q.mdf
+    assert [(m.os_project, m.counts) for m in items] == [("OS1", {"languages": 4}), ("OS1", {"languages": 5})]   # segment + boş .mdf atlandı; <os>Tlg.mdf segment değil
+    assert summarize(items) == {"OS1": {"languages": 9}}
+    assert read_wincc_mdf(src, unk, ["OS1"], max_mdf=10) == [] and len(unk) == 3     # P.mdf + PTLG.mdf + Q.mdf
 
 
 def test_unknown_when_tables_not_mapped():
@@ -222,3 +222,35 @@ def test_schobjs_shape_probe_reports_structure_without_values():
     out = _schobjs_shape(bytes(page) + bytes(8192))
     assert out[0] == "    - sysschobjs (nesne 34): sayfa=1, slot=1"
     assert "status=0x30/0x00, sabit=8, sütun=2" in out[1]
+
+
+def test_is_segment():
+    from pcs7_analyzer.parsers.wincc_mdf import is_segment
+    assert not is_segment("O/wincproj/P/PAlg.mdf") and not is_segment("O/wincproj/P/PTlg.mdf")
+    assert is_segment("O/wincproj/P/ArchiveManager/x/PAlg.mdf") and is_segment("O/wincproj/P/Alg_2020.mdf")
+
+
+def _fixed_row(fixed: bytes) -> bytes:
+    """Değişken sütunsuz satır (status 0x10: bit 0x20 kapalı), ör. sysallocunits / sysrowsets."""
+    nc = 4
+    return struct.pack("<BBH", 0x10, 0, 4 + len(fixed)) + fixed + struct.pack("<H", nc) + bytes(1)
+
+
+def test_fixed_only_rows_and_user_idx_256_chain():
+    from pcs7_analyzer.probes import _mdf_rows
+
+    def auid(obj, idx=256):
+        return (idx << 48) | (obj << 16)
+    pgs = [bytes(8192 * 2)]
+    pgs.append(_page([_schobj(900, "MCPTCONNECTION"), _schobj(901, "MCPTCHANNELUNIT"), _schobj(902, "ALG_THING")], 34))
+    allocs = [_fixed_row(struct.pack("<QBQ", auid(a), 1, o) + bytes(20)) for a, o in ((30, 111), (31, 112), (32, 113))]
+    pgs.append(_page(allocs, 7))
+    pgs.append(_page([_fixed_row(struct.pack("<QBii", r, 1, o, 0) + bytes(20)) for r, o in ((111, 900), (112, 901), (113, 902))], 5))
+    pgs.append(_page([_unit(0, "Internal Tag"), _unit(2, "TCP/IP")], 31, idx=256))
+    pgs.append(_page([_row(4, bytes(8), []) for _ in range(5)], 32, idx=256))
+    pgs.append(_page([_row(4, bytes(8), [])], 30, idx=256))
+    d = b"".join(pgs)
+    assert sum(1 for pg, nc, fx, vals in _mdf_rows(d) if vals == [] and len(fx) == 37) == 6     # sysallocunits + sysrowsets satırları
+    sc = scan_mdf(d)
+    assert sc.chain_ok and sc.validated
+    assert sc.tables["ALG_THING"].rows == 5 and sc.tables["MCPTCHANNELUNIT"].rows == 2
