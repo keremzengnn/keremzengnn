@@ -102,4 +102,4 @@ def test_report_rows_and_stage_isolation():
 def test_collect_needs_mdf():
     from pcs7_analyzer.collect import needed
     assert needed("OS/wincproj/P/P.mdf", 1000)
-    assert not needed("OS/wincproj/P/P.mdf", 300 * 1024 * 1024)
+    assert not needed("OS/wincproj/P/P.mdf", 600 * 1024 * 1024)

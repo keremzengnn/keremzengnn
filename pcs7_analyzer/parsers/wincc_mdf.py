@@ -21,7 +21,7 @@ import struct
 from collections import Counter
 from dataclasses import dataclass, field
 
-MAX_MDF = 256 * 1024 * 1024
+MAX_MDF = 512 * 1024 * 1024     # ana OS .mdf (gerçek projede 367 MB) okunur; daha büyüğü (OSRT) değil
 _SYSSCHOBJS = 34
 _ANCHORS = ("MCPTCONNECTION", "MCPTCHANNELUNIT")
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$# ]{0,127}$")

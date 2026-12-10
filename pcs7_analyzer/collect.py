@@ -72,7 +72,7 @@ def needed(rel: str, size: int) -> bool:
     if in_wincc and name.endswith(".mdf"):
         if "/archivemanager/" in f"/{low}":
             return False                              # arşiv segmentleri: bağlantı / tablo okuması yok (yalnız dosya listesi)
-        return size <= 256 * 1024 * 1024              # Tag Management bağlantıları + tablo sayıları (wincc_conn / wincc_mdf)
+        return size <= 512 * 1024 * 1024              # ana OS .mdf (gerçek projede 367 MB); Tag Management bağlantıları + tablo sayıları (wincc_conn / wincc_mdf)
     if in_wincc and name == "settings.om" and low.rsplit("/", 2)[-2:-1] == ["winccom"]:
         return size <= 64 * 1024                      # OS rolü (parsers.wincc_role: [Properties] ProjectType)
     if in_wincc and name in ("info.liccount", "transfer.log"):

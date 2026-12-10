@@ -26,8 +26,8 @@ def test_needed_rules():
     assert needed("MP/OS/wincproj/SRV1/SRV1.mcp", 10)
     assert needed("MP/OS/wincproj/SRV1/ScriptLib/Module1.bmo", 10)
     assert needed("MP/OS/wincproj/SRV1/SRV1.mdf", 10)                   # Tag Management bağlantıları (wincc_conn)
-    assert needed("MP/OS/wincproj/SRV1/SRV1.mdf", 200 * 1024 * 1024)               # ana proje .mdf ≤ 256 MB
-    assert not needed("MP/OS/wincproj/SRV1/SRV1.mdf", 300 * 1024 * 1024)
+    assert needed("MP/OS/wincproj/SRV1/SRV1.mdf", 400 * 1024 * 1024)               # ana proje .mdf ≤ 512 MB (gerçek projede 367 MB)
+    assert not needed("MP/OS/wincproj/SRV1/SRV1.mdf", 600 * 1024 * 1024)
     assert not needed("MP/OS/wincproj/SRV1/ArchiveManager/AlarmLogging/X_ALG_1.mdf", 30 * 1024 * 1024)  # segment
     assert not needed("MP/OS/wincproj/SRV1/GraCS/Tank.pdl", 10)
     assert not needed("MP/OS/wincproj/SRV1/TemplateControl.cfg", 10)

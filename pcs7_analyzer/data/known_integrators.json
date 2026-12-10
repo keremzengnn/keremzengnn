@@ -1,4 +1,4 @@
 {
-  "_comment": "Bilinen integratör / custom block author kodları (SUBBLK USERNAME). Kullanıcı genişletir; Siemens library kodları buraya yazılmaz.",
-  "integrators": ["BM", "MANAR", "UK"]
+  "_comment": "Bilinen integratör / custom block author kodları (SUBBLK USERNAME). Kullanıcı genişletir; Siemens library kodları buraya yazılmaz. 2026-12-10: gerçek projede kullanıcı teyidiyle eklendi (SEA Siemens, listede değil).",
+  "integrators": ["BM", "MANAR", "UK", "EF_E", "IISINOC", "IS_ITPSK", "NL_MHM", "SIAS", "WY", "YL"]
 }

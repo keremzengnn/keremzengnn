@@ -138,7 +138,7 @@ def activex_markers(d: bytes) -> dict:
             "clsid": len(set(_CLSID.findall(t))), "progids": prog}
 
 
-def wincc_deep_probe(src, max_mdf: int = 256 * 1024 * 1024) -> list[str]:
+def wincc_deep_probe(src, max_mdf: int = 512 * 1024 * 1024) -> list[str]:
     """Faz 2 (PDL içerik analizi) için format teyidi: PDL OLE başlığı / stream adları (maskeli), ActiveX izleri,
     .mdf tablo adları. Sadece sayı / yapı kodu; değer ve müşteri metni yok. Kendi hatasını yakalar."""
     out: list[str] = []
@@ -173,7 +173,7 @@ def _pdl_deep(src) -> list[str]:
     return lines
 
 
-def wincc_mdf_probe(src, max_mdf: int = 256 * 1024 * 1024) -> list[str]:
+def wincc_mdf_probe(src, max_mdf: int = 512 * 1024 * 1024) -> list[str]:
     """.mdf tablo adı / satır sayısı / sütun sayısı listesi (değer yok). Tablo adı çözümü ÇIKARIM (sysschobjs)."""
     try:
         return _mdf_deep(src, max_mdf)
@@ -240,7 +240,7 @@ _CONN_MARKERS = ("MCPTCONNECTION", "MCPTCHANNELUNIT", "CONNECTIONNAME", "CHANNEL
                  "Named Connections", "Industrial Ethernet", "TCP/IP", "OPC", "Internal Tag")
 
 
-def wincc_conn_probe(src, max_mdf: int = 256 * 1024 * 1024) -> list[str]:
+def wincc_conn_probe(src, max_mdf: int = 512 * 1024 * 1024) -> list[str]:
     """WinCC Tag Management bağlantıları prob'u: .mdf dosyalarında tablo/kanal adı işaretçileri (UTF-16LE) ve
     bağlantı benzeri satır (14 sütun, 2 nvarchar) biçim kodları. Ad / adres yazılmaz; sadece sayı ve ham sabit alan baytları."""
     try:
