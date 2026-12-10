@@ -374,6 +374,7 @@ class Analysis:
     versions: list[VersionInfo] = field(default_factory=list)
     pcs7_family: str | None = None
     pcs7_family_confidence: str = Confidence.LOW.value
+    pcs7_family_source: str = ""                                   # 'library' / 'STEP 7' / 'WinCC' / 'Installed Software'
     stations: list[Station] = field(default_factory=list)
     hw_matches: list[HwMatch] = field(default_factory=list)
     released_list: str = ""
@@ -418,8 +419,11 @@ class Analysis:
 
     @property
     def as_folders(self) -> list:
-        """AS'e ait block klasörleri (library projeleri hariç)."""
-        return [b for b in self.block_folders if not b.info.is_library]
+        """AS'e ait block klasörleri (library projeleri ve PC station'ın S7 programı hariç: PC station AS değildir)."""
+        pcs = {(getattr(p, "project", None), (getattr(p, "name", "") or "").casefold())
+               for p in (getattr(self.netpro, "pc_stations", None) or [])}
+        return [b for b in self.block_folders if not b.info.is_library
+                and (getattr(b.info, "project", None), (b.as_label or "").casefold()) not in pcs]
 
     def mp_of(self, rel_dir: str) -> str:
         """Bir proje klasörünün multiproject adı (s7f klasörü ata ise; tek MP varsa o)."""
@@ -447,7 +451,7 @@ class Analysis:
 # Yardımcılar
 # ---------------------------------------------------------------------------
 
-_CPU = re.compile(r"^6ES7 ?(41\d|31[2-9])-")   # S7-400 (PCS 7 AS) + S7-300 CPU (paket üniteler)
+from .hw_view import _CPU  # noqa: E402  tek tanım (S7-400 / S7-300 / ET 200S-pro CPU)
 _HSYNC = re.compile(r"^6ES7 ?960-1AA")
 _F_ORDER = re.compile(r"^6ES7 ?(13[68]-|326-|336-)")   # F-DI/F-DO/F-AI (ET 200S/iSP F, SM326/336)
 
@@ -1763,7 +1767,16 @@ def _versions(an: Analysis) -> None:
     # yükseltilmiş). AS library author'ı (APL / Basis, projenin derlendiği library) > STEP 7 (HW export) > WinCC.
     order = sorted(cands, key=lambda c: (0 if c[1] == "APL" else 1 if c[1] == "STEP 7" else 2 if c[2] else 3))
     an.pcs7_family = order[0][0] if order else None
+    an.pcs7_family_source = ("library" if order[0][1] == "APL" else order[0][1]) if order else ""
     fams = {c[0] for c in cands}
+    # 3 haneli (V10.x) library author'ı sürüm adayı sayılmaz (teyitsiz kod); ama bulunan aile V10 değilse bu çelişki
+    # kullanıcıya söylenir: proje kısmen V10'a geçmiş ya da V10 library block'ları kopyalanmış olabilir.
+    v10 = sorted({a for bfr in an.block_folders for lib in ("APL", "Basis Library")
+                  for a in bfr.libraries.get(lib, {}) if (author_version(a) or "").startswith("V10")})
+    if v10 and an.pcs7_family and not an.pcs7_family.startswith("V10"):
+        an.open_items.append(f"AS block klasöründe V10 library author'lı block'lar var ({', '.join(v10)}) ama proje "
+                             f"sürümü {an.pcs7_family} görünüyor: projenin kısmen V10'a taşınıp taşınmadığını ya da "
+                             "block'ların V10 library'den kopyalanıp kopyalanmadığını müşteriden öğren")
     sw_fam = _installed_versions(an)
     if len(fams) > 1:
         an.open_items.append("Versiyon kaynakları farklı: " + ", ".join(f"{'library' if k == 'APL' else k}: {f}"
@@ -1779,6 +1792,7 @@ def _versions(an: Analysis) -> None:
             an.open_items.append("Installed Software export'undaki PCS 7 sürümü (" + sw_fam[1] + ") backup'tan çıkan sürüm "
                                  "işaretleriyle (" + ", ".join(sorted(fams)) + ") çelişiyor; export esas alındı.")
         an.pcs7_family, an.pcs7_family_confidence = sw_fam[0], Confidence.HIGH.value
+        an.pcs7_family_source = "Installed Software"
 
 
 def _installed_versions(an: Analysis) -> tuple[str, str] | None:

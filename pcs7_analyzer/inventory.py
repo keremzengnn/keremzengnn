@@ -70,6 +70,7 @@ class Inventory:
     hw_scan: list = field(default_factory=list)          # ham tarama: [(proje klasörü, rel, yöntem, mlfb, fw, adet)]
     hw_tree: list = field(default_factory=list)          # hOmSave7 ağacı düğümleri (HW export yok, doğrulanmış station'lar)
     hw_tree_stations: list = field(default_factory=list)  # hw_view.TreeStation (kabul edilenler)
+    s7h_station: dict = field(default_factory=dict)       # {.s7h rel: station adı} (HOBJECT1 ID -> ad)
     sw_installed: object = None                          # parsers.installed_sw.InstalledSoftware (export backup'ta varsa)
     alm_keys: object = None                              # parsers.alm_keys.AlmKeys (export backup'ta varsa)
     os_rows: list = field(default_factory=list)          # [(OsProjectInfo, rol, yer)]
@@ -196,7 +197,8 @@ def _hw_internal(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     pdirs = _proj_dirs(d)
     _hw_tree(src, pdirs, inv)
     tree_proj = {t.project for t in inv.hw_tree_stations} - inv.hw_tree_rejected
-    from .blockmap import orphan_s7h
+    tree_names = {(t.project, _norm_name(t.name)) for t in inv.hw_tree_stations}
+    from .blockmap import orphan_s7h, s7h_station_name
     seen: dict = defaultdict(list)             # proje -> okunan .s7h içerikleri (özdeş kopya ikinci kez sayılmaz)
     ids_cache: dict = {}
     for rel in d.s7h_files:
@@ -205,6 +207,11 @@ def _hw_internal(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
             continue                           # station ağaçtan okundu: aynı modüller ikinci kez sayılmaz
         if orphan_s7h(src, rel, ids_cache):
             continue                           # silinmiş station'dan kalan .s7h (analiz ile aynı kural)
+        st_name = s7h_station_name(src, rel, ids_cache)
+        if st_name and (proj, _norm_name(st_name)) in tree_names:
+            continue                           # bu station ağaçtan okundu (projenin başka station'ı reddedilmiş olsa da)
+        if st_name:
+            inv.s7h_station[rel] = st_name
         try:
             one = scan_s7h(src.materialize(rel))
             if any(one == c for c in seen[proj]):
@@ -297,7 +304,10 @@ def _scan_stations(inv: Inventory, stale: set) -> dict:
     for proj, items in _scan_by_project(inv, stale).items():
         its = {(k, m, hw_view.model_of(m), fw): v[0] for (k, m, fw), v in items.items() if v[2] == SRC_S7H and k != "Aksesuar"}
         if its:
-            out[Path(proj).name or proj or "-"] = its
+            names = {getattr(inv, "s7h_station", {}).get(rel) for rel, *_ in
+                     (r[1:] for r in inv.hw_scan if r[0] == proj and r[2] == SRC_S7H)}
+            one = next(iter(names)) if len(names) == 1 and None not in names else None
+            out[one or Path(proj).name or proj or "-"] = its    # tek station'ın .s7h'leri: station adıyla
     return out
 
 

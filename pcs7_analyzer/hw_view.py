@@ -11,7 +11,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-_CPU = re.compile(r"^6ES7 ?(41\d|31[2-9])-")
+_CPU = re.compile(r"^6ES7 ?(41\d-|31[2-9]-|151-[78]|154-8)")   # S7-400 + S7-300 CPU + ET 200S/pro CPU (IM151-7/8, IM154-8); analyze ile aynı
 _HSYNC = re.compile(r"^6ES7 ?960-1AA")
 _F_ORDER = re.compile(r"^6ES7 ?(13[68]-|326-|336-)")
 _IM153 = re.compile(r"^6ES7 ?153-(\d)")

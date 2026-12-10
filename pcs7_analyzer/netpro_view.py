@@ -89,7 +89,10 @@ def _same(v) -> str:
 
 def _partner(c) -> str:
     st, pr = c.partner_station, c.partner_project
-    return " / ".join(x for x in (st, pr) if x) or "-"
+    txt = " / ".join(x for x in (st, pr) if x)
+    if not txt and getattr(c, "local_project_same", None) is True:
+        return "aynı proje (station adı NetPro'da yok)"
+    return txt or "-"
 
 
 def _hex(v) -> str:

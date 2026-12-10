@@ -1173,12 +1173,21 @@ def hw_cpu410_fw_tcir(c, an):
     return out
 
 
+def _folder_stations(an, b) -> list:
+    """Block klasörünün station'ı: etiket station adıyla eşleşiyorsa yalnız o (aynı projedeki başka AS'in CPU'su karışmaz);
+    eşleşme yoksa projedeki tüm station'lar (eski davranış)."""
+    proj = [x for x in an.stations if x.project == b.info.project]
+    lab = (b.as_label or "").casefold()
+    named = [x for x in proj if x.name and (lab == x.name.casefold() or lab.startswith(x.name.casefold() + " "))]
+    return named or proj
+
+
 def hw_cpu_rt_sfc78(c, an):
     out = []
     for b in an.as_folders:
         if not any(n.upper() == "CPU_RT" for n in b.block_names):
             continue
-        for s in (x for x in an.stations if x.project == b.info.project):
+        for s in _folder_stations(an, b):
             for order, fw, name in dict.fromkeys(s.cpus):     # H çiftinin aynı CPU / FW'si tek bulgu
                 t = _fw_tuple(fw)
                 h = bool(re.match(r"6ES7 ?41\d-\dH", order or "", re.I))
@@ -1194,7 +1203,7 @@ def hw_apl_s7400_only(c, an):
     for b in an.as_folders:
         if not ({"APL", "Basis"} & set(b.features)):
             continue
-        for s in (x for x in an.stations if x.project == b.info.project):
+        for s in _folder_stations(an, b):
             odd = sorted({o for o, _, _ in s.cpus if not re.match(r"6ES7 ?4\d\d-", o or "")})
             if odd:
                 out.append(_f(c, f"{b.as_label}: APL / Basis block'ları sadece S7-400 AS için tasarlanmıştır; station {s.name} CPU: "

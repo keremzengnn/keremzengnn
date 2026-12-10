@@ -131,6 +131,32 @@ def orphan_s7h(src, rel: str, cache: dict | None = None) -> bool:
     return bool(cache[folder]) and sid not in cache[folder]
 
 
+def s7h_station_name(src, rel: str, cache: dict | None = None) -> str | None:
+    """.s7h adı (ID hex) -> aynı klasördeki HOBJECT1.DBF'teki station adı (OBJLEVEL 5 / station tipi); bulunamazsa None."""
+    folder, _, fn = rel.rpartition("/")
+    try:
+        sid = int(fn.rsplit(".", 1)[0], 16)
+    except ValueError:
+        return None
+    cache = {} if cache is None else cache
+    key = ("names", folder)
+    if key not in cache:
+        names: dict = {}
+        hob = next((e.rel for e in src.entries if e.rel.lower() == f"{folder}/hobject1.dbf".lower()), None)
+        if hob:
+            try:
+                for r in _rows(src, hob):
+                    i, typ = _int(r.get("ID")), _int(r.get("OBJTYP"))
+                    if i is not None and (_int(r.get("OBJLEVEL")) == 5 or typ in STATION_TYPES):
+                        nm = str(r.get("NAME") or "").strip()
+                        if nm:
+                            names[i] = nm
+            except Exception:  # noqa: BLE001 - okunamayan DBF: ad yok
+                names = {}
+        cache[key] = names
+    return cache[key].get(sid)
+
+
 def _dbf_truncated(src, rel: str) -> bool:
     """DBF dosyası header'ın bildirdiği kayıt sayısından kısaysa True (kesik backup): eksik ID kümesiyle karar verilmez."""
     try:

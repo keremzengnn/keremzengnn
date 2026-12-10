@@ -217,7 +217,11 @@ def _mdf_deep(src, max_mdf: int) -> list[str]:
         if e.size > max_mdf:
             lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): çok büyük, taranmadı")
             continue
-        data = src.read_bytes(e.rel)
+        try:
+            data = src.read_bytes(e.rel)
+        except FileNotFoundError:          # pakette yalnız listede (ArchiveManager segmenti vb.)
+            lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): pakette içerik yok, taranmadı")
+            continue
         sc = scan_mdf(data)
         if not sc.tables:
             lines += _schobjs_shape(data)
@@ -334,7 +338,11 @@ def _wincc_conn_probe(src, max_mdf: int) -> list[str]:
         if e.size > max_mdf:
             lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): çok büyük, taranmadı")
             continue
-        d = src.read_bytes(e.rel)
+        try:
+            d = src.read_bytes(e.rel)
+        except FileNotFoundError:          # pakette yalnız listede
+            lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): pakette içerik yok, taranmadı")
+            continue
         marks = ", ".join(f"{m}={d.count(m.encode('utf-16-le'))}" for m in _CONN_MARKERS)
         lines.append(f"  - {_mask(e.rel)} ({e.size} bayt): {marks}")
         kinds: Counter = Counter()

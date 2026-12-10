@@ -716,7 +716,9 @@ def _version_bullets(an: Analysis) -> list[str]:
     items = []
     # Tüm çıktılarda aynı kaynak: an.pcs7_family + güven. Doğrulanmamış sürüm kesin yazılmaz (teyit listesinde).
     sure = fam and an.pcs7_family_confidence == Confidence.HIGH.value
-    head = (f"PCS 7 {fam}" if sure else f"PCS 7 {fam} (AS library sürümünden; kurulu sürüm teyit listesinde)"
+    src_txt = {"library": "AS library sürümünden", "STEP 7": "STEP 7 sürümünden",
+               "WinCC": "WinCC sürümünden"}.get(getattr(an, "pcs7_family_source", ""), "proje dosyalarından")
+    head = (f"PCS 7 {fam}" if sure else f"PCS 7 {fam} ({src_txt}; kurulu sürüm teyit listesinde)"
             if fam else "PCS 7 sürümü belirlenemedi")
     items.append(f"**Versiyon:** {head}" + (f" ({inner})" if inner else "") + "."
                  + (f" Block klasörlerindeki library'ler: {lib_txt}." if lib_txt else ""))

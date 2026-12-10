@@ -63,6 +63,9 @@ _FAMILY: list[tuple[str, object]] = [
     (r"^6ES731(\d)(\d)(\w)", lambda m: (f"CPU 31{m.group(1)}C" if m.group(3) == "C" else
                                          f"CPU 31{m.group(1)}-{m.group(2)}" + {"E": " PN/DP", "A": " DP"}.get(m.group(3), ""))
                                         + " (S7-300)"),
+    (r"^6ES71517", "IM 151-7 CPU (ET 200S)"),
+    (r"^6ES71518", "IM 151-8 PN/DP CPU (ET 200S)"),
+    (r"^6ES71548", "IM 154-8 PN/DP CPU (ET 200pro)"),
     (r"^6ES7960", "H-Sync modülü (FO, S7-400H)"),
     (r"^6ES76555P", "CFU PA (Compact Field Unit PA)"),
     (r"^6GK5991", "SFP transceiver (SCALANCE)"),
