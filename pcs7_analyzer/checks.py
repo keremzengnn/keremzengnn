@@ -17,6 +17,7 @@ from . import docrefs
 from .fmt import fmt_date, fmt_month, fmt_num
 from .model import Confidence, Finding, Severity
 from .parsers.subblk import lang_name
+from .parsers.wincc import archive_manager_summary
 
 SW_UPDATE = "[1] Software update V10.0 SP2"
 RELEASED = "[2] Released Modules V10.0 SP2"
@@ -79,6 +80,16 @@ def human_size(n: float) -> str:
         if n >= div:
             return f"{n / div:.1f} {unit}"
     return f"{int(n)} B"
+
+
+def _gb(n: float) -> str:
+    """Boyut (Windows 'GB' = 1024³ bayt), Türkçe ondalık virgülü: 17,7 GB / 0,37 GB / 512 MB."""
+    g = n / 1024 ** 3
+    if g >= 1:
+        return f"{g:.1f}".replace(".", ",") + " GB"
+    if g >= 0.1:
+        return f"{g:.2f}".replace(".", ",") + " GB"
+    return f"{n / 1024 ** 2:.0f} MB"
 
 
 def _short(items, n=8) -> str:
@@ -765,11 +776,13 @@ def os_conn_redundancy(c, an):
 def sfc_visu(c, an):
     out = []
     fb300 = sum(b.fb_instances.get(300, 0) for b in an.as_folders if "SFC" in b.features)
+    copt = dict(os_compile_options(an))
     for o in an.os_projects:
         s = o.sfc
         if not s or not s.get("present"):
             continue
         w = an.wincc.get(o.info.name)
+        sfc_on = (copt.get(o.info.name) or {}).get("sfc_visualization")
         if s.get("filled"):
             rng = (f", chart tarihleri {fmt_month(s['first'])} → {fmt_month(s['last'])}"
                    if s.get("first") else "")
@@ -778,7 +791,9 @@ def sfc_visu(c, an):
                              + (f"; objects.dat {human_size(dat[0])}, {fmt_date(dat[1])}" if dat else "")
                              + (f"; WinCC @SFC_RTS struct tag {w.sfc_struct_tags}" if w and w.sfc_struct_tags else "")
                              + (f"; AS'te FB300 instance {fb300}" if fb300 else "")
-                             + "). OS compile'da 'SFC visualization' işaretlenmeli; SFC visualization lisansı kontrol edilmeli.",
+                             + ("). OS compile'da 'SFC Visualization' seçeneği işaretli (TRANSFER.LOG). "
+                                if sfc_on else "). OS compile'da 'SFC visualization' işaretlenmeli; ")
+                             + "SFC visualization lisansı kontrol edilmeli.",
                           [f"{o.info.path}/SfcRtBase"]))
     return out
 
@@ -790,7 +805,35 @@ def archives(c, an):
         if not a:
             continue
         seg = a.get("segments", []) + a.get("alg_tlg", [])
-        if seg:
+        am = archive_manager_summary(a.get("archive_manager"), o.info.name)
+        if am:      # ArchiveManager/<AlarmLogging|TagLoggingFast|TagLoggingSlow>/*.mdf: dosya listesi (içerik okunmaz)
+            names = {"alarmlogging": "AlarmLogging", "taglogging": "TagLogging", "tagloggingfast": "TagLogging Fast",
+                     "tagloggingslow": "TagLogging Slow"}
+            g = {k: v["segments"] for k, v in am["groups"].items()}
+            parts, done = [], set()
+            fast = next((k for k in g if k.lower() == "tagloggingfast"), None)
+            slow = next((k for k in g if k.lower() == "tagloggingslow"), None)
+            for k, n in g.items():
+                if k in done:
+                    continue
+                if k == fast and slow:
+                    parts.append(f"TagLogging Fast {n} + Slow {g[slow]}")
+                    done |= {fast, slow}
+                elif k == slow and fast:
+                    continue
+                else:
+                    parts.append(f"{names.get(k.lower(), k)} {n}")
+            rng = ""
+            if am["first"] and am["last"]:
+                f0, l0 = am["first"], am["last"]
+                rng = (f"{f0:%d.%m}–{l0:%d.%m.%Y}" if f0.year == l0.year else f"{f0:%d.%m.%Y}–{l0:%d.%m.%Y}")
+            tail = ", ".join(x for x in (rng, ", ".join(am["pcs"])) if x)
+            extra = (f"; ayrıca OS proje kökünde ALG {sum(1 for x in a['segments'] if 'alg' in x[0].lower())} / "
+                     f"TLG {sum(1 for x in a['segments'] if 'tlg' in x[0].lower())} segment" if a.get("segments") else "")
+            out.append(_f(c, f"{o.info.name}: arşiv (ArchiveManager) {' / '.join(parts)} segment"
+                             + (f" ({tail})" if tail else "") + f", toplam {_gb(am['size'])}{extra}. Arşiv backup'ta var; "
+                             "arşivin (süre / boyut) taşınıp taşınmayacağı kararlaştırılmalı.", [o.info.path], severity=L))
+        elif seg:
             newest = max(x[2] for x in seg)
             n_alg = sum(1 for x in a["segments"] if "alg" in x[0].lower())
             n_tlg = sum(1 for x in a["segments"] if "tlg" in x[0].lower())
@@ -1114,19 +1157,135 @@ def blk_pa_cpu(c, an):
             for b in an.as_folders if any(n.upper() == "PA_CPU" for n in b.block_names)]
 
 
+def _cf(s) -> str:
+    return str(s or "").strip().casefold()
+
+
+def _path_owner(an, rel: str):
+    """Backup içi dosya yolundan, en uzun proje yolu öneki ile OS projesi (yoksa None)."""
+    best = None
+    for o in getattr(an, "os_projects", None) or ():
+        p = getattr(getattr(o, "info", None), "path", "")
+        if p and (rel == p or rel.startswith(p.rstrip("/") + "/")) and (best is None or len(p) > len(best.info.path)):
+            best = o
+    return best
+
+
+def os_compile_options(an) -> list[tuple[str, dict]]:
+    """[(OS proje adı, TRANSFER.LOG başlığı seçenekleri)] — `an.po.compile_options` yoldan OS projesine eşlenir (OS başına en yeni)."""
+    by = getattr(getattr(an, "po", None), "compile_options", None) or {}
+    best: dict[str, tuple[float, dict]] = {}
+    for rel, opts in by.items():
+        o = _path_owner(an, rel)
+        if o is None:
+            continue
+        mt = float(opts.get("mtime") or 0)
+        if o.info.name not in best or mt >= best[o.info.name][0]:
+            best[o.info.name] = (mt, opts)
+    return [(n, v[1]) for n, v in best.items()]
+
+
+def _apl_version_tuple(v: str):
+    m = re.match(r"V(\d+)(?:\.(\d+))?", v or "")
+    return (int(m.group(1)), int(m.group(2) or 0)) if m else None
+
+
+def os_as_links(an) -> list[dict]:
+    """
+    OS projesi başına bağlı AS'ler: [{'os': ad, 'as': {proje_cf: etiket}, 'source': [yol], 'ambiguous': bool, 'evidence': 'netpro' | 'alarm'}].
+    1) NetPro (kesin): OS'in S7 projesindeki PC station'ları ile AS projeleri arasındaki S7 connection'lar (iki yönlü:
+       AS tarafında partner proje = OS'in projesi; PC station tarafında partner proje = AS projesi).
+    2) OS alarm tablosundaki AS önekleri (`an.wincc_alg[os]['as_prefixes']`): NetPro'da yoksa ikinci kanıt.
+    Bir S7 projesinde birden çok OS projesi varsa PC station -> OS eşlemesi belirsiz: 'ambiguous' (NetPro kullanılmaz)."""
+    np_ = getattr(an, "netpro", None)
+    alg = getattr(an, "wincc_alg", None) or {}
+    if not (getattr(np_, "connections", None) or alg):
+        return []
+    sts = [s for s in (getattr(an, "stations", None) or ()) if getattr(s, "cpus", None)]
+    by_proj: dict[str, list[str]] = {}
+    by_name: dict[str, str] = {}
+    for s in sts:
+        by_proj.setdefault(_cf(s.project), []).append(s.name)
+        by_name[_cf(s.name)] = _cf(s.project)
+    label = {k: "/".join(dict.fromkeys(v)) for k, v in by_proj.items()}
+    oss = [o for o in getattr(an, "os_projects", None) or ()
+           if not o.info.is_library and o.role not in ("library", "reference")]
+    out = []
+    for o in _os_pool(an):
+        sib = [x for x in oss if _cf(x.info.project) == _cf(o.info.project)]
+        rec = {"os": o.info.name, "as": {}, "source": [], "ambiguous": len(sib) > 1, "evidence": ""}
+        p = _cf(o.info.project)
+        if p and p != "-" and not rec["ambiguous"] and np_ is not None:
+            pcs = {_cf(x.name) for x in (np_.pc_stations or ()) if _cf(x.project) == p}
+            for cn in np_.connections:
+                cp, pp = _cf(cn.project), _cf(cn.partner_project)
+                if cp != p and pp == p and cp in by_proj:                      # AS tarafı: partner = OS projesi
+                    rec["as"][cp] = label[cp]
+                elif cp == p and _cf(cn.station) in pcs and pp in by_proj and pp != p:   # PC station tarafı
+                    rec["as"][pp] = label[pp]
+                else:
+                    continue
+                src = str(cn.source).split(":", 1)[0].strip()
+                if src not in rec["source"] and len(rec["source"]) < 3:
+                    rec["source"].append(src)
+            if rec["as"]:
+                rec["evidence"] = "netpro"
+        pref = (alg.get(o.info.name) or {}).get("as_prefixes") or {}
+        pa = {by_name[_cf(k)]: label[by_name[_cf(k)]] for k in pref if _cf(k) in by_name}
+        if pa:
+            rec["alarm_as"] = dict(pa)
+            if not rec["as"]:
+                rec["as"], rec["evidence"] = pa, "alarm"
+                rec["source"] = [str((alg.get(o.info.name) or {}).get("source") or "")]
+        out.append(rec)
+    return out
+
+
 def lib_apl_multi_as(c, an):
-    v8 = {v: a for v, a in _lib_versions(an, "APL").items() if v.startswith("V8")}
+    versions = _lib_versions(an, "APL")
+    v8 = {v: a for v, a in versions.items() if (_apl_version_tuple(v) or (99, 0)) < (9, 0)}
     # gerçek AS sayısı = (proje, ad) başına tek CPU'lu station; yoksa proses block klasörü sayısı (dolu klasör != AS)
     n_as = len({((s.project or "-").lower(), (s.name or "").strip().lower()) for s in an.stations if s.cpus})
     if not n_as:
         n_as = len([b for b in an.as_folders if b.counts and getattr(b, "as_kind", "proses") == "proses"])
     if not v8 or n_as < 2 or not an.os_projects:
         return []
-    return [_f(c, f"APL V8.x block'lı AS: {_short(sorted({x for a in v8.values() for x in a}))}; projede {n_as} AS ve "
-                  f"{len(an.os_projects)} OS projesi var. Bir OS birden fazla AS'ye atanmışsa her AS için sadece APL V9.0.x ve "
-                  "üzeri block'lar konfigüre edilebilir.", [],
-               Confidence.LOW,
-               confirm="OS-AS atamasını (bir OS'in birden fazla AS'e atanıp atanmadığını) OS compile wizard ayarlarından kontrol et.")]
+    out, unresolved = [], []
+    old_by_proj: dict[str, list[str]] = {}
+    from .analyze import author_version
+    for b in an.as_folders:
+        olds = sorted({author_version(a) or a for a in b.libraries.get("APL", {})
+                       if (_apl_version_tuple(author_version(a) or a) or (99, 0)) < (9, 0)})
+        if olds:
+            old_by_proj.setdefault(_cf(b.info.project), []).extend(olds)
+    links = os_as_links(an)
+    for rec in links:
+        if not rec["as"]:
+            unresolved.append(rec["os"])
+            continue
+        if len(rec["as"]) < 2:
+            continue                                  # tek AS'e bağlı OS: çok-AS kısıtı yok
+        bad = {lb: sorted(set(old_by_proj[k])) for k, lb in rec["as"].items() if k in old_by_proj}
+        if not bad:
+            continue
+        ev = ("NetPro S7 connection'larına" if rec["evidence"] == "netpro" else "OS alarm tablosundaki AS öneklerine")
+        extra = ""
+        if rec["evidence"] == "netpro" and rec.get("alarm_as"):
+            extra = f" OS alarm tablosunda da aynı AS önekleri var ({', '.join(sorted(rec['alarm_as'].values()))})."
+        out.append(_f(c, f"{rec['os']}: {ev} göre {len(rec['as'])} AS'e bağlı ({', '.join(sorted(rec['as'].values()))}); APL V9.0'dan "
+                         f"eski block'lu AS: {', '.join(f'{lb} (APL {v[-1]})' for lb, v in sorted(bad.items()))}. Bir OS birden fazla "
+                         "AS'ye atanmışsa her AS için sadece APL V9.0.x ve üzeri block'lar konfigüre edilebilir -> bu AS'lerde "
+                         "library update zorunlu." + extra, rec["source"], scope=rec["os"]))
+    if links and not unresolved:
+        return out
+    names = unresolved if links else []
+    return out + [_f(c, f"APL V8.x block'lı AS: {_short(sorted({x for a in v8.values() for x in a}))}; projede {n_as} AS ve "
+                        f"{len(an.os_projects)} OS projesi var. Bir OS birden fazla AS'ye atanmışsa her AS için sadece APL V9.0.x ve "
+                        "üzeri block'lar konfigüre edilebilir.", [],
+                     Confidence.LOW,
+                     confirm=("OS-AS atamasını (bir OS'in birden fazla AS'e atanıp atanmadığını) OS compile wizard ayarlarından kontrol et."
+                              if not names else f"{', '.join(names)}: OS'in hangi AS'lere atandığını (aynı S7 projesinde birden çok OS "
+                                                "projesi var / bağlantı bulunamadı) OS compile wizard ayarlarından kontrol et."))]
 
 
 # ---------------------------------------------------------------------------
@@ -1216,17 +1375,37 @@ def lic_archive_tags(c, an):
     if not pool:
         return []
     out, missing = [], []
+    lic_rows = {}                                 # OS adı -> (ArchiveTags, ArchiveLongTimeTags, Info.LicCount yolu)
+    by = getattr(getattr(an, "po", None), "os_archive_by_project", None) or {}
+    for rel, (a, lt, _mt) in sorted(by.items()):
+        own = _path_owner(an, rel)
+        if own is not None:
+            x = lic_rows.get(own.info.name, (0, 0, rel))
+            lic_rows[own.info.name] = (x[0] + a, x[1] + lt, x[2])
+    alg = getattr(an, "wincc_alg", None) or {}
     for o in pool:
-        n, srcf = _mdf_metric(an, o.info.name, "archive_tags")
+        if o.info.name in lic_rows:                 # WinCC'nin kendi sayımı (Info.LicCount): ArchiveTags + ArchiveLongTimeTags
+            a, lt, srcf = lic_rows[o.info.name]
+            n, how = a + lt, f"Info.LicCount: ArchiveTags {fmt_num(a)} + ArchiveLongTimeTags {fmt_num(lt)}"
+        else:
+            n, srcf = _mdf_metric(an, o.info.name, "archive_tags")
+            how = "Tag Logging tablosundan okundu"
+            if n is None and (alg.get(o.info.name) or {}).get("archive_tags_table"):
+                n, srcf = alg[o.info.name]["archive_tags_table"], alg[o.info.name].get("source_tlg") or alg[o.info.name].get("source", "")
         if n is None:
             missing.append(o)
             continue
         over = n > LIM_ARCHIVE_TAGS_OS
-        out.append(_f(c, f"{o.info.name}: {fmt_num(n)} archive tag (Tag Logging tablosundan okundu); OS başına en fazla "
+        out.append(_f(c, f"{o.info.name}: {fmt_num(n)} archive tag ({how}); OS başına en fazla "
                          f"{fmt_num(LIM_ARCHIVE_TAGS_OS)}" + (" -> LİMİT AŞILIYOR." if over else ".") +
                       " 'WinCC Archive' lisansları toplanır (1.500'den başlar); redundant sistemde iki arşiv için de lisans gerekir.",
                       [srcf], scope=o.info.name, severity=M if over else None))
-    if out and not missing:
+    if out:                                         # değer okunduysa genel teyit maddesi yok; yalnız değeri okunamayan server / single
+        miss = [o for o in missing if o.role in ("server", "standby")]
+        if miss:
+            out.append(_f(c, f"{', '.join(o.info.name for o in miss)}: archive tag sayısı backup'tan okunamıyor.", [], Confidence.LOW,
+                          confirm=f"{', '.join(o.info.name for o in miss)}: archive tag sayısını (Tag Logging) License Information'dan al; "
+                                  "OS başına en fazla 80.000."))
         return out
     return out + [_f(c, "Archive tag sayısı backup'tan okunamıyor (Tag Logging arşiv tanımları). OS server / single station başına en "
                   f"fazla {fmt_num(LIM_ARCHIVE_TAGS_OS)} archive tag; 'WinCC Archive' lisansları toplanır (1.500'den başlar), "
@@ -1339,15 +1518,41 @@ def wincc_script_risk(c, an):
     return out
 
 
+ASIAN_LANG_CODES = {"CHS", "CHT", "JPN", "KOR", "ZHO", "CHN", "TWN"}
+
+
 def os_language(c, an):
     if not an.os_projects:
         return []
     out = []
-    for o in _os_pool(an):
+    alg = getattr(an, "wincc_alg", None) or {}
+    pool = _os_pool(an)
+    n_alg = 0
+    for o in pool:
+        langs = (alg.get(o.info.name) or {}).get("languages") or {}
+        if langs:                                   # OSAlg.mdf dil tabloları: metin dolu olan diller / yalnız sistem metni
+            n_alg += 1
+            full = sorted(k for k, v in langs.items() if v.get("rows") and v.get("filled", 0) / v["rows"] >= 0.5)
+            sysm = sorted(k for k, v in langs.items() if k not in full and v.get("filled", 0) > 0)
+            empty = sorted(k for k, v in langs.items() if k not in full and k not in sysm)
+            asian = sorted(k for k in langs if k.upper() in ASIAN_LANG_CODES)
+            txt = (f"{o.info.name}: OS alarm dilleri: {'/'.join(full) or '-'}"
+                   + (f" (+ {'/'.join(sysm)} sistem metinleri)" if sysm else "")
+                   + (f"; metni olmayan: {'/'.join(empty)}" if empty else ""))
+            src = (alg.get(o.info.name) or {}).get("source", "")
+            if asian:
+                out.append(_f(c, txt + f"; Asya dili var ({'/'.join(asian)}): Asian OS / USB hardlock gerekir.", [src], scope=o.info.name))
+            else:
+                out.append(_f(c, txt + "; Asya dili yok.", [src], scope=o.info.name, severity=L))
+            continue
         n, srcf = _mdf_metric(an, o.info.name, "languages")
         if n is not None:
             out.append(_f(c, f"{o.info.name}: text library'de {n} dil (WinCC veritabanından okundu). Dil kolonlarının Asian "
                              "olup olmadığı dosyadan okunamıyor.", [srcf], scope=o.info.name))
+    if pool and n_alg == len(pool):
+        return out + [_f(c, "PC işletim sistemi dili backup'ta yok. Update sonrası eklenen display dillerinde mesaj metinleri block "
+                            "instance'larında İngilizce görünür.", [], Confidence.LOW,
+                         confirm="PC işletim sistemi dilini ve update sonrası eklenecek display dillerini müşteriden teyit et.")]
     return out + [_f(c, "OS proje dilleri ve PC işletim sistemi dili backup'tan okunamıyor. Asian dil kolonu / Asian OS / Asian "
                   "PCS 7 sürümü varsa USB hardlock gerekir; Asian metin gerekmiyorsa dil kolonları OS text library'den "
                   "silinir. Update sonrası eklenen display dillerinde mesaj metinleri block instance'larında İngilizce görünür.",
@@ -1524,7 +1729,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "HW_APL_S7400_ONLY": ("S7-400 dışı CPU'daki APL / Basis kullanımını teyit et.", "Siemens"),
     "HW_FF_AB7000": ("AB7000 arkasındaki FF cihazlar için alternatif entegrasyon planla.", "Siemens"),
     "HW_DISCONTINUED": ("Discontinued modüller için yedek parça / lifecycle planı çıkar (upgrade kapsamında değişim gerekmez).", "Müşteri"),
-    "LIB_APL_MULTI_AS": ("OS-AS atamasını teyit et; V8.x APL AS'lerini APL V9.0.x+ ile güncelle.", "Siemens"),
+    "LIB_APL_MULTI_AS": ("OS'in bağlı olduğu AS'lerde V8.x APL block'larını APL V9.0.x+ ile güncelle (OS-AS ataması NetPro'dan).", "Siemens"),
     "LIB_RESERVED_NUMBERS": ("Çakışan block'u başka numaraya taşı (symbol table güncelle), sonra SFC convert + complete compile.", "Siemens + Müşteri"),
     "LIB_LEGACY_AUTHOR": ("Eski library block'larını APL / Basis karşılığına taşı veya custom ilan et (block bazlı karar).", "Siemens"),
     "BLK_PA_CPU_MANUAL": ("Her AS'de PA_CPU'yu CFC library'den block folder'a elle kopyala.", "Siemens"),
@@ -1555,7 +1760,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "ARCHIVES": ("Arşivin taşınıp taşınmayacağını müşteriyle kararlaştır.", "Müşteri"),
     "CONS_CLIENTS": ("Farklı client gruplarının amacını müşteriyle teyit et.", "Müşteri"),
     "OS_LIMITS": ("Aşılan sınır için OS / AS bölünmesini planla; limit değerlerini Licenses V10.0 7.3 ile doğrula.", "Siemens + Müşteri"),
-    "LIC_ARCHIVE_TAGS": ("OS başına archive tag sayısını ve WinCC Archive lisanslarını müşteriden al.", "Müşteri"),
+    "LIC_ARCHIVE_TAGS": ("Archive tag sayısını mevcut WinCC Archive lisanslarıyla karşılaştır (License Information / ALM).", "Müşteri"),
     "LIC_PDM_TAGS": ("PDM ile yönetilen cihaz sayısını ve PDM Routing kullanımını müşteriden al; PDM TAG lisansını buna göre belirle.",
                      "Müşteri"),
     "AS_MIN_PO_MEMORY": ("CPU bellek konfigürasyonunu (code / data MB) HW Config'ten al; minimum PO tablosuyla karşılaştır.", "Siemens"),
@@ -1563,7 +1768,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "LIB_APL_BASIS_PAIR": ("APL ve Basis Library'yi birlikte güncelle; Basis Library'nin kurulu olduğunu doğrula.", "Siemens"),
     "HW_RELEASED_DROPPED": ("V10.0 SP2'de released olmayan modülleri değiştir; halef modülü Released Modules / Compatibility Tool ile belirle.",
                             "Siemens + Müşteri"),
-    "OS_LANGUAGE": ("OS proje dillerini ve PC dilini müşteriden teyit et; Asian text varsa USB hardlock planla.", "Müşteri"),
+    "OS_LANGUAGE": ("PC işletim sistemi dilini ve eklenecek display dillerini müşteriden teyit et; Asian text varsa USB hardlock planla.", "Müşteri"),
     "WINCC_SCRIPT_RISK": ("Script'leri V10.0 SP2'de test et; 3rd party bileşenlerin uyumunu teyit et.", "Siemens"),
 }
 

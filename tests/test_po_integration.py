@@ -18,7 +18,7 @@ def test_analysis_carries_po_with_source_and_date(tmp_path):
     an = analyze(tmp_path)
     assert an.po is not None and an.po.os_po == 12
     bk = licenses.po_from_backup(an)
-    assert bk["os_po"]["qty"] == 12 and "backup'taki son OS compile'a göre 12" in bk["os_po"]["text"]
+    assert bk["os_po"]["qty"] == 12 and "12 (Info.LicCount, " in bk["os_po"]["text"]
     assert "Info.LicCount" in bk["os_po"]["text"] and "tarih yok" not in bk["os_po"]["text"]
     assert bk["as_rt_po"]["qty"] == an.po.as_po_meldom != an.po.as_po_exact and bk["as_rt_po"]["exact"]   # birincil: MELDOM
     assert "MELDOM instance sayımı, driver hariç" in bk["as_rt_po"]["text"] and "fark" not in bk["as_rt_po"]["text"]
@@ -69,7 +69,7 @@ def test_license_view_backup_column_and_difference(tmp_path):
     v = licenses.build_view(an)
     assert licenses.EXISTING_COLUMNS[-1] == "Backup'tan"
     rows = {r[0]: r for r in v.existing_rows}
-    assert "backup'taki son OS compile'a göre 12" in rows["OS PO"][4] and not v.existing_given   # girilmeyen: yalnız backup sütunu
+    assert "12 (Info.LicCount, " in rows["OS PO"][4] and not v.existing_given   # girilmeyen: yalnız backup sütunu
     assert all(len(r) == len(licenses.EXISTING_COLUMNS) for r in v.existing_rows)
     # girilen değer backup'tan farklı -> teyit maddesi; aynıysa yok
     an.manual = ManualInputs(os_po="20")
@@ -94,7 +94,7 @@ def test_excel_lisans_sheet_and_texts_clean(tmp_path):
     wb = build_workbook(an)
     sh = next(s for s in wb.sheets if s["name"] == "Lisans_Upgrade")
     text = " ".join(str(getattr(c, "value", c)) for r in sh["rows"] for c in r)
-    assert "Backup'tan" in text and "backup'taki son OS compile'a göre 12" in text
+    assert "Backup'tan" in text and "12 (Info.LicCount, " in text
     for v in licenses.po_from_backup(an).values():
         assert not FORBIDDEN.search(v["text"])
     for r in quote_inputs(an):
@@ -118,4 +118,4 @@ def test_report_lines_never_say_exact(tmp_path):
     _project(tmp_path)
     an = analyze(tmp_path)
     lines = " ".join(_version_bullets(an)) + " " + " ".join(str(v) for _, v in manual_items(an))
-    assert "backup'taki son OS compile'a göre 12" in lines and "kesin" not in lines.lower()
+    assert "12 (Info.LicCount, " in lines and "kesin" not in lines.lower()

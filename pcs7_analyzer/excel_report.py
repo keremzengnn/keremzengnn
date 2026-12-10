@@ -225,7 +225,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows.append([Cell("Toplam", "bold")] + [Cell(t, "bold_num", f"SUM({c}{first}:{c}{lastr})") for c, t in zip("BCD", sums)])
     sfc_listed = any(o.sfc.get("filled") and o.role not in ("library", "reference") for o in an.os_projects)   # teklifte SFC Visualization kalemi adetle var
     rows.append(["Not: V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut lisans key'leri (ALM) ile karşılaştırılmalı."
-                 + (" AS RT PO / OS PO backup'tan okundu (MELDOM instance sayımı / son OS compile); PCS 7 License Information ile doğrulanmalı."
+                 + (" AS RT PO / OS PO backup'tan okundu (MELDOM instance sayımı / Info.LicCount); PCS 7 License Information ile doğrulanmalı."
                     if from_backup else "")
                  + ("" if sfc_listed else " SFC visualization lisans ihtiyacı PCS 7 License Information'dan kontrol edilmeli.")])
     rows.append([])

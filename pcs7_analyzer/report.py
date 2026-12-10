@@ -730,7 +730,8 @@ def _version_bullets(an: Analysis) -> list[str]:
     cs = licenses.clean_source
     lic = [f"AS RT PO {m.as_rt_po}" if m.as_rt_po else f"AS RT PO {cs(bk['as_rt_po']['text'])}" if "as_rt_po" in bk else "AS RT PO: eksik",
            f"OS PO {m.os_po}" if m.os_po else f"OS PO {cs(bk['os_po']['text'])}" if "os_po" in bk else "OS PO: eksik",
-           f"archive tag {m.archive_tags}" if m.archive_tags else "archive tag: eksik"]
+           f"archive tag {m.archive_tags}" if m.archive_tags else f"archive tag {cs(bk['archive_tags']['text'])}" if "archive_tags" in bk
+           else "archive tag: eksik"]
     items.append("**Lisans ihtiyacı:** " + "; ".join(lic)
                  + ". V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut ALM key'leri ile karşılaştırılmalı.")
     return [docrefs.with_page(x) for x in items]
@@ -1022,6 +1023,29 @@ def license_section(an: Analysis, doc: list, an_all: Analysis | None = None) -> 
         doc.append(Note(f"ALM export'u ({alm.source_file}): {len(alm)} kayıt. Alanlar: {fc}. License key ve seri değeri okunmadı."))
 
 
+def compile_option_rows(an: Analysis) -> list[list[str]]:
+    """OS projesi başına son OS compile ayarları (wincproj/<OS>/TRANSFER.LOG başlığı): [OS, mod, kapsam, SFC, archive tags, area]."""
+    from .checks import os_compile_options
+    rows = []
+    for name, o in os_compile_options(an):
+        areas = o.get("areas") or []
+        act = [a for a, _os, on in areas if on]
+        rows.append([name, o.get("compilation_mode", "-"), o.get("scope", "-"),
+                     "Yes" if o.get("sfc_visualization") else "No" if "sfc_visualization" in o else "-",
+                     (("Yes" + (f" (min {o['archive_min_cycle']})" if o.get("archive_min_cycle") else ""))
+                      if o.get("archive_tags") else "No" if "archive_tags" in o else "-"),
+                     (f"{len(areas)} area OS'e atanmış" + (f"; compile'da aktif: {_fmt_list(act, 6)}" if act else "")) if areas else "-"])
+    return rows
+
+
+def _compile_summary(an: Analysis) -> str:
+    """'Compile OS wizard' manuel maddesi: TRANSFER.LOG'dan okunanlar; okunamadıysa ''."""
+    rows = compile_option_rows(an)
+    if not rows:
+        return ""
+    return "; ".join(f"{r[0]}: {r[1]}, SFC Visualization {r[3]}, Archive tags {r[4]}, {r[5]}" for r in rows)
+
+
 def manual_items(an: Analysis) -> list[list[str]]:
     """[konu, durum/değer] — backup'tan okunamayan, kullanıcıdan istenen bilgiler (ek prompt bölüm 11)."""
     from . import licenses
@@ -1031,11 +1055,11 @@ def manual_items(an: Analysis) -> list[list[str]]:
     rows = [
         ["AS RT PO (PCS 7 License Information)", m.as_rt_po or (licenses.clean_source(bk["as_rt_po"]["text"]) if "as_rt_po" in bk else "eksik")],
         ["OS PO", m.os_po or (licenses.clean_source(bk["os_po"]["text"]) if "os_po" in bk else "eksik")],
-        ["Archive tag", m.archive_tags or "eksik"],
+        ["Archive tag", m.archive_tags or (licenses.clean_source(bk["archive_tags"]["text"]) if "archive_tags" in bk else "eksik")],
         ["Mevcut lisanslar (kalem, adet, sürüm)", _existing_summary(an)],
         ["Tesisteki lisans key'leri (ALM)", m.license_keys or (f"ALM export'u backup'ta ({len(alm)} kayıt)" if alm else "eksik")],
         ["PC station listesi (wincproj karşılaştırması)", ", ".join(m.pc_stations) if m.pc_stations else "eksik"],
-        ["Compile OS wizard ekranları (area→OS ataması, SFC visualization işareti)", "eksik (backup'tan okunamıyor)"],
+        ["Compile OS wizard ekranları (area→OS ataması, SFC visualization işareti)", _compile_summary(an) or "eksik (backup'tan okunamıyor)"],
         ["Tesis PC'lerinin 'Installed SIMATIC software' listesi (opsiyonel)",
          f"Installed Software export'u backup'ta ({', '.join(sw.hosts)})" if sw is not None and sw.items else "eksik"],
     ]
@@ -1044,7 +1068,7 @@ def manual_items(an: Analysis) -> list[list[str]]:
          "Modül arızası (diagnostic) alarmlarının operatör client'larında görünüp görünmediğini müşteriyle belirle." if any(
              d.diag_only_a or d.diag_only_b for d in an.export_diffs) else "",
          "Arşivin (runtime ALG/TLG) taşınıp taşınmayacağını müşteriyle belirle."
-         if any(o.archives.get("segments") for o in an.os_projects) else "",
+         if any(o.archives.get("segments") or o.archives.get("archive_manager") for o in an.os_projects) else "",
          "Logic Matrix'in kaldırılıp kaldırılmayacağına müşteriyle karar ver." if any(
              s["status"].startswith("kurulu, kullanılmıyor") for s in an.lm_status.values()) else "",
          "3rd party OPC bağlantılarından hangi server'ın hâlâ kullanıldığını müşteriden öğren." if any(
@@ -1642,6 +1666,11 @@ def _appendix(an: Analysis, doc: list) -> None:
                            str(o.pictures.get("custom", 0)), str(o.pictures.get("faceplate", 0) + o.pictures.get("f_faceplate", 0)),
                            str(len(o.scripts)), _fmt_list(o.opc, 3), o.info.path]
                           for o in an.os_projects]))
+    comp = compile_option_rows(an)
+    if comp:
+        doc.append(Heading(2, "OS compile seçenekleri (TRANSFER.LOG)"))
+        doc.append(Table(["OS projesi", "Compilation mode", "Scope", "SFC Visualization", "Archive tags", "Area ataması"], comp,
+                         widths=[12, 16, 10, 14, 22, 26]))
     for df in an.os_diffs:
         name = df.a.rsplit("/", 1)[-1]
         doc.append(Heading(2, f"{name}: ES ↔ {df.b_label}"))

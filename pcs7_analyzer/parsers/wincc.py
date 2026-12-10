@@ -228,6 +228,131 @@ def archive_files(entries, os_dir: str, os_name: str) -> dict:
     return out
 
 
+_AM_SEG = re.compile(r"^(?P<head>.+)_(?:ALG|TLG(?:_[FS])?)_(?P<a>\d{12})_(?P<b>\d{12})\.mdf$", re.I)
+_AM_GROUP_ORDER = ("alarmlogging", "taglogging", "taglogging fast", "taglogging slow")
+
+
+def _am_stamp(s: str) -> datetime | None:
+    try:
+        return datetime.strptime(s, "%Y%m%d%H%M")
+    except ValueError:
+        return None
+
+
+def archive_manager_summary(items, os_name: str = "") -> dict:
+    """
+    ArchiveManager/<grup>/*.mdf (+ .ldf) dosya listesi -> özet. items: `archive_files()['archive_manager']`
+    ([(ArchiveManager/AlarmLogging/ES01_OS_ALG_<başlangıç>_<bitiş>.mdf, boyut, mtime)]). Dosya İÇERİĞİ okunmaz; segment =
+    .mdf dosyası (.ldf eşi ayrı sayılmaz, boyutu `log_size`). Ad kalıbı: <runtime PC>_<OS>_(ALG|TLG_F|TLG_S)_<yyyymmddHHMM>_<yyyymmddHHMM>.
+    {'groups': {grup adı: {segments, size, log_size, first, last}}, 'pcs': [..], 'segments', 'size', 'first', 'last'}; boşsa {}.
+    """
+    groups: dict[str, dict] = {}
+    pcs: set[str] = set()
+    for rel, size, _mt in items or ():
+        parts = str(rel).replace("\\", "/").split("/")
+        if len(parts) < 3:
+            continue
+        low = parts[-1].lower()
+        if not low.endswith((".mdf", ".ldf")):
+            continue
+        g = groups.setdefault(parts[1], {"segments": 0, "size": 0, "log_size": 0, "first": None, "last": None})
+        if low.endswith(".ldf"):
+            g["log_size"] += int(size or 0)
+            continue
+        g["segments"] += 1
+        g["size"] += int(size or 0)
+        m = _AM_SEG.match(parts[-1])
+        if not m:
+            continue
+        a, b = _am_stamp(m.group("a")), _am_stamp(m.group("b"))
+        for t in (a, b):
+            if t is None:
+                continue
+            g["first"] = t if g["first"] is None else min(g["first"], t)
+            g["last"] = t if g["last"] is None else max(g["last"], t)
+        head = m.group("head")
+        if os_name and head.lower().endswith("_" + os_name.lower()):
+            head = head[: -len(os_name) - 1]
+        elif "_" in head:
+            head = head.split("_", 1)[0]
+        pcs.add(head)
+    groups = {k: v for k, v in groups.items() if v["segments"]}
+    if not groups:
+        return {}
+    firsts = [g["first"] for g in groups.values() if g["first"]]
+    lasts = [g["last"] for g in groups.values() if g["last"]]
+    order = {n: i for i, n in enumerate(_AM_GROUP_ORDER)}
+    return {"groups": dict(sorted(groups.items(), key=lambda kv: (order.get(kv[0].lower(), 99), kv[0].lower()))),
+            "pcs": sorted(pcs), "segments": sum(g["segments"] for g in groups.values()),
+            "size": sum(g["size"] for g in groups.values()),
+            "first": min(firsts) if firsts else None, "last": max(lasts) if lasts else None}
+
+
+# ---------------------------------------------------------------------------
+# TRANSFER.LOG başlığı: Compile OS wizard seçenekleri (area → OS ataması, SFC Visualization, Archive tags)
+# ---------------------------------------------------------------------------
+_TL_HEAD = re.compile(r"^(Compilation mode|Scope of compilation|Date of compilation|S7 project name)\s*:\s*(.+?)\s*$", re.I)
+_TL_OPT = re.compile(r"^(?P<label>\S.*?)\s{2,}(?P<val>Yes|No)\b\s*(?P<rest>.*)$")
+_TL_AREA = re.compile(r"^(?P<area>\S+)\s+(?P<os>\S+)\s+(?P<act>Yes|No)\s*$")
+_TL_CYCLE = re.compile(r"(\d+)\s*(second|sec|minute|min|hour|h|s)\w*", re.I)
+
+
+def transferlog_options(text: str) -> dict:
+    """
+    WinCC `TRANSFER.LOG` başlığı (AS-OS Engineering 'Compilation log': Options / OS area assignments) -> sözlük; tanınan
+    başlık yoksa {}. Anahtarlar: compilation_mode, scope, date (ham metin), options {etiket: bool}, sfc_visualization,
+    archive_tags (bool | None), archive_min_cycle ('5 seconds' ham), areas [(area, os, activated)]. İngilizce log başlığı.
+    """
+    out: dict = {}
+    options: dict[str, bool] = {}
+    areas: list[tuple[str, str, bool]] = []
+    mode = ""
+    lines = (text or "").replace("\x00", "").splitlines()
+    for i, raw in enumerate(lines):
+        line = raw.rstrip()
+        if mode == "options":
+            if line.startswith("WinCC project paths") or line.startswith("OS area assignments"):
+                mode = ""
+            else:
+                m = _TL_OPT.match(line.strip())
+                if m:
+                    options[m.group("label").strip()] = m.group("val").lower() == "yes"
+                    low = m.group("label").strip().lower()
+                    if low == "archive tags":
+                        out["archive_tags"] = m.group("val").lower() == "yes"
+                        cm = _TL_CYCLE.search(m.group("rest") or "")
+                        if cm:
+                            out["archive_min_cycle"] = cm.group(0)
+                    elif low == "sfc visualization":
+                        out["sfc_visualization"] = m.group("val").lower() == "yes"
+                continue
+        if mode == "areas":
+            s = line.strip()
+            if not s or s.startswith("Area ") or set(s) == {"-"}:
+                continue
+            m = _TL_AREA.match(s)
+            if m:
+                areas.append((m.group("area"), m.group("os"), m.group("act").lower() == "yes"))
+                continue
+            mode = ""
+        if line.strip() == "Options" and i + 1 < len(lines) and set(lines[i + 1].strip()) == {"-"}:
+            mode = "options"
+            continue
+        if line.strip() == "OS area assignments" and i + 1 < len(lines) and set(lines[i + 1].strip()) == {"-"}:
+            mode = "areas"
+            continue
+        m = _TL_HEAD.match(line.strip())
+        if m:
+            key = {"compilation mode": "compilation_mode", "scope of compilation": "scope",
+                   "date of compilation": "date", "s7 project name": "s7_project"}[m.group(1).lower()]
+            out.setdefault(key, m.group(2))
+    if not options and "compilation_mode" not in out:
+        return {}
+    out["options"] = options
+    out["areas"] = areas
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Opsiyon tespiti (dosya / klasör imzası; sadece açıkça adlandırılan imzalar, zayıf kanıt eklenmez)
 # ---------------------------------------------------------------------------

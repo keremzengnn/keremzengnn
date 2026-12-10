@@ -192,7 +192,7 @@ def test_os_po_per_project_not_largest(an):
     bk = licenses.po_from_backup(a)["os_po"]
     assert bk["qty"] == 749 + 1060 and bk["values"] == [749, 1060]       # toplam ayrı; 0 değerli kopya yazılmaz
     assert f"{ops[0].info.name}: 749" in bk["text"] and f"{ops[1].info.name}: 1060" in bk["text"]
-    assert "backup'taki son OS compile'a göre" in bk["text"] and "toplam 1809" in bk["text"]
+    assert "Info.LicCount:" in bk["text"] and "son OS compile" not in bk["text"] and "toplam 1809" in bk["text"]
     v = licenses.build_view(a)
     assert any("OS PO (OS projesi başına)" in x for x in licenses.section_lines(v))
     assert any(t == "OS PO" and "License Information" in act for t, act in v.confirm)

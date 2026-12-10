@@ -541,25 +541,59 @@ def os_po_projects(an) -> list[tuple[str, int, float | None]]:
     return out
 
 
+def os_archive_projects(an) -> list[tuple[str, int, int, float | None]]:
+    """OS projesi başına archive tag: [(etiket, ArchiveTags, ArchiveLongTimeTags, mtime)] (Info.LicCount; ham değerler ayrı).
+    `po.os_archive_by_project` ({Info.LicCount yolu: (tags, long_time_tags, mtime)}); proje adı yoldan eşlenen OS projesinden."""
+    by = getattr(getattr(an, "po", None), "os_archive_by_project", None) or {}
+    ops = [o for o in getattr(an, "os_projects", []) if o.info.path]
+    rows: list[tuple[str, str, int, int, float | None]] = []
+    for rel, (a, lt, mt) in sorted(by.items()):
+        best = None
+        for o in ops:
+            if rel == o.info.path or rel.startswith(o.info.path.rstrip("/") + "/"):
+                if best is None or len(o.info.path) > len(best.info.path):
+                    best = o
+        if best is not None:
+            rows.append((best.info.name, best.info.project if best.info.project != "-" else "", a, lt, mt))
+        else:
+            parts = [p for p in rel.split("/") if p]
+            rows.append((parts[-2] if len(parts) > 1 else rel, "", a, lt, mt))
+    names = Counter(r[0] for r in rows)
+    return [(f"{name} ({proj})" if names[name] > 1 and proj else name, a, lt, mt) for name, proj, a, lt, mt in rows]
+
+
 def po_from_backup(an) -> dict[str, dict]:
     """Backup'tan okunan PO (parsers.po_count): {anahtar: {'qty': N, 'exact': bool, 'text': kaynak + tarihli metin}}.
     OS PO OS projesi başına yazılır ('en büyük' değer yok); 'qty' toplam, 'values' proje değerleri, 'per_project' listesi.
-    Değer ASLA kesin yazılmaz: 'backup'taki son OS compile'a göre N (kaynak, tarih)'. Okunamayan anahtar yoktur."""
+    Metin: 'N (Info.LicCount, dosya tarihi)'; archive tag: Info.LicCount ArchiveTags + ArchiveLongTimeTags (ham ayrı). Okunamayan anahtar yoktur."""
     po = getattr(an, "po", None)
     out: dict[str, dict] = {}
     if po is None:
         return out
     per = os_po_projects(an)
+    # Değer Info.LicCount dosyasından (dosya tarihiyle); son OS compile tarihi (TRANSFER.LOG) değildir.
     if len(per) > 1:
         out["os_po"] = {"qty": sum(n for _, n, _ in per), "exact": True, "values": [n for _, n, _ in per],
                         "per_project": per,
-                        "text": "backup'taki son OS compile'a göre " + " · ".join(
+                        "text": "Info.LicCount: " + " · ".join(
                             f"{lb}: {n} ({_date(mt)})" for lb, n, mt in per)
-                                + f"; toplam {sum(n for _, n, _ in per)} (kaynak: Info.LicCount)"}
+                                + f"; toplam {sum(n for _, n, _ in per)}"}
     elif po.os_po is not None:
         n, mt = (per[0][1], per[0][2]) if per else (po.os_po, po.os_po_date)
         out["os_po"] = {"qty": n, "exact": True, "values": [n], "per_project": per,
-                        "text": f"backup'taki son OS compile'a göre {n} (kaynak: Info.LicCount, {_date(mt)})"}
+                        "text": f"{n} (Info.LicCount, {_date(mt)})"}
+    arc = os_archive_projects(an)
+    if arc:
+        totals = [a + lt for _, a, lt, _ in arc]
+        if len(arc) > 1:
+            txt = ("Info.LicCount: " + " · ".join(f"{lb}: {a + lt} ({a} + {lt} long time, {_date(mt)})" for lb, a, lt, mt in arc)
+                   + f"; toplam {sum(totals)}")
+        else:
+            lb, a, lt, mt = arc[0]
+            txt = f"{a + lt} (Info.LicCount: {a} + {lt} long time, {_date(mt)})"
+        out["archive_tags"] = {"qty": sum(totals), "exact": True, "values": totals, "text": txt,
+                               "per_project": [(lb, a + lt, mt) for lb, a, lt, mt in arc],
+                               "tags": sum(a for _, a, _, _ in arc), "long_time_tags": sum(lt for _, _, lt, _ in arc)}
     by_proj = as_po_projects(po)
     # Birincil kaynak: MELDOM instance sayımı (driver FB'ler hariç, library .s7l hariç, projeler toplamı).
     # TransferLog yalnız MELDOM yoksa kullanılır (0 = çıkarılamadı, sayılmaz); fark kullanıcıya gösterilmez.
@@ -684,7 +718,7 @@ def build_view(an) -> LicenseView:
         conf.append((f"{EXISTING_KEYS[key]} farkı", f"{EXISTING_KEYS[key]}: girilen / ALM değeri {e.qty}, {clean_source(b['text'])}: "
                      "farkı PCS 7 License Information ile doğrula."))
     if "os_po" in bk and "os_po" not in ex:
-        conf.append(("OS PO", "OS PO sayısı backup'taki son OS compile tarihine aittir: PCS 7 License Information ile karşılaştır."))
+        conf.append(("OS PO", "OS PO sayısı Info.LicCount dosyasındaki WinCC sayımıdır (dosya tarihi geçerli): PCS 7 License Information ile karşılaştır."))
     if not ex:
         conf.append(("Mevcut lisanslar", "Mevcut lisans listesi girilmedi: ALM / PCS 7 License Information çıktısı manuel girişe "
                      "(--manual, existing_licenses) eklenmeli."))

@@ -197,9 +197,14 @@ def backup_coverage(an) -> list[list[str]]:
     rows.append(["Released Modules listesi", VAR if an.released_list else YOK, Path(an.released_list).name if an.released_list else "-",
                  "-" if an.released_list else "HW uyumluluk kontrolü yapılamaz"])
     m = an.manual
-    lic = [x for x in (m.as_rt_po, m.os_po, m.archive_tags) if x]
-    rows.append(["Lisans (PO, archive tag, ALM key)", VAR if len(lic) == 3 else VERI_YOK, "manuel giriş" if lic else "-",
-                 "Backup'tan okunamaz: PCS 7 License Information ve ALM key listesi müşteriden istenmeli"])
+    from .licenses import po_from_backup
+    bk = po_from_backup(an)
+    got = [k for k, man in (("as_rt_po", m.as_rt_po), ("os_po", m.os_po), ("archive_tags", m.archive_tags)) if man or k in bk]
+    names = {"as_rt_po": "AS RT PO", "os_po": "OS PO", "archive_tags": "archive tag"}
+    rows.append(["Lisans (PO, archive tag, ALM key)", KISMEN if got else VERI_YOK,
+                 ("backup / manuel: " + ", ".join(names[k] for k in got)) if got else "-",
+                 "ALM key ve mevcut lisans listesi backup'tan okunamaz: PCS 7 License Information ve ALM key listesi "
+                 "müşteriden istenmeli" + ("" if len(got) == 3 else "; eksik: " + ", ".join(names[k] for k in names if k not in got))])
     from .licenses import effective_existing
     has_ex = bool(effective_existing(m))
     rows.append(["Mevcut lisanslar (upgrade paketi adetleri)", VAR if has_ex else VERI_YOK, "manuel giriş" if has_ex else "-",

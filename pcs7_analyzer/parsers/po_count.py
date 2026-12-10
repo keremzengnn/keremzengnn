@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import source as _source
+from .wincc import transferlog_options
 
 OBJ_INSTANCE = 17960961
 OBJ_MESSAGE = 17960962
@@ -57,6 +58,12 @@ class PoEstimate:
     as_po_library_projects: list = field(default_factory=list)
     as_po_meldom_vs_exact: tuple | None = None   # (meldom_toplam, transferlog_exact) - ikisi de varsa; fark raporlanır
     os_po_by_project: dict = field(default_factory=dict)   # {rel: (N, mtime)}
+    # Archive tag: Info.LicCount `ArchiveTags` + `ArchiveLongTimeTags` HAM ayrı saklanır: {rel: (tags, long_time_tags, mtime)};
+    # 0 + 0 olan kopyalar (standby / client) yazılmaz. os_archive_tags = proje değerlerinin toplamı (tags + long time).
+    os_archive_by_project: dict = field(default_factory=dict)
+    os_archive_tags: int | None = None
+    # WinCC TRANSFER.LOG başlığı (compile seçenekleri): {rel: transferlog_options sonucu}; yalnız wincproj/<OS>/TRANSFER.LOG
+    compile_options: dict = field(default_factory=dict)
     source_notes: list = field(default_factory=list)
 
 
@@ -85,11 +92,8 @@ def _decode(raw: bytes) -> str:
     return raw.decode("latin1", errors="ignore")
 
 
-def read_liccount(src_or_path, rel: str | None = None) -> int | None:
-    """
-    Info.LicCount -> ProcessObjects. src_or_path: dosya Path'i (rel verilmez) veya Source (+ rel).
-    Dosya yok / okunamaz / anahtar yok -> None.
-    """
+def read_liccount_all(src_or_path, rel: str | None = None) -> dict[str, int] | None:
+    """Info.LicCount -> {anahtar: N} (ProcessObjects, ArchiveTags, ArchiveLongTimeTags …). Dosya yok / okunamaz -> None."""
     try:
         if rel is not None:
             raw = src_or_path.read_bytes(rel)
@@ -97,7 +101,16 @@ def read_liccount(src_or_path, rel: str | None = None) -> int | None:
             raw = _source.long_path(Path(src_or_path)).read_bytes()
     except Exception:  # noqa: BLE001
         return None
-    return parse_liccount(_decode(raw)).get("ProcessObjects")
+    return parse_liccount(_decode(raw))
+
+
+def read_liccount(src_or_path, rel: str | None = None) -> int | None:
+    """
+    Info.LicCount -> ProcessObjects. src_or_path: dosya Path'i (rel verilmez) veya Source (+ rel).
+    Dosya yok / okunamaz / anahtar yok -> None.
+    """
+    vals = read_liccount_all(src_or_path, rel)
+    return None if vals is None else vals.get("ProcessObjects")
 
 
 # ------------------------------------------------------------------ MELDOM
@@ -284,13 +297,31 @@ def po_estimate(src, driver_fbs=None, driver_types=None, unknown=None) -> PoEsti
         for e in src.entries:
             if e.name.lower() != "info.liccount":
                 continue
-            n = read_liccount(src, e.rel)
+            vals = read_liccount_all(src, e.rel)
+            n = None if vals is None else vals.get("ProcessObjects")
+            if vals and ("ArchiveTags" in vals or "ArchiveLongTimeTags" in vals):
+                a, lt = vals.get("ArchiveTags", 0), vals.get("ArchiveLongTimeTags", 0)
+                if a or lt:
+                    est.os_archive_by_project[e.rel] = (a, lt, e.mtime)
             if n is None:
                 _unk(unknown, "po_count", e.rel, "Info.LicCount okunamadı veya ProcessObjects yok")
                 continue
             est.os_po_by_project[e.rel] = (n, e.mtime)
             if best is None or n > best[0]:
                 best = (n, e.rel, e.mtime)
+        if est.os_archive_by_project:
+            est.os_archive_tags = sum(a + lt for a, lt, _ in est.os_archive_by_project.values())
+        for e in src.entries:       # wincproj/<OS>/TRANSFER.LOG başlığı: compile wizard seçenekleri (iç zip'tekiler hariç)
+            if e.name.upper() != "TRANSFER.LOG" or _source.NESTED_SEP in e.rel or "/os_compiling/" in "/" + e.rel.lower():
+                continue
+            try:
+                opts = transferlog_options(_decode(src.read_bytes(e.rel)))
+            except Exception as ex:  # noqa: BLE001
+                _unk(unknown, "po_count", e.rel, f"TRANSFER.LOG başlığı okunamadı ({type(ex).__name__})")
+                continue
+            if opts:
+                opts["mtime"] = e.mtime
+                est.compile_options[e.rel] = opts
         if best:
             est.os_po, est.os_po_src, est.os_po_date = best
             if len(est.os_po_by_project) > 1:
@@ -362,4 +393,5 @@ def po_estimate(src, driver_fbs=None, driver_types=None, unknown=None) -> PoEsti
 
 
 __all__ = ["PoEstimate", "TransferState", "parse_liccount", "read_liccount", "meldom_instances", "as_po_upper",
-           "transferlog_state", "driver_info", "po_estimate"]
+           "transferlog_state", "driver_info", "po_estimate", "read_liccount_all",
+           "transferlog_options"]
