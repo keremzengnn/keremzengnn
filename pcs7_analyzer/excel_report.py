@@ -498,6 +498,16 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append(cells)
     _no_data(rows, "bulgu yok ve kontrol edilemeyen kontrol yok")
     wb.add_sheet("Bulgular", rows, header_rows={0}, filter_row=0, freeze=1, widths=[8, 28, 10, 10, 100, 60, 50])
+    from .report import COMM_HEADERS, TCON_HEADERS, comm_rows, tcon_rows
+    crows, trows = comm_rows(an), tcon_rows(an)
+    if crows or trows:
+        rows, hdr = [list(COMM_HEADERS)] + crows, {0}
+        if trows:
+            rows.append([])
+            hdr.add(len(rows))
+            rows.append(list(TCON_HEADERS))
+            rows += trows
+        wb.add_sheet("Haberlesme", rows, header_rows=hdr, filter_row=0, freeze=1, widths=[14, 26, 12, 10, 12, 22, 34, 50])
     if getattr(an, "wincc_conn", None):
         rows = [["OS projesi", "Bağlantı", "Tür", "Kanal birimi", "Kaynak"]]
         rows += [[c.os_project, c.name, c.kind, c.channel, c.source] for c in an.wincc_conn]

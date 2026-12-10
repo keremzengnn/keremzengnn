@@ -29,6 +29,17 @@ def fmt_num(n) -> str:
     return f"{n:,}".replace(",", ".")
 
 
+def fmt_mb(n) -> str:
+    """Bayt -> 'MB' (1 MB = 1e6 bayt), bir ondalık, Türkçe virgül: 1970000 -> '2,0 MB'; 0 / None -> '0 MB'."""
+    try:
+        v = float(n or 0)
+    except (TypeError, ValueError):
+        return "-"
+    if v <= 0:
+        return "0 MB"
+    return (f"{v / 1e6:.2f}" if v < 1e5 else f"{v / 1e6:.1f}").replace(".", ",") + " MB"
+
+
 def _to_dt(d):
     if isinstance(d, datetime):
         return d

@@ -40,24 +40,25 @@ def test_only_block_sheets(inv):
 
 def test_folders_compact(inv):
     sh = inv.sheet("Block klasörleri")
-    assert sh.headers == ["Proje", "AS / S7 program", "Block sayısı", "Library'ler", "Dikkat edilecek block"]
+    assert sh.headers == ["Proje", "AS / S7 program", "Block sayısı", "Program boyutu", "Library'ler", "Dikkat edilecek block"]
     assert sh.note == ""                                                 # sheet notu yok, sadece tablo
     assert not any("00000002" in str(r) for r in sh.rows)                # boş klasör satırı yok
     as01 = next(r for r in sh.rows if r[0] == "DEMO_MP/AS01")
     assert as01[1] == "-"                                                # demo AS01: ID zinciri yok
     assert re.fullmatch(r"(FB \d+)( · FC \d+)?( · DB \d+)?( · OB \d+)?", as01[2])    # tek 'Block sayısı'
-    assert "APL V8.0 – 1 block tipi; APL V8.1 – 2 block tipi; APL V8.2 – 1 block tipi" in as01[3]
-    pos = [as01[3].index(f"APL V{v} –") for v in ("8.0", "8.1", "8.2", "9.1")]
+    assert re.fullmatch(r"(kod [\d,]+ MB · veri [\d,]+ MB|-)", as01[3])                 # program boyutu (1 MB = 1e6 bayt)
+    assert "APL V8.0 – 1 block tipi; APL V8.1 – 2 block tipi; APL V8.2 – 1 block tipi" in as01[4]
+    pos = [as01[4].index(f"APL V{v} –") for v in ("8.0", "8.1", "8.2", "9.1")]
     assert pos == sorted(pos)                                            # sürümler sayısal sıralı
-    assert "V10.0" not in as01[3]                                        # 3 haneli author sürümü doğrulanmadı: ham kod
-    assert "(APL: karışık versiyon)" in as01[3] and "Basis Library V8.1 – 1 block tipi" in as01[3]
-    assert "CFC ELEMENTA" not in as01[3] and "ES_MAP" not in as01[3] and "CFC generated" not in as01[3]
-    assert as01[3].split("; ")[-1].startswith("diğer Siemens: ")       # en sonda tek 'diğer Siemens: N'
-    assert as01[4].startswith("Custom ") and " · şifreli-tanınmayan author " in as01[4] and " · tanınmayan author " in as01[4]
-    assert "Logic Matrix 2" in as01[4]
+    assert "V10.0" not in as01[4]                                        # 3 haneli author sürümü doğrulanmadı: ham kod
+    assert "(APL: karışık versiyon)" in as01[4] and "Basis Library V8.1 – 1 block tipi" in as01[4]
+    assert "CFC ELEMENTA" not in as01[4] and "ES_MAP" not in as01[4] and "CFC generated" not in as01[4]
+    assert as01[4].split("; ")[-1].startswith("diğer Siemens: ")       # en sonda tek 'diğer Siemens: N'
+    assert as01[5].startswith("Custom ") and " · şifreli-tanınmayan author " in as01[5] and " · tanınmayan author " in as01[5]
+    assert "Logic Matrix 2" in as01[5]
     as02 = next(r for r in sh.rows if r[0] == "AS02")
-    assert "F-System 4" in as02[4]
-    assert "Custom 0 · şifreli-tanınmayan author 0 · tanınmayan author 0" in as02[4]     # risk kategorileri hep görünür
+    assert "F-System 4" in as02[5]
+    assert "Custom 0 · şifreli-tanınmayan author 0 · tanınmayan author 0" in as02[5]     # risk kategorileri hep görünür
     # AS02: çapraz kontrol (HW export station adı / symbol table) geçti -> doğrulanmış (analizle aynı mantık)
     assert as02[1].startswith("AS02 (S7 program AS02_Prog") and "DEMO_MP/AS02/ombstx/offline/0000000A" in inv.folder_as
     assert any(c.topic == "Block klasörü ↔ AS" for c in inv.confirm)

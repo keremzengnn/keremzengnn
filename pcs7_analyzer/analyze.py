@@ -16,7 +16,8 @@ from pathlib import Path
 
 from . import __version__
 from .discovery import BlockFolderInfo, DiscoveryResult, OsProjectInfo, discover_source, owner_project
-from .parsers.subblk import (CUSTOM_LIKE, STANDARD_LIBRARY, block_category, is_siemens_author, record_instance_issues,
+from .parsers.subblk import (CUSTOM_LIKE, STANDARD_LIBRARY, block_category, effective_instances, is_siemens_author,
+                             record_instance_issues,
                              unknown_authors)
 from .unknown import UnknownRecorder
 from .model import Confidence, Finding
@@ -208,6 +209,11 @@ class BlockFolderResult:
     fb_numbers: list[int] = field(default_factory=list)
     block_keys: list = field(default_factory=list)          # [(tip, no)] tüm block'lar (symbol çapraz kontrolü)
     fb_instances: dict = field(default_factory=dict)       # {fb_nr: instance sayısı}
+    fb_instances_eff: dict = field(default_factory=dict)   # {fb_nr: etkin instance} (instance DB + multi-instance kullanımı)
+    multi_instances: dict = field(default_factory=dict)    # {"FB12": ["FB127", ...]} multi-instance olarak çağıran FB'ler
+    code_bytes: int = 0                                    # program kod boyutu (MC5LEN toplamı, byte)
+    data_bytes: int = 0                                    # program veri boyutu (byte)
+    newest_block_ts: object = None                         # en yeni block zaman damgası (datetime)
     block_names: list[str] = field(default_factory=list)   # header'daki FB/FC isimleri
     fb_by_name: dict = field(default_factory=dict)          # {isim: FB no}
     fb_library: dict = field(default_factory=dict)          # {FB no: (isim, library, author)}
@@ -220,6 +226,8 @@ class BlockFolderResult:
     fc_callers: dict = field(default_factory=dict)
     callers_source: str = ""                                # XUTILS CT dosyası + eşleme yöntemi
     callers_confidence: str = ""                            # "low" (XUTILS varsa)
+    callers_stale: bool = False                             # XUTILS çağıran bilgisi eski / düşük kapsamlı: bulgu gerekçesi yapılmaz
+    callers_note: str = ""                                  # "çağıran bilgisi referans verisinden (tarih, kapsam %)" (XUTILS varsa)
     as_kind: str = "proses"                                 # 'proses' | 'haberleşme' | 'boş' (AS tablolarına yalnız 'proses')
     as_kind_reason: str = ""                                # sınıflandırma kanıtı (proses dışı ise dolu)
     error: str = ""
@@ -404,6 +412,9 @@ class Analysis:
     required_setups: list = field(default_factory=list)              # list[RequiredSetup]
     opc_pc_stations: list = field(default_factory=list)              # NetPro'da OPC / OpenPCS 7 adlı PC station (OPC kullanım kanıtı)
     global_features: list = field(default_factory=list)              # proje geneli özellikler (ör. 'Safety Matrix': Installed Software'den)
+    comm_instances: dict = field(default_factory=dict)               # {AS etiketi: [parsers.comm_params.CommInstance]} (ID / R_ID okunan haberleşme instance'ları)
+    comm_matches: list = field(default_factory=list)                 # list[parsers.comm_params.CommMatch] (instance ID <-> NetPro bağlantısı)
+    tcon_pars: dict = field(default_factory=dict)                    # {AS etiketi: [parsers.comm_params.TconPar]} (Modbus TCON_PAR IP / port)
 
     @property
     def as_folders(self) -> list:
@@ -771,12 +782,21 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
                                        for v in versions]
     inst = Counter(bf.instances_per_fb)
     res.fb_instances = {nr: n for (kind, nr), n in inst.items() if kind == "FB"}
-    res.sfb_instances = {nr: n for (kind, nr), n in inst.items() if kind == "SFB"}
+    sfb_keys = {k for k in set(inst) | set(bf.multi_instances) if k[0] == "SFB"}
+    res.sfb_instances = {k[1]: effective_instances(bf, k) for k in sorted(sfb_keys)}      # DB instance + multi-instance
+    res.sfb_instances = {nr: n for nr, n in res.sfb_instances.items() if n}
+    res.fb_instances_eff = {b.number: effective_instances(bf, ("FB", b.number)) for b in bf.blocks if b.kind == "FB"}
+    res.fb_instances_eff = {nr: n for nr, n in res.fb_instances_eff.items() if n}
+    res.multi_instances = {f"{k}{n}": sorted({f"{ck}{cn}" for ck, cn in cs})
+                           for (k, n), cs in sorted(bf.multi_instances.items())}
+    res.code_bytes = int(getattr(bf, "code_bytes", 0) or 0)
+    res.data_bytes = int(getattr(bf, "data_bytes", 0) or 0)
+    res.newest_block_ts = getattr(bf, "newest_block_ts", None)
     fb_names = {b.number: b for b in bf.blocks if b.kind == "FB"}
     for b in bf.blocks:
         if b.kind != "FB":
             continue
-        n = inst.get(("FB", b.number), 0)
+        n = effective_instances(bf, ("FB", b.number))
         if b.library == STANDARD_LIBRARY:
             res.standard_blocks.append(f"FB{b.number} {b.name}")
         if b.library in ("custom", "custom/unknown"):
@@ -1035,6 +1055,10 @@ def _analyze_xutils(src: Source, d: DiscoveryResult, an: Analysis, log) -> None:
         xs = hit.get(bfr.info.path.lower())
         if xs is not None:
             xutils.attach(bfr, xs)
+            bfr.callers_stale = bool(xs.quality_note())
+            g = xs.generated_datetime()
+            cov = f", kapsam %{round(xs.coverage * 100)}" if xs.coverage is not None else ""
+            bfr.callers_note = ("çağıran bilgisi referans verisinden (" + (f"{g:%Y-%m-%d}" if g else "tarih yok") + cov + ")")
     for xs in sets:
         for u in xs.unknown:
             path, _, reason = u.partition(" | ")
@@ -1388,7 +1412,7 @@ def _lm_status(an: Analysis) -> None:
         has_lib = "Logic Matrix" in b.features
         if not lm and not has_lib:
             continue
-        inst = sum(b.fb_instances.get(nr, 0) for nr in lm.values())
+        inst = sum((b.fb_instances_eff or b.fb_instances).get(nr, 0) for nr in lm.values())
         if inst or wincc_refs:
             status = "kullanılıyor"
         elif an.wincc:
@@ -1498,6 +1522,38 @@ def _analyze_netpro(src: Source, d, an: Analysis) -> None:
         an.netpro = n
     from . import netpro_view
     an.net_structure = netpro_view.collect_structure(src, pdirs, an.unknown) or None
+
+
+def _analyze_comm(src: Source, d, an: Analysis, log) -> None:
+    """AS-AS haberleşme: proses AS'lerde ID / R_ID girişli haberleşme instance'ları (instance DB memo'sundan) -> NetPro Local ID
+    ile eşleme (an.comm_matches). Modbus / Siemens add-on block'u olan AS'lerde TCON_PAR (IP / port). Her AS ayrı yalıtılır."""
+    from .parsers import comm_params
+    station_of: dict[str, str] = {}
+    for b in an.as_folders:
+        if b.as_kind != "proses" or not b.counts or not b.info.dbt:
+            continue
+        link = an.blockmap.for_folder(b.info.path) if an.blockmap else None
+        if link and link.station_name:
+            station_of[b.as_label] = link.station_name
+        try:
+            dbf = src.materialize(b.info.dbf)
+            dbt = src.materialize(b.info.dbt)
+            insts = comm_params.read_comm_params(dbf, dbt, as_label=b.as_label)
+            for i in insts:
+                i.source = b.info.dbf                         # çıktıda mutlak / geçici yol yok
+            if insts:
+                an.comm_instances[b.as_label] = insts
+            if "Modbus TCP / Siemens add-on" in b.features:
+                tp = comm_params.find_tcon_par(dbf, dbt)
+                if tp:
+                    an.tcon_pars[b.as_label] = tp
+        except Exception as e:  # noqa: BLE001
+            an.unknown.add("comm", b.info.path, f"haberleşme parametreleri okunamadı: {type(e).__name__}: {e}", where="SUBBLK.DBF")
+    if an.comm_instances and an.netpro is not None:
+        an.comm_matches = comm_params.match_with_netpro(an.comm_instances, an.netpro, station_of)
+    for insts in an.comm_instances.values():                  # JSON'a ham parametre değerleri girmez (ID / R_ID ids içinde)
+        for i in insts:
+            i.params = {}
 
 
 def _load_required_setups() -> list[dict]:
@@ -1835,6 +1891,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Kurulu yazılım / lisans export'ları", log, _analyze_software, src, d, an)
     _stage(an, "PO sayımı", log, _analyze_po, src, an)
     _stage(an, "NetPro bağlantıları", log, _analyze_netpro, src, d, an)
+    _stage(an, "AS-AS haberleşme parametreleri", log, _analyze_comm, src, d, an, log)
     _stage(an, "OPC kullanım kanıtı", log, _derive_opc, an)
     _stage(an, "OS rol uzlaştırma", log, _reconcile_roles, an)
     _stage(an, "Versiyon tespiti", log, _versions, an)

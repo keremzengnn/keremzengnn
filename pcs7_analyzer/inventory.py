@@ -532,6 +532,28 @@ def _confirm_author_versions(inv: Inventory, unv: set) -> None:
                         "özellikleri) kontrol edin", "Block klasörleri")
 
 
+def _size_cell(bf) -> str:
+    """'kod 1,9 MB · veri 0,7 MB' (offline block klasörü; 1 MB = 1e6 bayt). Boyut okunamadıysa '-'."""
+    from .fmt import fmt_mb
+    code, data = int(getattr(bf, "code_bytes", 0) or 0), int(getattr(bf, "data_bytes", 0) or 0)
+    return f"kod {fmt_mb(code)} · veri {fmt_mb(data)}" if code or data else "-"
+
+
+def _modbus_detail(src: Source, info, proj: str, label: str, detail: list, cat: str) -> None:
+    """Modbus TCON_PAR (IP:port) -> 'Blok detayı' (Modbus kategorisi). Okunamazsa sessizce atlanır (opsiyonel bilgi)."""
+    from .parsers.comm_params import find_tcon_par
+    try:
+        pars = find_tcon_par(src.materialize(info.dbf), src.materialize(info.dbt))
+    except Exception:  # noqa: BLE001
+        return
+    seen = set()
+    for t in pars:
+        if t.remote_ip and (t.db, t.remote_ip, t.remote_port) not in seen:
+            seen.add((t.db, t.remote_ip, t.remote_port))
+            port = f":{t.remote_port}" if t.remote_port else ""
+            detail.append((proj, label, cat, "", "", ("TCON_PAR", t.db), f"TCON_PAR DB{t.db} -> {t.remote_ip}{port}"))
+
+
 def _library_cell(bf, unv: set | None = None) -> str:
     """'APL V9.1 – 57 block tipi; Basis Library V8.1 – 4 block tipi; diğer Siemens: 12' (sıralı).
     custom hariç; ES_MAP / ELEMENTA / SIMATIC system / SFC system hücrede yok, sadece sonda 'diğer Siemens: N'."""
@@ -585,7 +607,7 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
             nums.setdefault(cat, []).append(f"{b.kind}{b.number}")
         if cat == subblk.CAT_UNKNOWN_AUTHOR and b.author:
             unk_authors.add(b.author.strip())
-        n = bf.instances_per_fb.get(("FB", b.number), 0) if b.kind == "FB" and bf.memo_available else ""
+        n = subblk.effective_instances(bf, ("FB", b.number)) if b.kind == "FB" and bf.memo_available else ""
         name = b.name or (f"{sym} (symbol)" if sym else "")
         if detail is not None:        # 'Blok detayı': (proje, AS, kategori, author, dil, sıra, metin)
             detail.append((proj, label, cat, b.author, "" if cat == subblk.CAT_FSYS else b.language,
@@ -679,7 +701,7 @@ def _count_cell(counts: dict) -> str:
 
 def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, set[int]]:
     """Kompakt block envanteri: dolu klasör başına bir satır + sadece dikkat edilecek block'lar tek tek (standart library'ler sayı)."""
-    folders = Sheet("Block klasörleri", ["Proje", "AS / S7 program", "Block sayısı", "Library'ler",
+    folders = Sheet("Block klasörleri", ["Proje", "AS / S7 program", "Block sayısı", "Program boyutu", "Library'ler",
                                          "Dikkat edilecek block"])
     folder_paths: list[str] = []
     unknown_auth: set = set()
@@ -717,7 +739,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             bf = parse_subblk(src.materialize(info.dbf), progress=lambda n, t: log(f"  {n}/{t}"))
         except Exception as e:  # noqa: BLE001
             inv.warnings.append(f"{info.path}: okunamadı ({e})")
-            folders.rows.append([proj, as_lab, "", f"HATA: {e}", ""])
+            folders.rows.append([proj, as_lab, "", "", f"HATA: {e}", ""])
             folder_paths.append(info.path)
             continue
         if _is_h_spare_program(info, bf, d, bm):
@@ -734,7 +756,11 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             all_cats.update(cats)
             unknown_auth |= unk
         inv.special_spans.append((info.project, info.path, len(special.rows), len(special.rows) + len(rows)))
-        folders.rows.append([proj, as_lab, _count_cell(bf.counts), _library_cell(bf, unv_authors), _attention_cell(cats)])
+        folders.rows.append([proj, as_lab, _count_cell(bf.counts), _size_cell(bf), _library_cell(bf, unv_authors),
+                             _attention_cell(cats)])
+        mb_cat = subblk.CAT_MODBUS if cats.get(subblk.CAT_MODBUS) else subblk.CAT_ADDON if cats.get(subblk.CAT_ADDON) else ""
+        if mb_cat and info.dbt:
+            _modbus_detail(src, info, proj, label, detail, mb_cat)
         folder_paths.append(info.path)
         spans.append((info, bf, len(special.rows), len(special.rows) + len(rows)))
         special.rows += rows
@@ -777,21 +803,41 @@ def _caller_column(src: Source, d: DiscoveryResult, bm, inv: Inventory, spans: l
     from .parsers import xutils
     pdirs = sorted({p.rsplit("/", 1)[0] if "/" in p else "" for p in d.projects + d.libraries})
     sets = xutils.read_all(src, pdirs, progress=log)
-    if not sets or not spans:
+    if not spans:
         return
+    n_multi = sum(len(getattr(bf, "multi_instances", None) or {}) for _i, bf, _a, _b in spans)   # interface'ten okunan multi-instance
     shims = [SimpleNamespace(info=info, counts=bf.counts, fb_numbers=sorted(b.number for b in bf.blocks if b.kind == "FB"),
-                             callers={}, fc_callers={}, callers_source="", callers_confidence="")
+                             callers={}, fc_callers={}, callers_source="", callers_confidence="",
+                             newest_block_ts=getattr(bf, "newest_block_ts", None))
              for info, bf, _a, _b in spans]
-    hit = xutils.map_sets_to_folders(sets, shims, bm)
-    for sh in shims:
-        xs = hit.get(sh.info.path.lower())
-        if xs is not None:
-            xutils.attach(sh, xs)
-    if not any(sh.callers or sh.fc_callers for sh in shims):
+    xsets = []
+    if sets:
+        hit = xutils.map_sets_to_folders(sets, shims, bm)
+        for sh in shims:
+            xs = hit.get(sh.info.path.lower())
+            if xs is not None:
+                xutils.attach(sh, xs)
+                xsets.append(xs)
+    has_x = any(sh.callers or sh.fc_callers for sh in shims)
+    if not has_x and not n_multi:
         return
-    # Çağıran bilgisi (XUTILS cross-reference) kesin değil: ana sayfada sütun yok, teyit listesinde aksiyon
-    inv.add_confirm("Çağıran block'lar", "Bu block'ları çağıran FC / OB bilgisi kesin okunamadı: SIMATIC Manager'da "
-                    "Cross-reference (Extras > Reference Data) ile çağıranları kontrol edin", "Bloklar")
+    # Çağıran bilgisi: FB'lerin multi-instance çağrıları block interface'inden (kesin); FC / OB çağıranları XUTILS referans
+    # verisinden (kesin değil: tarih / kapsam). Eski / düşük kapsamlı referans verisi çağıran bilgisi sayılmaz.
+    parts = []
+    if n_multi:
+        parts.append(f"FB multi-instance çağrıları block interface'inden okundu ({n_multi} block)")
+    notes = [xs.quality_note() for xs in xsets if xs.quality_note()]
+    if has_x and not notes:
+        g = [xs.generated_datetime() for xs in xsets if xs.generated_datetime()]
+        covs = [xs.coverage for xs in xsets if xs.coverage is not None]
+        meta = ", ".join(x for x in ((f"{max(g):%Y-%m-%d}" if g else ""), (f"kapsam %{round(min(covs) * 100)}" if covs else "")) if x)
+        parts.append("FC / OB çağıranları referans verisinden okundu" + (f" ({meta})" if meta else "") + "; kesin değil")
+    elif notes:
+        parts.append("FC / OB çağıran bilgisi referans verisinden alınamadı (" + notes[0] + ")")
+    else:
+        parts.append("FC / OB çağıranları okunamadı")
+    inv.add_confirm("Çağıran block'lar", "; ".join(parts) + ": FC / OB çağıranları için SIMATIC Manager'da Cross-reference "
+                    "(Extras > Reference Data) ile kontrol edin", "Bloklar")
 
 
 def _programs(src: Source, d: DiscoveryResult, inv: Inventory) -> None:

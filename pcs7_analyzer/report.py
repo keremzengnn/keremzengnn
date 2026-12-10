@@ -130,7 +130,8 @@ GROUPS = {
     "LIB_STD_LIB": ("Eski PCS 7 Standard Library", 35),
     "LIB_APL_V8": ("Library update (APL)", 40),
     "BLK_CUSTOM": ("Custom block'lar", 50), "COMM_AS_AS": ("Custom block'lar", 50),
-    "COMM_HIDDEN": ("Tanımsız haberleşme", 48), "PROJ_STANDARD": ("Proje standart sınıfı", 52),
+    "COMM_HIDDEN": ("Tanımsız haberleşme", 48), "COMM_ID_CONFLICT": ("Haberleşme (AS-AS)", 49),
+    "COMM_PEER_MISMATCH": ("Haberleşme (AS-AS)", 49), "COMM_PEER_UNREAD": ("Haberleşme (AS-AS)", 49), "PROJ_STANDARD": ("Proje standart sınıfı", 52),
     "BLK_SYMBOL_MISMATCH": ("Custom block'lar", 50), "BLK_UNUSED": ("Custom block'lar", 50),
     "OS_OPC": ("OS migration", 60), "OS_MIGRATION_VOLUME": ("OS migration", 60),
     "CONS_ES_SERVER": ("ENG / SRV / Client tutarlılığı", 70), "CONS_CLIENTS": ("ENG / SRV / Client tutarlılığı", 70),
@@ -248,6 +249,21 @@ def module_model(an, order: str) -> str:
     return desc
 
 
+def callers_basis_text(b, c) -> str:
+    """Custom block'un çağıran bilgisi: önce interface'ten okunan multi-instance çağıranlar (kesin); XUTILS çağıranları yalnız
+    referans verisi güncel / kapsamlıysa, 'çağıran bilgisi referans verisinden (tarih, kapsam %)' notuyla."""
+    from .parsers.xutils import callers_text, fc_callers_text
+    parts = []
+    mi = (getattr(b, "multi_instances", None) or {}).get(f"{c.kind}{c.number}")
+    if mi:
+        parts.append("multi-instance: " + ", ".join(mi[:4]) + (f" +{len(mi) - 4}" if len(mi) > 4 else ""))
+    if not getattr(b, "callers_stale", False):
+        x = callers_text(b, c.number) if c.kind == "FB" else fc_callers_text(b, c.number) if c.kind == "FC" else ""
+        if x:
+            parts.append(x + (f"; {b.callers_note}" if getattr(b, "callers_note", "") else ""))
+    return "; ".join(parts)
+
+
 def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
     """Rapor katmanında ana tablodan çıkarılan, doğrulanmamış bilgiler (tanınmayan author, belirsiz eşleme, çağıranlar …)."""
     out: list[ConfirmItem] = []
@@ -258,9 +274,8 @@ def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
                                f"Author kodlarının ({_fmt_list(authors, 8)}) integratör mi Siemens add-on mu olduğunu müşteriden "
                                f"doğrula. AS: {_fmt_list(sorted(auth_by_as, key=_natkey), 12)}.", "ombstx"))
     for b in an.block_folders:
-        from .parsers.xutils import callers_text, fc_callers_text
         for c in b.custom_blocks:
-            txt = callers_text(b, c.number) if c.kind == "FB" else fc_callers_text(b, c.number) if c.kind == "FC" else ""
+            txt = callers_basis_text(b, c)
             if txt:
                 out.append(ConfirmItem(f"{b.as_label} {c.kind}{c.number} {c.name or ''}".strip(),
                                        f"Çağıran FC/OB'leri ({txt}) kaynak kodda kontrol et; recompile sonrası fonksiyon testi yap.",
@@ -335,7 +350,8 @@ def _user_text(s: str) -> str:
 
 _MERGED = (("Know-how protection", "Know-how protection",
             "Know-how protected block'lar upgrade'i tek başına engellemez; içerikleri incelenemez. Değişen library block'larını "
-            "çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste."),
+            "çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste; korumalı block'ların FC çağrılarını SIMATIC Manager'da "
+            "Cross-reference ile kontrol et."),
            ("AS-AS haberleşme", "AS-AS haberleşme",
             "AS-AS haberleşme block'larının karşı tarafını (AS / multiproject / 3rd party) NetPro'dan kontrol et."))
 
@@ -1410,6 +1426,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
         doc.append(Heading(1, "Upgrade hazırlık listesi"))
         doc.append(Bullets(prep_list(an)))
         _netpro_section(an, doc)
+        _comm_section(an, doc)
         _wincc_conn_section(an, doc)
         license_section(an, doc, an_all)
         _open_section(an, doc)
@@ -1448,6 +1465,51 @@ def _word_license(doc: list, an_all: Analysis) -> None:
                      row_ids=ids[:WORD_LICENSE_ROWS]))
     if len(rows) > WORD_LICENSE_ROWS:
         doc.append(Note(_more(len(rows) - WORD_LICENSE_ROWS, "Lisans_Upgrade", "kalem")))
+
+
+COMM_HEADERS = ["AS", "Block", "DB", "ID", "R_ID", "Partner", "Durum", "Karşı block"]
+TCON_HEADERS = ["AS", "DB", "Bağlantı ID", "Aktif", "Local port", "Remote IP", "Remote port"]
+
+
+def _hex(v) -> str:
+    return f"0x{v:X}" if isinstance(v, int) else "-"
+
+
+def comm_rows(an: Analysis) -> list[list[str]]:
+    """AS-AS haberleşme tablosu (parsers.comm_params.CommMatch): AS | Block | DB | ID | R_ID | Partner | Durum | Karşı block."""
+    rows = []
+    for m in sorted(getattr(an, "comm_matches", None) or [], key=lambda m: (_natkey(m.as_label), m.fb, m.db, m.id)):
+        blk = f"{m.fb_name or 'FB'} (FB{m.fb})"
+        rows.append([m.as_label, blk, f"DB{m.db}", _hex(m.id), _hex(m.r_id), m.partner or "-", m.status,
+                     m.counterpart or m.detail or "-"])
+    return rows
+
+
+def tcon_rows(an: Analysis) -> list[list[str]]:
+    """Modbus TCON_PAR satırları (IP:port)."""
+    rows = []
+    for label, lst in sorted((getattr(an, "tcon_pars", None) or {}).items(), key=lambda kv: _natkey(kv[0])):
+        for t in sorted(lst, key=lambda t: (t.db, t.offset)):
+            rows.append([label, f"DB{t.db}" + (f" {t.db_name}" if t.db_name else ""), _hex(t.id), "evet" if t.active else "hayır",
+                         str(t.local_port) if t.local_port else "-", t.remote_ip or "-",
+                         str(t.remote_port) if t.remote_port else "-"])
+    return rows
+
+
+def _comm_section(an: Analysis, doc: list) -> None:
+    """HTML / MD (full): Haberleşme (AS-AS) tablosu + Modbus TCON_PAR (IP:port). Word'de yok (çelişkiler risk tablosunda).
+    Tablolar numarasız; tamamı Excel 'Haberlesme'."""
+    from .parsers.comm_params import summary_lines
+    rows, trows = comm_rows(an), tcon_rows(an)
+    if not rows and not trows:
+        return
+    doc.append(Heading(1, "Haberleşme (AS-AS)"))
+    if rows:
+        doc.append(Bullets(summary_lines(an.comm_matches)[:FULL_LIST_MAX]))
+        doc.append(Table(COMM_HEADERS, _cap_rows(rows, "Haberlesme"), widths=[8, 20, 9, 7, 9, 14, 20, 28]))
+    if trows:
+        doc.append(Heading(2, "Modbus TCON_PAR (IP / port)"))
+        doc.append(Table(TCON_HEADERS, _cap_rows(trows, "Haberlesme"), widths=[10, 22, 12, 8, 12, 22, 14]))
 
 
 def _netpro_section(an: Analysis, doc: list) -> None:
@@ -1638,7 +1700,9 @@ def _appendix(an: Analysis, doc: list) -> None:
         n_cust += len(b.custom_blocks)
         from .parsers.xutils import callers_text
         cust_rows += [[b.as_label, f"{x.kind}{x.number}", x.name or "(header yok)", x.family or "-", x.author or "-",
-                       lang_name(x.lang), x.version, str(x.instances) if b.memo_available else "-"]
+                       lang_name(x.lang), x.version,
+                       (str(x.instances) + (" (multi-instance)" if b.multi_instances.get(f"{x.kind}{x.number}") else ""))
+                       if b.memo_available else "-"]
                       for x in b.custom_blocks]
         inst = ", ".join(f"{k} {n}" for k, n in b.top_instances[:5])
         notes = ([f"en çok instance: {inst}"] if inst else []) \

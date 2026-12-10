@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from . import docrefs
 from .fmt import fmt_date, fmt_month, fmt_num
 from .model import Confidence, Finding, Severity
+from .parsers.comm_params import (ST_NO_CONN, ST_NO_PEER, ST_OK, ST_OTHER_PARTNER, ST_PEER_ID_OTHER, ST_PEER_UNREAD)
 from .parsers.subblk import lang_name
 from .parsers.wincc import archive_manager_summary
 
@@ -90,6 +91,12 @@ def _gb(n: float) -> str:
     if g >= 0.1:
         return f"{g:.2f}".replace(".", ",") + " GB"
     return f"{n / 1024 ** 2:.0f} MB"
+
+
+def _inst(b, nr) -> int:
+    """Etkin instance sayısı (instance DB + multi-instance kullanımı); eski Analysis'te yalnız DB sayısı."""
+    eff = getattr(b, "fb_instances_eff", None) or {}
+    return eff.get(nr, b.fb_instances.get(nr, 0))
 
 
 def _short(items, n=8) -> str:
@@ -329,16 +336,53 @@ def blk_fc_size(c, an):
     return out
 
 
+def _protected_calls(b) -> dict:
+    """{korumalı block: [çağırdığı FB adı (interface'ten okunabilen multi-instance)]}."""
+    out: dict = {}
+    mi = getattr(b, "multi_instances", None) or {}
+    for p in b.protected:
+        subs = []
+        for sub, conts in mi.items():
+            if p in conts and sub.startswith("FB") and sub[2:].isdigit():
+                nm = b.fb_library.get(int(sub[2:]), ("", "", ""))[0]
+                subs.append(nm or sub)
+        if subs:
+            out[p] = sorted(subs)
+    return out
+
+
 def blk_know_how(c, an):
     out = []
+    changes = _block_changes(an)
+    iface = {r["name"].upper() for r in changes if r.get("interface_change") == "yes"}
     for b in an.as_folders:
-        if b.protected:
+        if not b.protected:
+            continue
+        calls = _protected_calls(b)
+        changed = sorted({f"{p} -> {n}" for p, subs in calls.items() for n in subs if n.upper() in iface})
+        if changed:
+            out.append(_f(c, f"{b.as_label}: Know-how protected block'lar V10.0 SP2'de interface'i değişen library block'larını çağırıyor "
+                             f"({_short(changed, 6)}); üreticiden V10.0 SP2 uyumlu sürüm iste, içerikleri incelenemez.",
+                          [b.info.dbf], scope=b.as_label))
+            continue
+        if not calls or not changes:           # çağrılar okunamadı: eski genel metin
             out.append(_f(c, f"{b.as_label}: Know-how protected block'lar ({_short(b.protected, 8)}) upgrade'i tek başına engellemez; "
                           "içerikleri incelenemez. Değişen library block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste "
                           "(şifreli Siemens library block'ları normaldir, listelenmedi).", [b.info.dbf],
                           Confidence.LOW, scope=b.as_label,
                           confirm=f"Know-how protected block'lar ({_short(b.protected, 4)}) upgrade'i tek başına engellemez; "
                                   "içerikleri incelenemez. Değişen library block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste."))
+            continue
+        no_ref = not b.fc_callers or getattr(b, "callers_stale", False)       # FC çağrıları için güncel referans verisi yok
+        txt = (f"{b.as_label}: Know-how protected block'lar ({_short(b.protected, 8)}) upgrade'i tek başına engellemez; korumalı "
+               "block'ların okunabilen çağrılarında V10.0 SP2'de interface'i değişen library block'u yok")
+        if no_ref:
+            out.append(_f(c, txt + f"; FC çağrıları referans verisi olmayan AS'lerde ({b.as_label}) kontrol edilecek.",
+                          [b.info.dbf], Confidence.LOW, scope=b.as_label,
+                          confirm=f"{b.as_label}: korumalı block'ların FC çağrılarını SIMATIC Manager'da Cross-reference ile kontrol et; "
+                                  "çağrılan library FC / FB'lerin interface'i V10.0 SP2'de değişmiş mi bak."))
+        else:
+            out.append(_f(c, txt + ".", [b.info.dbf], scope=b.as_label))
     return out
 
 
@@ -348,21 +392,93 @@ def comm_std(c, an):
         hits = []
         for name, nr in sorted(b.fb_by_name.items()):
             if name.upper() in STD_COMM:
-                hits.append(f"{name} (FB{nr}, {b.fb_instances.get(nr, 0)} inst.)")
+                hits.append(f"{name} (FB{nr}, {_inst(b, nr)} inst.)")
         for x in b.standard_blocks:                      # header'sız, symbol adından (FB63 TSEND …)
             nr_s, _, nm = x.partition(" ")
             nr = int(nr_s[2:]) if nr_s[2:].isdigit() else -1
             if nm.upper() in STD_COMM and not any(h.startswith(f"{nm} (") for h in hits):
-                hits.append(f"{nm} (FB{nr}, {b.fb_instances.get(nr, 0)} inst., isimden)")
+                hits.append(f"{nm} (FB{nr}, {_inst(b, nr)} inst., isimden)")
         for nr, n in sorted(b.sfb_instances.items()):
             if nr in STD_COMM_SFB and n:
                 hits.append(f"{STD_COMM_SFB[nr]} (SFB{nr}, {n} inst.)")
         if hits:
+            rows = [m for m in (getattr(an, "comm_matches", None) or []) if m.as_label == b.as_label]
+            if rows:         # ID / R_ID okundu ve NetPro ile eşleştirildi: 'okunmadı' cümlesi yok, özet satırı
+                n_ok = sum(1 for m in rows if m.status == ST_OK)
+                tail = f"ID / R_ID okundu ve NetPro ile eşleştirildi: {len(rows)} bağlantı, {n_ok} tutarlı"
+                if n_ok < len(rows):
+                    tail += f", {len(rows) - n_ok} için ayrı bulgu var"
+                if b.as_label in (getattr(an, "tcon_pars", None) or {}):
+                    tail += "; Modbus TCON_PAR (IP / port) 'Haberleşme (AS-AS)' bölümünde"
+                out.append(_f(c, f"{b.as_label}: haberleşme block'ları: " + _short(hits, 8) + f". {tail}.",
+                              [b.info.dbf], scope=b.as_label))
+                continue
             np_txt = ("NetPro bağlantıları 'Bağlantılar' bölümünde; bağlantı parametreleri (ID / R_ID / IP / port / unit ID) okunmadı"
                       if getattr(an, "netpro", None) else
                       "Bağlantı parametreleri (ID / R_ID / IP / port / unit ID) ve NetPro bağlantıları backup'tan okunmadı")
             out.append(_f(c, f"{b.as_label}: haberleşme block'ları: " + _short(hits, 8) + f". {np_txt} (VERİ YOK): "
                              "R_ID çakışması ve karşı taraf kontrol edilmeli.", [b.info.dbf], scope=b.as_label))
+    return out
+
+
+def _comm_row_txt(m) -> str:
+    """'SEND_R DB1964 ID 0x6 / R_ID 4 -> OS06'."""
+    rid = f" / R_ID 0x{m.r_id:X}" if m.r_id is not None else ""
+    return f"{m.fb_name or 'FB' + str(m.fb)} DB{m.db} ID 0x{m.id:X}{rid}"
+
+
+def _comm_group(an, statuses) -> dict:
+    """{AS: {partner: [CommMatch]}} (verilen durumlardaki satırlar)."""
+    out: dict = {}
+    for m in getattr(an, "comm_matches", None) or []:
+        if m.status in statuses:
+            out.setdefault(m.as_label, {}).setdefault(m.partner or "?", []).append(m)
+    return out
+
+
+def _comm_src(an, label) -> list:
+    return [b.info.dbf for b in an.as_folders if b.as_label == label][:1]
+
+
+def comm_id_conflict(c, an):
+    """ID, NetPro'da AS-AS dışı (başka station / PC station) partnere gidiyor: AS-AS block'ı yanlış ID kullanıyor olabilir."""
+    if not getattr(an, "comm_matches", None):
+        return []
+    out = []
+    for label, parts in sorted(_comm_group(an, {ST_OTHER_PARTNER}).items()):
+        for partner, rows in sorted(parts.items()):
+            dbs = sorted({_comm_row_txt(m) for m in rows})
+            out.append(_f(c, f"{label}: {_short(dbs, 4)}: ID NetPro'da {partner} bağlantısına ait; AS-AS bağlantı ID'si kontrol edilmeli.",
+                          _comm_src(an, label), scope=label))
+    return out
+
+
+def comm_peer_mismatch(c, an):
+    """Karşı block yok / karşı block'un ID'si başka partnere gidiyor / ID NetPro'da yok."""
+    if not getattr(an, "comm_matches", None):
+        return []
+    out = []
+    for st, what in ((ST_NO_PEER, "karşı AS'te R_ID'si eşleşen block yok"),
+                     (ST_PEER_ID_OTHER, "karşı block'un ID'si NetPro'da başka partnere gidiyor"),
+                     (ST_NO_CONN, "ID NetPro'da bağlantı olarak tanımlı değil")):
+        for label, parts in sorted(_comm_group(an, {st}).items()):
+            for partner, rows in sorted(parts.items()):
+                dbs = sorted({_comm_row_txt(m) for m in rows})
+                to = f" -> {partner}" if partner else ""
+                out.append(_f(c, f"{label}{to}: {_short(dbs, 4)}: {what}.", _comm_src(an, label), scope=label))
+    return out
+
+
+def comm_peer_unread(c, an):
+    if not getattr(an, "comm_matches", None):
+        return []
+    out = []
+    for label, parts in sorted(_comm_group(an, {ST_PEER_UNREAD}).items()):
+        for partner, rows in sorted(parts.items()):
+            dbs = sorted({_comm_row_txt(m) for m in rows})
+            out.append(_f(c, f"{label} -> {partner}: {_short(dbs, 4)}: karşı AS'in block klasörü okunamadı, R_ID eşleşmesi kontrol edilemedi.",
+                          _comm_src(an, label), Confidence.LOW, scope=label,
+                          confirm=f"{label} -> {partner} bağlantılarında ({_short(dbs, 2)}) karşı AS'in block klasörünü / R_ID'sini kontrol et."))
     return out
 
 
@@ -434,14 +550,22 @@ def comm_as_as(c, an):
     pat = re.compile(r"(^|_)(GET|PUT|SEND|REC|BSEND|BRCV|USEND|URCV|AG_L?SEND|AG_L?RECV|TSEND|TRCV)", re.I)
     out = []
     for b in an.as_folders:
-        hits = [f"FB{x.number} {x.name}" for x in b.custom_blocks if pat.search(x.name)]
+        nrs = {x.number: f"FB{x.number} {x.name}" for x in b.custom_blocks if pat.search(x.name)}
         comm71 = sorted(n for n in (k.upper() for k in b.fb_by_name) if n in ("SEND_R", "REC_R"))
+        extra = []
         if comm71:                         # yalnız block klasöründe gerçekten varsa (V7.1 library'si olması yetmez)
-            hits.append("COMM71 " + "/".join(reversed(comm71)))
-        if hits:
-            out.append(_f(c, f"{b.as_label}: " + _short(hits, 6) + " -> karşı taraf (AS / multiproject / 3rd party)",
-                          [b.info.dbf], Confidence.LOW, scope=b.as_label,
-                          confirm=f"{b.as_label}: AS-AS haberleşme block'larının ({_short(hits, 3)}) karşı tarafını NetPro'dan kontrol et."))
+            extra.append("COMM71 " + "/".join(reversed(comm71)))
+        up = {k.upper(): v for k, v in b.fb_by_name.items()}
+        comm71_nrs = {up[n] for n in comm71}
+        hits = list(nrs.values()) + extra
+        if not hits:
+            continue
+        rows = [m for m in (getattr(an, "comm_matches", None) or []) if m.as_label == b.as_label]
+        if rows and (set(nrs) | comm71_nrs) <= {m.fb for m in rows} and (nrs or comm71_nrs):
+            continue                       # tüm AS-AS block'ları NetPro ile eşleşti: karşı taraf backup'tan doğrulandı
+        out.append(_f(c, f"{b.as_label}: " + _short(hits, 6) + " -> karşı taraf (AS / multiproject / 3rd party)",
+                      [b.info.dbf], Confidence.LOW, scope=b.as_label,
+                      confirm=f"{b.as_label}: AS-AS haberleşme block'larının ({_short(hits, 3)}) karşı tarafını NetPro'dan kontrol et."))
     return out
 
 
@@ -457,7 +581,7 @@ def _hidden_comm_hits(b) -> list[str]:
             seen.add(STD_COMM_SFB[nr])
     for name, nr in sorted(b.fb_by_name.items()):
         if name.upper() in HIDDEN_COMM_NAMES and name.upper() not in seen:
-            hits.append(f"{name} (FB{nr}, {b.fb_instances.get(nr, 0)} inst.)")
+            hits.append(f"{name} (FB{nr}, {_inst(b, nr)} inst.)")
             seen.add(name.upper())
     for x in b.standard_blocks:
         ref, _, nm = x.partition(" ")
@@ -587,7 +711,7 @@ def lib_interface(c, an):
         for name, nr in b.fb_by_name.items():
             r = iface.get(name.upper())
             if r:
-                hits.append((r["library"], name, b.fb_instances.get(nr, 0), r["section"]))
+                hits.append((r["library"], name, _inst(b, nr), r["section"]))
         for name in b.block_names:
             r = iface.get(name.upper())
             if r and r["kind"] == "FC" and name not in b.fb_by_name:
@@ -1493,10 +1617,14 @@ def as_min_po_memory(c, an):
     cpus = sorted({f"{s.name}: {o}" for s in an.stations for o, _, _ in s.cpus if re.match(r"6ES7 ?41[0467]-5H", o or "", re.I)})
     if not cpus:
         return []
+    from .fmt import fmt_mb
+    used = [f"{b.as_label}: kod {fmt_mb(b.code_bytes)} / veri {fmt_mb(b.data_bytes)}" for b in an.as_folders
+            if b.counts and b.as_kind == "proses" and (getattr(b, "code_bytes", 0) or getattr(b, "data_bytes", 0))]
+    used_txt = f" Kullanılan program (offline block klasörü): {_short(used, 6)}." if used else ""
     return [_f(c, f"CPU load memory (code / data MB) backup'tan okunamıyor ({_short(cpus, 3)}). Dikkate alınacak minimum PO "
-                  "belleğe göre 90 (1 + 1 MB) ile 1.626 (16 + 16 MB) arasındadır.", [FAQ_PO], Confidence.LOW,
+                  f"belleğe göre 90 (1 + 1 MB) ile 1.626 (16 + 16 MB) arasındadır.{used_txt}", [FAQ_PO], Confidence.LOW,
                confirm=f"{_short(cpus, 3)}: CPU'nun code / data belleğini (MB) HW Config'ten al; minimum PO'yu "
-                       "FAQ 38855207 tablosundan bul ve AS RT PO ile karşılaştır.")]
+                       "FAQ 38855207 tablosundan bul ve AS RT PO ile karşılaştır." + used_txt)]
 
 
 def wincc_script_risk(c, an):
@@ -1626,6 +1754,12 @@ CHECKS: list[Check] = [
           blk_know_how),
     Check("COMM_STD", "Haberleşme block'ları", "TCON/TSEND/BSEND/PUT/GET/Modbus… kullanımı (parametreler VERİ YOK)", M, "-",
           comm_std),
+    Check("COMM_ID_CONFLICT", "Haberleşme ID çelişkisi", "AS-AS block'ının ID'si NetPro'da başka partnere gidiyor", H, "-",
+          comm_id_conflict),
+    Check("COMM_PEER_MISMATCH", "Haberleşme karşı taraf", "Karşı block yok / ID NetPro'da yok / karşı ID başka partnerde", M, "-",
+          comm_peer_mismatch),
+    Check("COMM_PEER_UNREAD", "Haberleşme karşı taraf okunmadı", "Karşı AS block klasörü okunmadığı için R_ID eşleşmesi yok", L, "-",
+          comm_peer_unread),
     Check("COMM_AS_AS", "AS-AS haberleşme", "AS-AS / multiproject'ler arası haberleşme", M, "-", comm_as_as),
     Check("COMM_HIDDEN", "Tanımsız haberleşme", "PUT/GET/BSEND/BRCV/USEND/URCV block'u var, NetPro'da bağlantı yok", H, "-",
           comm_hidden),
@@ -1745,6 +1879,9 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "BLK_FC_SIZE": ("Büyük runtime group'ları dry-run öncesi böl; compile sonucunu kontrol et.", "Siemens"),
     "BLK_KNOW_HOW": ("Know-how protected block'lar değişen library block'larını çağırıyorsa üreticiden V10.0 SP2 uyumlu sürüm iste.", "Müşteri"),
     "COMM_STD": ("Bağlantı parametrelerini (ID, R_ID, IP, port) ve NetPro'yu kontrol et; karşı tarafı teyit et.", "Siemens + Müşteri"),
+    "COMM_ID_CONFLICT": ("Block'un ID parametresini NetPro'daki AS-AS bağlantısının Local ID'siyle karşılaştır; yanlışsa düzelt, dry-run'da haberleşmeyi test et.", "Siemens"),
+    "COMM_PEER_MISMATCH": ("NetPro bağlantısı ile her iki AS'teki block ID / R_ID'lerini karşılaştır; eksik veya yanlış tarafı düzelt.", "Siemens"),
+    "COMM_PEER_UNREAD": ("Karşı AS'in block klasörünü backup'a ekle veya ID / R_ID'yi SIMATIC Manager'dan kontrol et.", "Siemens"),
     "COMM_AS_AS": ("Karşı taraf AS / sistemleri ve haberleşme şeklini müşteriyle teyit et.", "Müşteri"),
     "COMM_HIDDEN": ("Karşı CPU/sistemleri müşteriyle teyit et; sahada haberleşme testi planla.", "Siemens + Müşteri"),
     "PROJ_STANDARD": ("Standart dışı kalemleri (custom / Siemens dışı block, eski library, add-on) iş planında "
