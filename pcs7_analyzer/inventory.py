@@ -284,8 +284,9 @@ def _hardware(inv: Inventory) -> None:
     inv.sheets.append(sh)
     for line in hw_view.confirm_lines(tree_sts):
         inv.add_confirm("Hardware", line, "hOmSave7")
-    if released is not None and any("FW okunamadı" in str(r[6]) for r in sh.rows):
-        inv.add_confirm("Hardware", "Bazı modüllerin firmware sürümü okunamadı; HW Config'ten firmware kontrol edilmeli", "HW Config")
+    if released is not None and any("FW okunamadı" in str(r[6]) or "FW tutmaz" in str(r[6]) for r in sh.rows):
+        inv.add_confirm("Hardware", "Bazı modüllerin firmware sürümü backup'tan okunamadı; firmware online "
+                        "(Module Information / modül etiketi) ile kontrol edilmeli", "HW Config")
 
 
 def _scan_stations(inv: Inventory, stale: set) -> dict:

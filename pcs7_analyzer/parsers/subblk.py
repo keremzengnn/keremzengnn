@@ -6,6 +6,7 @@ Gerçek bir PCS 7 V8.1 projesiyle (6 adet S7-400H) test edilmiş referans implem
 from __future__ import annotations
 
 import collections
+import datetime
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from .._vendor import dbfread
 from .._vendor.dbfread.field_parser import FieldParser
+from . import s7iface
 
 # SUBBLKTYP kodları (doğrulananlar)
 SUBBLK_FB = "00004"
@@ -105,6 +107,8 @@ _AUTHOR_PATTERNS = [
     (re.compile(r"^F_SAFE\w*$", re.I), "S7 F Systems Failsafe Blocks"),
     (re.compile(r"^SIMATIC\w*$", re.I), "SIMATIC system / Standard Library"),
     (re.compile(r"^SIEMENS\w*$", re.I), "Siemens add-on (ör. Modbus TCP)"),
+    # SEA: kullanıcı teyidi (2026-12-10) Siemens'e ait; add-on (Modbus vb.) kategorisinden ayrı, normal library (listelenmez)
+    (re.compile(r"^SEA$", re.I), "Siemens library (SEA)"),
 ]
 
 
@@ -164,7 +168,8 @@ CAT_HEADERLESS = "Header'sız"
 CUSTOM_LIKE = (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR, CAT_HEADERLESS)
 
 _STD_LIBS = {"APL", "Basis Library", "PCS 7 Industry Library", "CFC ELEMENTA", "CFC generated",
-             "SIMATIC system / Standard Library", "Redundant IO library", "PCS 7 Library V6.x", "Drive ES PCS 7 library"}
+             "SIMATIC system / Standard Library", "Redundant IO library", "PCS 7 Library V6.x", "Drive ES PCS 7 library",
+             "Siemens library (SEA)"}
 
 
 def block_category(header, protected: bool, symbol: str = "") -> str | None:
@@ -265,6 +270,18 @@ class BlockFolder:
     memo_block_size: int = 0
     memo_seen: dict = field(default_factory=dict)      # memo bazında tespit: {'db4': n, 'db3': n}
     memo_issues: dict = field(default_factory=dict)    # DBT okuma anomalileri {neden: n}
+    # Program boyutu (ana kayıtlardan MC5LEN toplamı): kod = OB + FC + FB, veri = DB. SFB / SFC (system) dahil değil.
+    data_len: dict = field(default_factory=dict)       # {(kind, nr): MC5LEN} DB'ler (yalnız > 0)
+    code_bytes: int = 0
+    data_bytes: int = 0
+    # Multi-instance: FB'nin plaintext interface kaydındaki (SUBBLKTYP 00004) VAR bölümü `ad : FB n;` / `: SFB n;`.
+    # {(çağrılan kind, nr): [(kapsayan kind, nr), ...]} — her deklarasyon bir kayıt (BSEND0 + BSEND1 -> iki kez).
+    multi_instances: dict = field(default_factory=dict)
+    interface_fbs: set = field(default_factory=set)     # plaintext interface kaydı okunabilen FB numaraları
+    # ID + R_ID parametresi olan (SEND_R / S7_3_SND tipi) FB'lerin skaler giriş yerleşimi: {('FB', nr): [IfaceParam]}
+    comm_ifaces: dict = field(default_factory=dict)
+    # Klasördeki en yeni block zamanı (ana kayıtların TIMESTAMP1'i, OB/FB/FC/DB); None = okunamadı
+    newest_block_ts: datetime.datetime | None = None
 
     @property
     def is_empty(self) -> bool:
@@ -405,6 +422,10 @@ class _SubblkDBF(dbfread.DBF):
         return super()._open_memofile()
 
 
+class MemoRef(int):
+    """MC5CODE memo index'i (içerik okunmamış): table.raw_memo[ref] ile yalnız gereken kayıtlar okunur."""
+
+
 class _SubblkFieldParser(FieldParser):
     """
     Sadece SSBPART memo'sunu okur ve HAM byte döndürür (decode yok -> encoding'den bağımsız).
@@ -424,7 +445,18 @@ class _SubblkFieldParser(FieldParser):
         except ValueError:
             return None
 
+    def parseC(self, field, data):
+        if field.name == "TIMESTAMP1":      # 6 byte ikili zaman damgası: rstrip / decode edilmez
+            return bytes(data)
+        return super().parseC(field, data)
+
     def parseM(self, field, data):
+        if field.name == "MC5CODE":         # içerik okunmaz; yalnız memo index'i
+            try:
+                idx = self._parse_memo_index(data)
+            except ValueError:
+                return None
+            return MemoRef(idx) if idx > 0 else None
         if field.name != "SSBPART":
             return None
         memo = self.get_memo(self._parse_memo_index(data))
@@ -494,6 +526,7 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
     present = set()
     headers: dict[tuple, dict] = {}
     main_headers: dict[tuple, dict] = {}
+    newest_ts = None
     for rec in table:
         bf.n_records += 1
         if progress and bf.n_records % 20000 == 0:
@@ -521,6 +554,12 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
             cl = _int0(rec.get("MC5LEN"))
             if cl and kind in ("FC", "FB", "OB"):
                 bf.code_len[(kind, nr)] = cl
+            elif cl and kind == "DB":
+                bf.data_len[(kind, nr)] = cl
+            if kind in ("FC", "FB", "OB", "DB"):
+                t = _ts_key(rec.get("TIMESTAMP1"))
+                if t is not None and (newest_ts is None or t > newest_ts):
+                    newest_ts = t
             if kind in ("FB", "FC"):
                 main_headers.setdefault((kind, nr), rec)
         elif ty not in _KIND and str(ty).strip() not in KNOWN_SUBRECORDS:
@@ -529,6 +568,8 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
             key = (ty, nr)
             if rec["BLOCKNAME"].strip() or key not in headers:
                 headers[key] = rec
+        if ty == SUBBLK_FB and memo and nr not in bf.interface_fbs:
+            _read_interface(bf, table, nr, rec)
         if ty == SUBBLK_DB:
             bf.db_families[rec["BLOCKFNAME"].strip()] += 1
             if memo:
@@ -537,6 +578,9 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
         rm = table.raw_memo
         bf.memo_format, bf.memo_block_size = rm.flavor, rm.block_size
         bf.memo_seen, bf.memo_issues = dict(rm.seen), dict(rm.issues)
+    bf.code_bytes = sum(bf.code_len.values())
+    bf.data_bytes = sum(bf.data_len.values())
+    bf.newest_block_ts = _ts_datetime(newest_ts)
     c = collections.Counter(_KIND.get(t) or MAIN_KIND[t] for t, _ in present)
     bf.counts = dict(c)
     # Interface kaydı olmayan FB/FC'ler: başlık ana kayıttan
@@ -557,6 +601,72 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
             )
         )
     return bf
+
+
+def _ts_key(raw):
+    """TIMESTAMP1 (6 byte: int32 ms (BE) + int16 gün, 1984-01-01'den) -> (gün, ms); geçersizse None."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) < 6:
+        return None
+    ms = int.from_bytes(raw[0:4], "big")
+    days = int.from_bytes(raw[4:6], "big")
+    if days == 0 or ms >= 86_400_000 or days > 40_000:
+        return None
+    return days, ms
+
+
+def _ts_datetime(key):
+    if key is None:
+        return None
+    return datetime.datetime(1984, 1, 1) + datetime.timedelta(days=key[0], milliseconds=key[1])
+
+
+def _read_interface(bf: BlockFolder, table, nr: int, rec) -> None:
+    """FB plaintext interface kaydı (00004, MC5CODE memo): multi-instance çağrıları + ID / R_ID yerleşimi."""
+    ref = rec.get("MC5CODE")
+    rm = getattr(table, "raw_memo", None)
+    if not ref or rm is None:
+        return
+    try:
+        raw = rm[int(ref)]
+        if not raw:
+            return
+        n = _int0(rec.get("MC5LEN"))
+        if 0 < n < len(raw):
+            raw = raw[:n]
+        text = raw.decode(DBF_ENCODING, "replace")
+        bf.interface_fbs.add(nr)
+        for sub in s7iface.multi_instances(text):
+            bf.multi_instances.setdefault(sub, []).append(("FB", nr))
+        layout = s7iface.input_layout(text)
+        if s7iface.is_comm_interface(layout):
+            bf.comm_ifaces[("FB", nr)] = layout
+    except Exception:       # noqa: BLE001 - bozuk interface metni klasörü durdurmaz
+        bf.memo_issues["FB interface metni çözülemedi"] = bf.memo_issues.get("FB interface metni çözülemedi", 0) + 1
+
+
+def effective_instances(bf: BlockFolder, key: tuple, _seen: frozenset = frozenset()) -> int:
+    """Instance DB sayısı + multi-instance kullanımı (kapsayan FB'nin kendi etkin instance sayısı kadar, özyinelemeli)."""
+    if key in _seen:
+        return 0
+    n = bf.instances_per_fb.get(key, 0)
+    seen = _seen | {key}
+    for c in bf.multi_instances.get(key, ()):
+        n += effective_instances(bf, c, seen)
+    return n
+
+
+def used_as_multi_instance(bf: BlockFolder, key: tuple) -> bool:
+    return bool(bf.multi_instances.get(key))
+
+
+def instanceless(bf: BlockFolder, keys) -> list:
+    """keys içinden ne instance DB'si ne de multi-instance kullanımı olanlar ('0 instance' listesi için)."""
+    return [k for k in keys if not bf.instances_per_fb.get(k) and not bf.multi_instances.get(k)]
+
+
+def multi_instance_counts(bf: BlockFolder) -> collections.Counter:
+    """{(kind, nr): multi-instance deklarasyon sayısı} (doğrudan; kapsayanın instance sayısıyla çarpılmamış)."""
+    return collections.Counter({k: len(v) for k, v in bf.multi_instances.items()})
 
 
 def _resolve_instance(bf: BlockFolder, nr: int, rec) -> None:

@@ -36,6 +36,8 @@ TYPE_CODES = {v: k for k, v in TYPE_NAMES.items()}
 OPTYPES = {66: "çağrı (CALL)", 80: "DB açma / instance DB", 64: "bilinmiyor"}      # ÇIKARIM
 CONFIDENCE = "low"
 MIN_JACCARD = 0.5
+MIN_COVERAGE = 0.9              # FC kapsamı bunun altındaysa çağıran bilgisi eksik sayılır
+STALE_TOLERANCE_DAYS = 1.0      # CT mtime, klasörün en yeni block'undan en fazla bu kadar eski olabilir
 
 _RE_CT = re.compile(r"^ct\d+\.dbf$")
 _RE_BS = re.compile(r"^bs\d+\.dbf$")
@@ -105,6 +107,40 @@ class XutilsSet:
     block_folder: str | None = None
     mapping: str = ""
     fb_jaccard: float | None = None
+    # Güncellik: CT dosyasının mtime'ı (epoch; XUTILS çağrı ağacının üretildiği an, ÇIKARIM) ve klasör kapsamı
+    generated_at: float | None = None
+    coverage: float | None = None             # (XUTILS FC ∩ klasör FC) / klasör FC; None = hesaplanamadı
+    coverage_counts: tuple = ()               # (ortak FC, klasör FC)
+    folder_newest: object = None              # datetime: klasördeki en yeni block (SUBBLK TIMESTAMP1)
+    stale: bool | None = None                 # caller bilgisi block klasöründen eski mi (None = karşılaştırılamadı)
+
+    def fc_numbers(self) -> set[int]:
+        """Bu sette görülen FC numaraları (BS block listesi + CT dad/son)."""
+        out = {no for (t, no) in self.blocks if t == "FC"}
+        for (dt, dn, st, sn, _op) in self.edges:
+            if dt == "FC":
+                out.add(dn)
+            if st == "FC":
+                out.add(sn)
+        return out
+
+    def generated_datetime(self):
+        import datetime as _dt
+        try:
+            return None if self.generated_at is None else _dt.datetime.fromtimestamp(self.generated_at)
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    def quality_note(self) -> str:
+        """Çağıran bilgisinin güvenilirliği: 'eski' / düşük kapsam; sorun yoksa ''."""
+        parts = []
+        g = self.generated_datetime()
+        if self.stale and g is not None and self.folder_newest is not None:
+            parts.append(f"XUTILS {g:%Y-%m-%d} tarihli, block klasörü daha yeni ({self.folder_newest:%Y-%m-%d}): çağıran bilgisi eski")
+        if self.coverage is not None and self.coverage < MIN_COVERAGE:
+            parts.append(f"XUTILS klasördeki FC'lerin %{round(self.coverage * 100)} kadarını kapsıyor "
+                         f"({self.coverage_counts[0]}/{self.coverage_counts[1]})")
+        return "; ".join(parts)
 
     def fb_numbers(self) -> set[int]:
         """Bu sette görülen FB numaraları (BS block listesi + CT dad/son)."""
@@ -132,6 +168,10 @@ class XutilsSet:
                 "optypes": {str(k): v for k, v in sorted(self.optypes.items(), key=lambda kv: str(kv[0]))},
                 "block_folder": self.block_folder, "mapping": self.mapping,
                 "fb_jaccard": None if self.fb_jaccard is None else round(self.fb_jaccard, 3),
+                "generated_at": None if self.generated_at is None else round(self.generated_at, 3),   # manifest .3f ile aynı
+                "coverage": None if self.coverage is None else round(self.coverage, 3),
+                "coverage_counts": list(self.coverage_counts), "stale": self.stale,
+                "quality_note": self.quality_note(),
                 "confidence": CONFIDENCE}
 
 
@@ -167,7 +207,8 @@ def find_xutils_dirs(src, project_dirs: list[str] | None = None) -> dict[str, di
         if _RE_LINK.match(name):
             s["links"].append(e.rel)
         elif _RE_CT.match(name):
-            s["ct"] = s["ct"] if s["ct"] and s["ct"] < e.rel else e.rel
+            if not (s["ct"] and s["ct"] < e.rel):
+                s["ct"], s["ct_mtime"] = e.rel, e.mtime
         elif _RE_BS.match(name):
             s["bs"] = s["bs"] if s["bs"] and s["bs"] < e.rel else e.rel
         elif _RE_XR.match(name):
@@ -194,7 +235,7 @@ def _overview_names(src, rel: str | None, cache: dict) -> dict[int, str]:
 def read_xutils_set(src, d: str, info: dict, progress=None, _cache: dict | None = None) -> XutilsSet:
     """Bir XUTILS setini okur (CT + BS + link tabloları, streaming). Okunamayan dosya `unknown`a yazılır."""
     xs = XutilsSet(dir=d, project=info["project"], set_no=_int(d.rsplit("/", 1)[-1]), ct=info["ct"], bs=info["bs"],
-                   xr=info.get("xr"), xr_size=info.get("xr_size"))
+                   xr=info.get("xr"), xr_size=info.get("xr_size"), generated_at=info.get("ct_mtime") or None)
     for rel in info.get("links", []):
         try:
             rows = list(_iter(src, rel))
@@ -337,6 +378,40 @@ def map_sets_to_folders(sets: list[XutilsSet], block_folders: list, blockmap=Non
     return out
 
 
+def compute_coverage(xs: XutilsSet, folder_fcs) -> None:
+    """xs.coverage = |XUTILS FC ∩ klasör FC| / |klasör FC| (klasör FC listesi boşsa None)."""
+    folder = set(folder_fcs)
+    if not folder:
+        xs.coverage, xs.coverage_counts = None, ()
+        return
+    common = len(xs.fc_numbers() & folder)
+    xs.coverage, xs.coverage_counts = common / len(folder), (common, len(folder))
+
+
+def mark_freshness(xs: XutilsSet, folder_newest) -> None:
+    """folder_newest (datetime, `BlockFolder.newest_block_ts`) CT tarihinden yeniyse xs.stale = True ('eski' bayrağı)."""
+    xs.folder_newest = folder_newest
+    g = xs.generated_datetime()
+    if g is None or folder_newest is None:
+        xs.stale = None
+        return
+    xs.stale = (folder_newest - g).total_seconds() > STALE_TOLERANCE_DAYS * 86400
+
+
+def folder_fc_numbers(bfr) -> set[int]:
+    """BlockFolderResult'tan klasördeki FC numaraları (ana kayıtlardaki MC5LEN anahtarları 'FC18'; yoksa block_keys)."""
+    out = {int(k[2:]) for k in (getattr(bfr, "code_len", None) or {}) if k.startswith("FC") and k[2:].isdigit()}
+    if not out:
+        out = {n for t, n in (getattr(bfr, "block_keys", None) or []) if str(t).upper().endswith("FC") or t == "00005"}
+    return out
+
+
+def annotate(xs: XutilsSet, bfr) -> None:
+    """Eşlenen block klasörüne göre coverage + (bfr.newest_block_ts varsa) 'eski' bayrağı."""
+    compute_coverage(xs, folder_fc_numbers(bfr))
+    mark_freshness(xs, getattr(bfr, "newest_block_ts", None))
+
+
 def _hex_id(path: str) -> int | None:
     try:
         return int(path.rsplit("/", 1)[-1], 16)
@@ -346,6 +421,7 @@ def _hex_id(path: str) -> int | None:
 
 def attach(bfr, xs: XutilsSet) -> None:
     """BlockFolderResult'a çağıran listelerini yazar (callers: FB son'ları, fc_callers: FC son'ları)."""
+    annotate(xs, bfr)
     bfr.callers = call_tree(xs, "FB")
     bfr.fc_callers = call_tree(xs, "FC")
     bfr.callers_source = f"{xs.ct} · eşleme: {xs.mapping}"

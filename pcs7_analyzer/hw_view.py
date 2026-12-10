@@ -249,6 +249,12 @@ def load_released(target: str = "V10.0SP2"):
     return None
 
 
+NO_FW_STATUS = "Released listesinde (HW Config bu modül için FW tutmaz)"
+# HW ağacında katalog bölümünde FW_VERSION olmayan MLFB'ler (HwNode.fw_src == 'not_in_config'; ör. IM 153-2).
+# tree_items doldurur; FW'siz satırın nedeni 'okunamadı' değil 'HW Config'te yok' olarak yazılır.
+NO_FW_IN_CONFIG: set = set()
+
+
 def v10_status(kind: str, mlfb: str, fw: str, released) -> str:
     """'V10.0 SP2' sütunu. Listede olmayan asla 'uyumlu' denmez."""
     from .released_modules import MatchStatus
@@ -266,6 +272,8 @@ def v10_status(kind: str, mlfb: str, fw: str, released) -> str:
     if r.status is MatchStatus.LISTED_FW_DIFFERS:
         return "FW güncellemesi gerekli (listede: " + ", ".join(sorted({e.fw for e in r.entries if e.fw})) + ")"
     if not fw and all(e.fw for e in r.entries):
+        if mlfb in NO_FW_IN_CONFIG:
+            return NO_FW_STATUS
         return "Released listesinde (FW okunamadı)"
     return "Released listesinde"
 
@@ -274,6 +282,7 @@ def tree_items(nodes: list) -> dict:
     """HW ağacı düğümleri -> {station: Counter{(tür, mlfb, model, fw): adet}}. submodule / interface düğümleri yazılmaz."""
     out: dict[str, Counter] = {}
     seen_dev: set = set()
+    NO_FW_IN_CONFIG.update(n.mlfb for n in nodes if n.mlfb and getattr(n, "fw_src", "") == "not_in_config")
     head_mlfb = {(n.station, n.subsys, n.dp_system, n.slave): n.mlfb for n in nodes
                  if n.role == "head" and n.subsys in ("DP", "PN") and n.mlfb}
     partners = _partner_slaves(nodes)
@@ -369,9 +378,12 @@ def station_summary(rows: list[list]) -> dict:
     by: dict[str, dict] = {}
     for r in rows:
         s = r[6]
-        d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0, "oku_m": Counter()})
+        d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0, "oku_m": Counter(), "cfg_m": Counter()})
         n = r[5] if isinstance(r[5], int) else 1
-        if s.startswith("Kontrol edilmedi"):
+        if "HW Config bu modül için FW tutmaz" in s:
+            d["ok"] += n
+            d["cfg_m"][re.sub(r"\s*-\s+", " ", str(r[3] or r[2])).strip()] += n
+        elif s.startswith("Kontrol edilmedi"):
             d["nc"] += n
         elif s.startswith("FW güncellemesi"):
             d["fw"] += n
@@ -392,8 +404,13 @@ def station_summary(rows: list[list]) -> dict:
         if d["oku"]:
             mods = ", ".join(f"{m} ×{k}" for m, k in d["oku_m"].most_common(3))
             parts.append(f"{mods}: tip listede var, FW backup'tan okunamadı (HW Config'te bak)")
-        out[st] = "; ".join(parts) or ("Kontrol edilmedi (Released listesi yok)" if d["nc"] and not d["ok"]
-                                       else "Tüm modüller listede")
+        base = ("Kontrol edilmedi (Released listesi yok)" if d["nc"] and not d["ok"] else "Tüm modüller listede")
+        if d["cfg_m"]:
+            mods = ", ".join(f"{m} ×{k}" for m, k in d["cfg_m"].most_common(3))
+            parts.append(f"{mods}: tip listede var, HW Config FW tutmaz (firmware online kontrol edilmeli)")
+            if len(parts) == 1:
+                parts.insert(0, base)
+        out[st] = "; ".join(parts) or base
     return out
 
 

@@ -46,7 +46,7 @@ class HwNode:
     mlfb: str
     mlfb_src: str                # catalog | catalog+ct | cexttype | ''
     fw: str
-    fw_src: str                  # catalog | ''
+    fw_src: str                  # catalog | not_in_config (katalogda FW_VERSION yok: HW Config FW tutmaz) | ''
     gsd: str
     confidence: str              # high | low
     source: str
@@ -334,6 +334,8 @@ def _build_project(src, prefix, dirs, index, codes, station_types, station_names
                 family = family or cand["mlfb"]
             fw = _fw_text(cand["fw"])
             fw_src = "catalog" if fw else ""
+            if mlfb and not (cand["fw"] or "").strip() and not confirm:
+                fw_src = "not_in_config"       # katalog bölümünde FW_VERSION yok (ör. IM 153-2): HW Config bu modül için FW tutmaz
         gsd = ""
         gsd_cont = False
         cext = _s(o.get("CEXTTYPE"))
