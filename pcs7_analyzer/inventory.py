@@ -1414,17 +1414,22 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                                 "projesi): kurulu PCS 7 sürümünü ES'te (SIMATIC Manager > Help > About) teyit edin", wincc_src)
     # PCS 7 sürümü (analyze._versions ile aynı öncelik): AS library author'ı (APL, yoksa Basis) > STEP 7 > WinCC.
     # WinCC Update Collection / ayrı yükseltme WinCC sürümünü PCS 7'den farklı gösterebilir.
-    from .analyze import author_version_confirmed
+    from .analyze import author_version, author_version_confirmed
     lib_fam: dict = {"APL": Counter(), "Basis Library": Counter()}
+    lib_all: dict = {"APL": Counter(), "Basis Library": Counter()}
     for info, bf in inv.block_data:
-        if info.project in stale:
-            continue
+        if info.project in stale or getattr(info, "is_library", False):
+            continue                     # library projesi proje sürümünü göstermez (analyze._versions ile aynı)
         for lib, cnt in library_summary(bf).items():
             if lib in lib_fam:
                 for author, n in cnt.items():
+                    lib_all[lib][author_version(author) or author] += n
                     v = author_version_confirmed(author)
                     if v:
                         lib_fam[lib][v] += n
+    # analyze._versions ile aynı: en çok block teyitsiz V10 kodundaysa eski sürümden kalan birkaç block sürümü belirlemez
+    from .analyze import _top_confirmed
+    lib_fam = {lib: (c if _top_confirmed(lib_all[lib], c) else Counter()) for lib, c in lib_fam.items()}
     lib_pick = next(((lib, c.most_common(1)[0][0]) for lib, c in lib_fam.items() if c), None)
     s7_fams = [re.search(r"PCS 7 (V[\d.]+) ailesi", k).group(1) for k in s7 if "ailesi" in k]
     wincc_fams = {f for f, _ in fams} | {f for b in builds for f in [wincc_family(b)[1]] if f and not b.endswith(".00.00")}

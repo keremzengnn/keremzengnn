@@ -1740,6 +1740,8 @@ def _versions(an: Analysis) -> None:
             cands.append((fam, "WinCC", ok))
     libs = Counter()
     apl_fams, basis_fams = Counter(), Counter()
+    lib_all: dict = {"APL": Counter(), "Basis Library": Counter()}   # sürüm -> block (teyitsiz V10 kodu dahil), library projesi hariç
+    as_ids = {id(b) for b in an.block_folders if not getattr(getattr(b, "info", None), "is_library", False)}
     for bfr in an.block_folders:
         for lib in ("APL", "Basis Library", "S7 F Systems Failsafe Blocks"):
             for a, n in bfr.libraries.get(lib, {}).items():
@@ -1747,10 +1749,18 @@ def _versions(an: Analysis) -> None:
                 # 3 haneli author (AdvLb100 / DRIVR100) PCS 7 sürümü değil: ham kod, 'author kodu' biçiminde
                 label = av if not av or author_version_confirmed(a) else f"{a} ({lib} {av} author kodu)"
                 libs[(lib, label or a, bfr.as_label)] += n
+                if id(bfr) not in as_ids:
+                    continue                    # library projesi (.s7l / master data) proje sürümünü göstermez
+                if lib in lib_all:
+                    lib_all[lib][av or a] += n
                 if lib == "APL" and author_version_confirmed(a):
                     apl_fams[author_version_confirmed(a)] += n
                 elif lib == "Basis Library" and author_version_confirmed(a):
                     basis_fams[author_version_confirmed(a)] += n
+    # Sürüm adayı yalnız library'de en çok block'u olan sürüm teyitliyse: en çok block teyitsiz V10 kodundaysa
+    # (DRIVR100 ×18 yanında DRIVER71 ×2) eski sürümden kalmış birkaç block projenin sürümünü göstermez.
+    apl_fams = apl_fams if _top_confirmed(lib_all["APL"], apl_fams) else Counter()
+    basis_fams = basis_fams if _top_confirmed(lib_all["Basis Library"], basis_fams) else Counter()
     per_lib = defaultdict(lambda: defaultdict(list))
     for (lib, v, asl), n in libs.items():
         per_lib[lib][v].append(asl)
@@ -1793,6 +1803,14 @@ def _versions(an: Analysis) -> None:
                                  "işaretleriyle (" + ", ".join(sorted(fams)) + ") çelişiyor; export esas alındı.")
         an.pcs7_family, an.pcs7_family_confidence = sw_fam[0], Confidence.HIGH.value
         an.pcs7_family_source = "Installed Software"
+
+
+def _top_confirmed(all_versions: Counter, confirmed: Counter) -> bool:
+    """Library'de en çok block'u olan sürüm (teyitsiz kodlar dahil) teyitli bir sürüm mü (eşitlikte teyitli olan öne)."""
+    if not confirmed or not all_versions:
+        return False
+    top = max(all_versions.values())
+    return any(confirmed.get(v) == top for v, n in all_versions.items() if n == top)
 
 
 def _installed_versions(an: Analysis) -> tuple[str, str] | None:

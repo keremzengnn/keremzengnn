@@ -44,3 +44,11 @@ def test_version_head_names_real_source():
                   pcs7_family="V8.1", pcs7_family_source="WinCC")
     txt = _version_bullets(an)[0]
     assert "WinCC sürümünden" in txt and "AS library" not in txt
+
+
+def test_library_version_from_plurality_including_unconfirmed():
+    """Basis'te DRIVR100 ×18 (teyitsiz V10 kodu) + DRIVER71 ×2: proje sürümü V7.1 sayılmaz; karışık APL'de en çok olan seçilir."""
+    from collections import Counter
+    from pcs7_analyzer.analyze import _top_confirmed
+    assert not _top_confirmed(Counter({"V10.0": 18, "V7.1": 2}), Counter({"V7.1": 2}))
+    assert _top_confirmed(Counter({"V8.1": 3, "V8.0": 1, "V10.0": 1}), Counter({"V8.1": 3, "V8.0": 1}))
