@@ -142,8 +142,8 @@ def hw_released(c, an):
             by_cls.setdefault(hw_class(m.order)[1], []).append(m)
         keys = {hw_class(m.order)[0] for m in bad}
         parts = [f"{lab}: {_short([_line(m) for m in ms], 4)}" for lab, ms in sorted(by_cls.items(), key=lambda kv: cls_order.get(kv[0], 99))]
-        # Etki türe göre: AS'in kendi donanımı (CPU / CP / IM / I/O) Yüksek; yalnız saha arayüzü / ağ bileşeni Orta
-        sev = None if keys & AS_SIDE_CLASSES else Severity.MEDIUM
+        # Etki türe göre: AS'in kendi donanımı (CPU / CP / IM / I/O) Yüksek; yalnız saha arayüzü / ağ bileşeni Düşük
+        sev = None if keys & AS_SIDE_CLASSES else Severity.LOW
         out.append(_f(c, f"{len(bad)} MLFB/FW Released Modules listesinde bulunamadı. " + "; ".join(parts) + ".",
                       [an.released_list], severity=sev))
     return out
@@ -377,16 +377,13 @@ def blk_know_how(c, an):
         changed = sorted({f"{p} -> {n}" for p, subs in calls.items() for n in subs if n.upper() in iface})
         if changed:
             out.append(_f(c, f"{b.as_label}: Know-how protected block'lar V10.0 SP2'de interface'i değişen library block'larını çağırıyor "
-                             f"({_short(changed, 6)}); üreticiden V10.0 SP2 uyumlu sürüm iste, içerikleri incelenemez.",
+                             f"({_short(changed, 6)}); korumalı block'ların içeriği incelenemez.",
                           [b.info.dbf], scope=b.as_label))
             continue
         if not calls or not changes:           # çağrılar okunamadı: eski genel metin
-            out.append(_f(c, f"{b.as_label}: Know-how protected block'lar ({_short(b.protected, 8)}) upgrade'i tek başına engellemez; "
-                          "içerikleri incelenemez. Değişen library block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste "
-                          "(şifreli Siemens library block'ları normaldir, listelenmedi).", [b.info.dbf],
-                          Confidence.LOW, scope=b.as_label,
-                          confirm=f"Know-how protected block'lar ({_short(b.protected, 4)}) upgrade'i tek başına engellemez; "
-                                  "içerikleri incelenemez. Değişen library block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste."))
+            out.append(_f(c, f"{b.as_label}: Know-how protected block'lar var ({_short(b.protected, 8)}); upgrade'i tek başına "
+                          "engellemez, içerikleri incelenemez (şifreli Siemens library block'ları normaldir, listelenmedi).",
+                          [b.info.dbf], scope=b.as_label))
             continue
         no_ref = not b.fc_callers or getattr(b, "callers_stale", False)       # FC çağrıları için güncel referans verisi yok
         txt = (f"{b.as_label}: Know-how protected block'lar ({_short(b.protected, 8)}) upgrade'i tek başına engellemez; korumalı "
@@ -463,7 +460,8 @@ def comm_id_conflict(c, an):
     for label, parts in sorted(_comm_group(an, {ST_OTHER_PARTNER}).items()):
         for partner, rows in sorted(parts.items()):
             dbs = sorted({_comm_row_txt(m) for m in rows})
-            out.append(_f(c, f"{label}: {_short(dbs, 4)}: ID NetPro'da {partner} bağlantısına ait; AS-AS bağlantı ID'si kontrol edilmeli.",
+            out.append(_f(c, f"{label}: {_short(dbs, 4)}: ID NetPro'da {partner} bağlantısına ait: block bu ID ile {partner}'a haberleşiyor; "
+                             "karşı taraf AS olmalıysa ID'yi AS-AS bağlantısının Local ID'siyle değiştir.",
                           _comm_src(an, label), scope=label))
     return out
 
@@ -1910,7 +1908,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "BLK_SYMBOL_MISMATCH": ("Symbol table ile block klasörünü SIMATIC Manager'da karşılaştır.", "Siemens"),
     "PROJ_MIN_VERSION": ("Projenin PCS 7 sürümünü teyit et; V7.1 SP4 öncesiyse belgelenmiş geçiş yolu için Siemens desteğine danış.", "Siemens"),
     "BLK_FC_SIZE": ("Büyük runtime group'ları dry-run öncesi böl; compile sonucunu kontrol et.", "Siemens"),
-    "BLK_KNOW_HOW": ("Know-how protected block'lar değişen library block'larını çağırıyorsa üreticiden V10.0 SP2 uyumlu sürüm iste.", "Müşteri"),
+    "BLK_KNOW_HOW": ("Know-how protected block'lar iş planında not edilsin; içerikleri incelenemez.", "Siemens"),
     "COMM_STD": ("Bağlantı parametrelerini (ID, R_ID, IP, port) ve NetPro'yu kontrol et; karşı tarafı teyit et.", "Siemens + Müşteri"),
     "COMM_ID_CONFLICT": ("Block'un ID parametresini NetPro'daki AS-AS bağlantısının Local ID'siyle karşılaştır; yanlışsa düzelt, dry-run'da haberleşmeyi test et.", "Siemens"),
     "COMM_PEER_MISMATCH": ("NetPro bağlantısı ile her iki AS'teki block ID / R_ID'lerini karşılaştır; eksik veya yanlış tarafı düzelt.", "Siemens"),

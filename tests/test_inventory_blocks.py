@@ -149,9 +149,9 @@ def test_special_category(name, author, protected, symbol, cat):
     assert I.special_category(_b(name, author), protected, symbol) == cat
 
 
-def test_unknown_authors_one_line_in_note(inv):
+def test_unknown_authors_listed_in_sheet_not_in_confirm(inv):
+    """Tanınmayan author'lar 'Blok detayı'nda yazılı; teyit maddesi değil (kullanıcı kararı, 2026-12-10)."""
     unk = {r[3] for r in inv.sheet("Blok detayı").rows if r[2] == "Tanınmayan author"}
-    items = [c for c in inv.confirm if c.topic == "Block author'ları"]
-    assert unk and len(items) == 1 and all(a in items[0].action for a in unk)      # tek madde, notta yok
+    assert unk and not [c for c in inv.confirm if c.topic == "Block author'ları"]
     assert "Tanınmayan author'lar" not in inv.sheet("Bloklar").note
     assert "Tanınmayan author'lar" not in inv.sheet("Blok detayı").note

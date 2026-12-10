@@ -24,7 +24,7 @@ def test_compute_counts(an):
     n = len(an.as_folders)
     assert q["folders_total"] + q["folders_empty"] + q["folders_ob_only"] == n and q["folders_sure"] <= q["folders_total"]
     from pcs7_analyzer.report import confirm_items      # raporun teyit bölümüyle aynı sayı (report_ir stats.confirm_count)
-    assert q["confirm"] == len(confirm_items(an)) >= len(confirm.collect(an))
+    assert q["confirm"] == len(confirm_items(an)) <= len(confirm.collect(an))      # birleştirme maddeleri azaltır, artırmaz
     assert q["warnings"] == len(an.warnings)
 
 

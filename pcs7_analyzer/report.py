@@ -268,11 +268,7 @@ def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
     """Rapor katmanında ana tablodan çıkarılan, doğrulanmamış bilgiler (tanınmayan author, belirsiz eşleme, çağıranlar …)."""
     out: list[ConfirmItem] = []
     auth_by_as = {b.as_label: b.unknown_authors for b in an.as_folders if b.unknown_authors}
-    if auth_by_as:                       # AS başına ayrı madde yerine tek madde (author'lar tekil, AS'ler listelenir)
-        authors = sorted({a for v in auth_by_as.values() for a in v})
-        out.append(ConfirmItem("Block author'ları",
-                               f"Author kodlarının ({_fmt_list(authors, 8)}) integratör mi Siemens add-on mu olduğunu müşteriden "
-                               f"doğrula. AS: {_fmt_list(sorted(auth_by_as, key=_natkey), 12)}.", "ombstx"))
+    # Tanınmayan author'lar teyit maddesi değil: Opsiyon tablosunda ve block listelerinde yazılı (kullanıcı kararı, 2026-12-10)
     for b in an.block_folders:
         for c in b.custom_blocks:
             txt = callers_basis_text(b, c)
@@ -349,8 +345,7 @@ def _user_text(s: str) -> str:
 
 
 _MERGED = (("Know-how protection", "Know-how protection",
-            "Korumalı block'ların FC çağrılarını SIMATIC Manager'da Cross-reference ile kontrol et; değişen library "
-            "block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste."),
+            "Korumalı block'ların FC çağrılarını SIMATIC Manager'da Cross-reference ile kontrol et."),
            ("AS-AS haberleşme", "AS-AS haberleşme",
             "AS-AS haberleşme block'larının karşı tarafını (AS / multiproject / 3rd party) NetPro'dan kontrol et."))
 
@@ -679,7 +674,7 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
         has_integ = any(c.category == CAT_CUSTOM for b in an.as_folders if b.as_label in scoped for c in b.custom_blocks)
         what = "integratör block'ları" if has_integ else "tanınmayan author'lu block'lar"     # integratör author'u yoksa "integratör" denmez
         rows.append(["Custom block'lar", STATUS_ATTN, f"{who} {what} var"
-                     + ("" if has_integ else " (sahibi teyit listesinde)") + ". Kullanıldıkları CFC'ler kontrol edilmeli."])
+                     + ". Kullanıldıkları CFC'ler kontrol edilmeli."])
     pairs = [d for d in an.os_diffs if d.kind == "os_pair"]
     if pairs or an.export_diffs:
         names = sorted({f"{d.a_label}/{d.b_label}" for d in pairs} | {f"{d.a}/{d.b}" for d in an.export_diffs})
@@ -1333,7 +1328,7 @@ def required_setup_rows(an: Analysis, full: bool = True) -> list[list[str]]:
         rows.append([name, _setup_version(an, r), need if full else _wcap(need, 14)])
     if unknown:
         rows.append([f"Tanınmayan author'lar: {_fmt_list(sorted(unknown), 6)}", "-",
-                     "Ayrı kalem yok; author'ların sahibini müşteriye sor"])
+                     "Ayrı kalem yok"])
     return rows
 
 

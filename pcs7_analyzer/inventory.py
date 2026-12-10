@@ -787,9 +787,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         inv.add_confirm("Block klasörü ↔ AS", f"{len(no_as)} block klasörünün (proje: {_short_list(sorted(set(no_as)), 8)}) "
                         "AS bağlantısı bulunamadı: HW Config export'u (.cfg) alın veya klasör ↔ AS eşlemesini proje "
                         "sahibinden isteyin", "Block klasörleri")
-    if unknown_auth:
-        inv.add_confirm("Block author'ları", f"Tanınmayan author kodları ({', '.join(sorted(unknown_auth))}): Siemens "
-                        "library mi integratör kodu mu, proje sahibinden teyit alın", "Bloklar")
+    # Tanınmayan author'lar teyit maddesi değil ('Bloklar' sayfasında yazılı; kullanıcı kararı, 2026-12-10)
     try:
         _caller_column(src, d, bm, inv, spans, log)
     except Exception as e:  # noqa: BLE001 - çağıran bilgisi opsiyonel; envanter devam eder
