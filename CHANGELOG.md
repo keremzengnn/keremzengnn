@@ -3,7 +3,7 @@
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 Sürüm tek kaynağı `pcs7_analyzer/__init__.py` (`__version__`).
 
-## [Yayınlanmadı]
+## [1.1.0] - 2026-12-10
 
 ### Eklendi
 - OS proje veritabanı (.mdf) sayıları: WinCC tag, alarm, text library dili, bağlantı, User Administrator kaydı (silinmiş kayıtlar hariç).
