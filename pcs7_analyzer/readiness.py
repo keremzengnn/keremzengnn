@@ -145,7 +145,13 @@ def is_h_cpu(mlfb: str, name: str = "") -> bool:
 def is_h_station(s) -> bool:
     """H-system station: H-Sync modülü var veya CPU'su H CPU (`is_h_cpu`). Rapor, readiness, checks, roadmap ve
     envanter H sayımının TEK kaynağı (aynı rapor içinde farklı H sayısı çıkmasın)."""
-    return bool(getattr(s, "h_sync", 0)) or any(is_h_cpu(o, n) for o, _, n in getattr(s, "cpus", []) or [])
+    if getattr(s, "h_sync", 0):
+        return True
+    # HW Config station tipi biliniyorsa esas: 'S7-400' (H değil) station'daki 410-5H tek CPU olarak çalışır
+    st = ((getattr(s, "station_text", "") or "").split() or [""])[0].upper()
+    if st in ("S7-400", "S7-300"):
+        return False
+    return any(is_h_cpu(o, n) for o, _, n in getattr(s, "cpus", []) or [])
 
 
 def _ex(items, n=2) -> str:

@@ -3,6 +3,18 @@
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 Sürüm tek kaynağı `pcs7_analyzer/__init__.py` (`__version__`).
 
+## [Yayınlanmadı]
+
+### Eklendi
+- OS proje veritabanı (.mdf) sayıları: WinCC tag, alarm, text library dili, bağlantı, User Administrator kaydı (silinmiş kayıtlar hariç).
+- Paket sınırı ana OS .mdf için 512 MB.
+
+### Düzeltildi
+- ET 200S / ET 200pro CPU'ları CPU sayılıyor; H station tespiti HW Config station tipini esas alıyor (tek CPU 410-5H H sayılmıyor).
+- Block klasörü kontrolleri yalnız kendi station'ının CPU'suna bakıyor; PC station S7 programı AS sayılmıyor.
+- Library'den sürüm tespiti eski sürümden kalan birkaç block'tan etkilenmiyor; sürüm satırı gerçek kaynağı yazıyor.
+- Envanterde .s7h donanım satırları station adıyla, tekrar sayım yok; NetPro partner metni.
+
 ## [1.0.0] - 2026-11-16
 
 ### Eklendi

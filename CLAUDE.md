@@ -235,6 +235,20 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
 - `fark` alt komutu (`outdiff.py`): iki çıktı klasörü / zip'i -> `cikti_farki.md/.json` (Mevcut durum, Station, OS, Block klasörü,
   Bulgu, Teklif, QA). Analizde `--compare-to <önceki çıktı>` revizyon.md'ye ek olarak cikti_farki.md de yazar.
 
+## Gerçek proje turu (2026-12-10: dört paket, genel kurallar)
+- OS `.mdf` sayımı (`wincc_mdf.COUNT_TABLES`, üç projede teyitli tablo adları): `MCPTVARIABLEDESC` tag, `MSMsgs` alarm,
+  `TXTLanguages` dil, `MCPTCONNECTION` bağlantı, `PW_USER` User Administrator (kullanıcı + grup). Yalnız canlı kayıt
+  (`TableInfo.live`; ghost / silinmiş sayılmaz: client'ta slot 4800, canlı 188). Rapor "WinCC veritabanı" bölümü. RT.mdf okunmaz.
+- CPU kalıbı tek yerde `hw_view._CPU`: S7-400 / S7-300 + ET 200S/pro CPU (IM151-7/8, IM154-8).
+- H station (`readiness.is_h_station`): H-Sync varsa H; HW Config station tipi biliniyorsa esas ('S7-400' station'daki
+  410-5H tek CPU, kullanıcı teyitli); tip yoksa CPU MLFB kuralı.
+- Klasör kontrolleri (`checks._folder_stations`) yalnız kendi station'ının CPU'suna bakar (aynı projede birden çok AS).
+- PC station'ın S7 programı AS değil (`Analysis.as_folders`).
+- Library'den sürüm: en çok block'u olan sürüm (teyitsiz V10 kodu dahil sayılır) teyitliyse aday; library projeleri hariç
+  (`analyze._top_confirmed`, envanter aynı). V10 kodlu block + sürüm V10 değil -> açık konu. Sürüm başlığı gerçek kaynağı yazar
+  (`pcs7_family_source`). İki projede WinCC 7.3 yanında AdvLb100 / DRIVR100 görüldü: "3 hane = V10.0" hâlâ teyitsiz.
+- Envanter `.s7h` satırı station adıyla (`blockmap.s7h_station_name`); ağaçtan okunan station tekrar sayılmaz.
+
 ## Readiness / güven / diagnostics
 - `readiness.py`: `backup_coverage` (ne var / ne yok + analize etkisi; Var / Kısmen / Yok / VERİ YOK), `quote_inputs`
   (teklif girdileri, süre/fiyat yok), `findings_rows` (güven: high -> KANIT, low -> ÇIKARIM; ÇIKARIM sarı). HTML/MD full

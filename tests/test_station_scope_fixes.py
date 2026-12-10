@@ -52,3 +52,13 @@ def test_library_version_from_plurality_including_unconfirmed():
     from pcs7_analyzer.analyze import _top_confirmed
     assert not _top_confirmed(Counter({"V10.0": 18, "V7.1": 2}), Counter({"V7.1": 2}))
     assert _top_confirmed(Counter({"V8.1": 3, "V8.0": 1, "V10.0": 1}), Counter({"V8.1": 3, "V8.0": 1}))
+
+
+def test_h_station_uses_station_type_when_known():
+    """410-5H tek CPU olarak da kullanılır: station tipi 'S7-400' ve H-Sync yoksa H sayılmaz; tip bilinmiyorsa CPU kuralı."""
+    from pcs7_analyzer.readiness import is_h_station
+    cpu = [("6ES7 410-5HX08-0AB0", "V8.2", "")]
+    assert not is_h_station(NS(h_sync=0, station_text="S7-400", cpus=cpu))
+    assert is_h_station(NS(h_sync=0, station_text="S7-400H UR2-H", cpus=cpu))
+    assert is_h_station(NS(h_sync=0, station_text="", cpus=cpu))
+    assert is_h_station(NS(h_sync=2, station_text="S7-400", cpus=cpu))

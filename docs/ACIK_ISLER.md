@@ -19,6 +19,12 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 | Ekip anketi | KISMİ (Drive ES, plant hierarchy, safety OB yok) | sentetik |
 | PO | TAMAM, 2. teyit bekliyor | gerçek (2 proje) |
 
+## Gerçek proje turu (2026-12-10)
+- Dört paket analiz edildi, QA geçti; düzeltmeler genel (CLAUDE.md "Gerçek proje turu (2026-12-10)"). OS `.mdf` sayımları
+  rapora bağlandı (`COUNT_TABLES` dolu; archive tag hâlâ Info.LicCount'tan).
+- Açık: AdvLb100 / DRIVR100 kodlarının hangi library sürümü olduğu (iki V8.1 projesinde görüldü) · tag iç / dış ayrımı ·
+  PW_USER kullanıcı / grup ayrımı · `--collect` exe komut satırından sessiz döner (pencereli exe), pencerede "Paketle" önerildi.
+
 ## Senden bekleyen (kullanıcı)
 - **Yeni sürümle gerçek proje turu:** rapor/envanter/teklif + `yapi_tanisi.txt` → `.mdf` kullanıcı tablo adları (tag/alarm/archive/dil sayımı için `wincc_mdf.COUNT_TABLES`), ikili script (.bac/.pas) format probu, QA sonucu.
 - **İster formu denemesi:** boş form (`isterler-formu`) ile bir projenin isterlerini doldurup teklif taslağını üretmek; geri bildirim.
