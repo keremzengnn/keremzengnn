@@ -83,12 +83,13 @@ def write_inventory_summary(inv, out_dir: Path) -> Path | None:
             pass
         fa = getattr(inv, "folder_as", {}) or {}
         quality = _inventory_quality(inv, fa)
+        view = inv.confirm_view() if hasattr(inv, "confirm_view") else list(getattr(inv, "confirm", []) or [])   # birleşik liste
         data = {"source": _leaf(getattr(inv, "source", "")), "created": str(getattr(inv, "created", "")),
                 "quality": quality,
                 "n_files": getattr(d, "n_files", None), "total_bytes": getattr(d, "total_bytes", None),
                 "current_state": rows, "warnings": len(getattr(inv, "warnings", []) or []),
-                "confirm_count": len(getattr(inv, "confirm", []) or []),
-                "confirm_topics": [str(getattr(c, "topic", "")) for c in (getattr(inv, "confirm", []) or [])]}
+                "confirm_count": len(view),
+                "confirm_topics": [str(getattr(c, "topic", "")) for c in view]}
         p = Path(out_dir) / INV_SUMMARY
         p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         return p
@@ -131,7 +132,7 @@ def _inventory_quality(inv, fa: dict) -> dict:
             "folders_empty": sum(1 for i in (getattr(getattr(inv, "discovery", None), "block_folders", []) or [])
                                  if i.is_empty and not i.is_library) + len(data) - len(filled),
             "folders_ob_only": int(getattr(inv, "ob_only_n", 0) or 0) + len(filled) - len(counted),
-            "confirm": len(getattr(inv, "confirm", []) or []),
+            "confirm": len(inv.confirm_view() if hasattr(inv, "confirm_view") else (getattr(inv, "confirm", []) or [])),
             "warnings": len(getattr(inv, "warnings", []) or [])}
 
 
@@ -346,7 +347,9 @@ def produced_files(out_dir: Path) -> list[tuple[str, str, str]]:
 def next_steps(files: set[str], n_confirm: int = 0) -> list[str]:
     s = []
     if n_confirm and "envanter.html" in files:
-        s.append(f"{HEADING} ({n_confirm}): <a href=\"envanter.html#teyit\">envanter.html</a> son bölümü.")
+        rep = "<a href=\"rapor.html\">rapor.html</a> ve " if "rapor.html" in files else ""      # maddelerin çoğu çalışma raporunda
+        s.append(f"{HEADING} ({n_confirm}): {rep}<a href=\"envanter.html#teyit\">envanter.html</a> son bölümü; "
+                 "Müşteri / Siemens / Ekip diye gruplu.")
     elif n_confirm and "rapor.html" in files:
         s.append(f"{HEADING} ({n_confirm}): <a href=\"rapor.html\">rapor.html</a>.")
     if "envanter.html" in files:

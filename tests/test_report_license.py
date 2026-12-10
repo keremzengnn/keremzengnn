@@ -221,8 +221,12 @@ def test_license_section_has_no_forbidden_words(an):
 
 
 def test_missing_existing_is_in_confirm_section(an):
-    assert any(i.topic == "Mevcut lisanslar" for i in confirm_items(_with(an, "V8.1")))
-    assert not any(i.topic == "Mevcut lisanslar" for i in confirm_items(_with(an, "V8.1", ManualInputs(existing_licenses={"es": 1}))))
+    from pcs7_analyzer.report import _extra_confirm
+    # ham madde: 'Mevcut lisanslar'; kullanıcı listesinde 'Kurulu yazılım ve lisans bilgisi' maddesine birleşir (mevcut lisanslar dahil)
+    assert any(i.topic == "Mevcut lisanslar" for i in _extra_confirm(_with(an, "V8.1")))
+    assert not any(i.topic == "Mevcut lisanslar" for i in _extra_confirm(_with(an, "V8.1", ManualInputs(existing_licenses={"es": 1}))))
+    merged = [i for i in confirm_items(_with(an, "V8.1")) if i.key == "sw_license"]
+    assert len(merged) == 1 and "mevcut lisanslar" in merged[0].action and merged[0].owner == "Müşteri"
 
 
 # ---------------- V9.1 SP2 kuralı (Readme 4.4.1.3) ----------------

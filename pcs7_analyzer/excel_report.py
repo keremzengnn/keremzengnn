@@ -522,8 +522,9 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     # Teyit_Edilecekler: EN SONDA; doğrulanamayan her şey aksiyon cümlesi olarak. Boşsa yazılmaz.
     items = confirm_items(an)
     if items:
-        rows = [["Konu", "Aksiyon", "Nerede"]] + [[Cell(i.topic, "wrap"), Cell(i.action, "wrap"), Cell(_where_text(i.where), "wrap")] for i in items]
-        wb.add_sheet(confirm.SHEET_ANALYSIS, rows, header_rows={0}, filter_row=0, freeze=1, widths=[40, 98, 50])
+        rows = [["Sorumlu", "Konu", "Aksiyon", "Nerede"]] + [[i.owner or confirm.owner_of(i), Cell(i.topic, "wrap"), Cell(i.action, "wrap"),
+                                                           Cell(_where_text(i.where), "wrap")] for i in items]
+        wb.add_sheet(confirm.SHEET_ANALYSIS, rows, header_rows={0}, filter_row=0, freeze=1, widths=[12, 36, 98, 40])
     return wb
 
 

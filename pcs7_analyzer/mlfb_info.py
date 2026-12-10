@@ -38,6 +38,12 @@ def _released() -> dict[str, str]:
     return out
 
 
+def pretty(mlfb: str) -> str:
+    """Normalize MLFB -> okunur biçim ('6ES76555PX111XX0' -> '6ES7 655-5PX11-1XX0'); 16 karakter değilse olduğu gibi."""
+    n = norm(mlfb)
+    return f"{n[:4]} {n[4:7]}-{n[7:12]}-{n[12:]}" if len(n) == 16 else mlfb
+
+
 def near_released(mlfb: str) -> list[str]:
     """Released listesinde aynı ürünün başka MLFB varyantları (ilk iki grup aynı, son grup farklı: 6ES7655-5PX11-0XX0 ->
     6ES7655-5PX11-1XX0); yalnız Released açıklaması (ürün adı) aynı olan varyantlar. Birebir varsa / yoksa / adlar farklıysa boş."""
@@ -67,7 +73,10 @@ _FAMILY: list[tuple[str, object]] = [
     (r"^6ES71518", "IM 151-8 PN/DP CPU (ET 200S)"),
     (r"^6ES71548", "IM 154-8 PN/DP CPU (ET 200pro)"),
     (r"^6ES7960", "H-Sync modülü (FO, S7-400H)"),
-    (r"^6ES76555P", "CFU PA (Compact Field Unit PA)"),
+    (r"^6ES76555PX1", "CFU PA (Compact Field Unit PA)"),                # Released listesindeki adlar: 5PX11 PA, 5PX31 DIQ, 5PX41 CIO HART
+    (r"^6ES76555PX3", "CFU DIQ (Compact Field Unit DIQ)"),
+    (r"^6ES76555PX4", "CFU CIO HART (Compact Field Unit CIO HART)"),
+    (r"^6ES76555P", "CFU (Compact Field Unit)"),
     (r"^6GK5991", "SFP transceiver (SCALANCE)"),
     (r"^6GK52", "SCALANCE X (Industrial Ethernet switch)"),
     (r"^6ES7400", "Rack (S7-400 UR)"),
@@ -132,4 +141,28 @@ def label(mlfb: str) -> str:
     return f"{mlfb} ({d})" if d else mlfb
 
 
-__all__ = ["describe", "label", "norm", "SRC_LIST", "SRC_FAMILY"]
+# "Released Modules listesinde bulunamadı" kalemlerinin türü: etki türe göre değişir (AS'in kendi donanımı mı, saha cihazı
+# arayüzü mü, ağ bileşeni mi). (sıra, anahtar, etiket, regex normalize MLFB üzerinde); ilk eşleşen kazanır.
+HW_CLASSES = (
+    ("field", "Saha cihazı arayüzü", r"^6ES76555"),                       # CFU (PA / DIQ / CIO HART), Compact FF Link, AFD: AS CPU / I/O değil
+    ("cpu", "CPU", r"^6ES7(41\d|31[2-9]|1517|1518|1548)"),
+    ("cp", "CP (haberleşme)", r"^6GK7"),
+    ("net", "Ağ bileşeni", r"^6GK[15]"),
+    ("im", "IM / DP coupler / link", r"^6ES7(15\d|46\d|36\d)"),
+    ("acc", "Aksesuar", r"^6ES7960"),
+    ("io", "I/O ve yardımcı modül (SM / FM / PS / rack)", r"^6ES7"),
+)
+# AS'in kendi donanımı: listede yokluğu doğrudan değişim / teyit konusu (etki Yüksek). Diğer türler Orta / Düşük.
+AS_SIDE_CLASSES = frozenset({"cpu", "cp", "im", "io"})
+
+
+def hw_class(mlfb: str) -> tuple[str, str]:
+    """MLFB -> (anahtar, etiket): cpu / cp / im / io / field / net / acc; bilinmiyorsa ('other', 'Diğer')."""
+    n = norm(mlfb)
+    for key, lab, pat in HW_CLASSES:
+        if re.match(pat, n):
+            return key, lab
+    return "other", "Diğer"
+
+
+__all__ = ["describe", "label", "norm", "hw_class", "HW_CLASSES", "AS_SIDE_CLASSES", "SRC_LIST", "SRC_FAMILY"]

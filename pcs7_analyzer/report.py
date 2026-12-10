@@ -327,7 +327,7 @@ def confirm_items(an: Analysis) -> list[ConfirmItem]:
         if k not in seen:
             seen.add(k)
             out.append(it)
-    return out
+    return confirm.consolidate(out)         # konu bazında birleşik, aksiyon sahibine göre gruplu (Müşteri / Siemens / Ekip)
 
 
 # Araç içi ifadeler (kullanıcı çıktısında olmaz): parametre / dosya yolu / check ID
@@ -349,9 +349,8 @@ def _user_text(s: str) -> str:
 
 
 _MERGED = (("Know-how protection", "Know-how protection",
-            "Know-how protected block'lar upgrade'i tek başına engellemez; içerikleri incelenemez. Değişen library block'larını "
-            "çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste; korumalı block'ların FC çağrılarını SIMATIC Manager'da "
-            "Cross-reference ile kontrol et."),
+            "Korumalı block'ların FC çağrılarını SIMATIC Manager'da Cross-reference ile kontrol et; değişen library "
+            "block'larını çağırıyorlarsa üreticiden V10.0 SP2 uyumlu sürüm iste."),
            ("AS-AS haberleşme", "AS-AS haberleşme",
             "AS-AS haberleşme block'larının karşı tarafını (AS / multiproject / 3rd party) NetPro'dan kontrol et."))
 
@@ -422,10 +421,14 @@ def _confirm_section(an: Analysis, doc: list) -> None:
     if not items:
         return
     doc.append(Heading(1, confirm.HEADING))
-    lines = [_confirm_line(i) for i in items[:CONFIRM_HTML_MAX]]
-    if len(items) > CONFIRM_HTML_MAX:
-        lines.append(_more(len(items) - CONFIRM_HTML_MAX, confirm.SHEET_ANALYSIS, "madde"))
-    doc.append(Bullets(lines))
+    shown = items[:CONFIRM_HTML_MAX]
+    groups = confirm.group_by_owner(shown)
+    for n, (owner, grp) in enumerate(groups):
+        doc.append(Para(f"**{owner}**"))                 # aksiyon sahibine göre gruplu (Müşteri / Siemens / Ekip)
+        lines = [_confirm_line(i) for i in grp]
+        if n == len(groups) - 1 and len(items) > CONFIRM_HTML_MAX:
+            lines.append(_more(len(items) - CONFIRM_HTML_MAX, confirm.SHEET_ANALYSIS, "madde"))
+        doc.append(Bullets(lines))
 
 
 def group_findings(an: Analysis) -> list[tuple[str, list[Finding]]]:
@@ -1064,6 +1067,12 @@ def _compile_summary(an: Analysis) -> str:
     return "; ".join(f"{r[0]}: {r[1]}, SFC Visualization {r[3]}, Archive tags {r[4]}, {r[5]}" for r in rows)
 
 
+def _pc_station_backup_text(an: Analysis) -> str:
+    """PC station listesi manuel girilmediyse: backup'ta (NetPro / HW Config) PC station okunduysa 'eksik' yazılmaz."""
+    pcs = [p.name for p in (getattr(getattr(an, "netpro", None), "pc_stations", None) or [])]
+    return f"backup'ta (NetPro): {len(pcs)} PC station" if pcs else "eksik"
+
+
 def manual_items(an: Analysis) -> list[list[str]]:
     """[konu, durum/değer] — backup'tan okunamayan, kullanıcıdan istenen bilgiler (ek prompt bölüm 11)."""
     from . import licenses
@@ -1076,7 +1085,7 @@ def manual_items(an: Analysis) -> list[list[str]]:
         ["Archive tag", m.archive_tags or (licenses.clean_source(bk["archive_tags"]["text"]) if "archive_tags" in bk else "eksik")],
         ["Mevcut lisanslar (kalem, adet, sürüm)", _existing_summary(an)],
         ["Tesisteki lisans key'leri (ALM)", m.license_keys or (f"ALM export'u backup'ta ({len(alm)} kayıt)" if alm else "eksik")],
-        ["PC station listesi (wincproj karşılaştırması)", ", ".join(m.pc_stations) if m.pc_stations else "eksik"],
+        ["PC station listesi (wincproj karşılaştırması)", ", ".join(m.pc_stations) if m.pc_stations else _pc_station_backup_text(an)],
         ["Compile OS wizard ekranları (area→OS ataması, SFC visualization işareti)", _compile_summary(an) or "eksik (backup'tan okunamıyor)"],
         ["Tesis PC'lerinin 'Installed SIMATIC software' listesi (opsiyonel)",
          f"Installed Software export'u backup'ta ({', '.join(sw.hosts)})" if sw is not None and sw.items else "eksik"],

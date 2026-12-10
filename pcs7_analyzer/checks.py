@@ -128,9 +128,24 @@ def hw_released(c, an):
     if bad:
         def _st(s):    # kullanıcı çıktısında belirsizlik eki yok ('bulunamadı, teyit edilmeli' -> 'bulunamadı')
             return re.sub(r",?\s*teyit (edilmeli|gerekli)", "", str(s)).strip()
-        lines = [f"{m.order} {m.fw} ×{m.count} ({_st(m.status)}; {', '.join(m.stations)})".replace("  ", " ") for m in bad]
-        out.append(_f(c, f"{len(bad)} MLFB/FW Released Modules listesinde bulunamadı: " + _short(lines, 6),
-                      [an.released_list]))
+        from .mlfb_info import AS_SIDE_CLASSES, HW_CLASSES, hw_class, near_released, pretty
+        cls_order = {lab: i for i, (_k, lab, _p) in enumerate(HW_CLASSES)}
+
+        def _line(m):
+            st = _st(m.status)
+            near = near_released(m.order) if st.startswith("bulunamadı") else []
+            tail = ("; listede aynı ürünün " + ", ".join(pretty(x) for x in near[:2]) + " MLFB'si var, birebir eşleşme yok") if near else ""
+            why = "" if st.startswith("bulunamadı") else f"{st}; "      # 'bulunamadı' her satırda tekrarlanmaz (başlıkta yazıyor)
+            return f"{m.order} {m.fw} ×{m.count} ({why}{', '.join(m.stations)}{tail})".replace("  ", " ")
+        by_cls: dict[str, list] = {}
+        for m in bad:
+            by_cls.setdefault(hw_class(m.order)[1], []).append(m)
+        keys = {hw_class(m.order)[0] for m in bad}
+        parts = [f"{lab}: {_short([_line(m) for m in ms], 4)}" for lab, ms in sorted(by_cls.items(), key=lambda kv: cls_order.get(kv[0], 99))]
+        # Etki türe göre: AS'in kendi donanımı (CPU / CP / IM / I/O) Yüksek; yalnız saha arayüzü / ağ bileşeni Orta
+        sev = None if keys & AS_SIDE_CLASSES else Severity.MEDIUM
+        out.append(_f(c, f"{len(bad)} MLFB/FW Released Modules listesinde bulunamadı. " + "; ".join(parts) + ".",
+                      [an.released_list], severity=sev))
     return out
 
 
@@ -813,10 +828,17 @@ def os_po(c, an):
 def os_volume(c, an):
     if not an.os_projects:
         return []
-    ref = [o for o in an.os_projects if o.in_es] or an.os_projects
+    # library (.s7l) projesindeki OS master data'dır: OS yapısı tablosundaki sayılarla aynı olsun diye ayrı yazılır
+    libs = [o for o in an.os_projects if getattr(o, "role", "") == "library"]
+    ref = [o for o in an.os_projects if o.in_es and o not in libs] or [o for o in an.os_projects if o not in libs] or an.os_projects
     pics = sum(o.pictures.get("custom", 0) for o in ref)
     scr = sum(len(o.scripts) for o in ref)
-    return [_f(c, f"ES'teki {len(ref)} OS projesinde {pics} custom picture, {scr} VBS script. CCMigrator migration saatler sürebilir.")]
+    lib_txt = ""
+    if libs and ref is not an.os_projects:
+        lp, ls = sum(o.pictures.get("custom", 0) for o in libs), sum(len(o.scripts) for o in libs)
+        if lp or ls:
+            lib_txt = f" Library projesindeki OS (master data) ayrıca: {lp} custom picture, {ls} VBS script."
+    return [_f(c, f"ES'teki {len(ref)} OS projesinde {pics} custom picture, {scr} VBS script.{lib_txt} CCMigrator migration saatler sürebilir.")]
 
 
 def wincc_diff(c, an):
@@ -1627,12 +1649,14 @@ def as_min_po_memory(c, an):
     if not cpus:
         return []
     from .fmt import fmt_mb
-    used = [f"{b.as_label}: kod {fmt_mb(b.code_bytes)} / veri {fmt_mb(b.data_bytes)}" for b in an.as_folders
-            if b.counts and b.as_kind == "proses" and (getattr(b, "code_bytes", 0) or getattr(b, "data_bytes", 0))]
+    h_names = {s.name for s in an.stations if any(re.match(r"6ES7 ?41[0467]-5H", o or "", re.I) for o, _, _ in s.cpus)}
+    folders = [b for b in an.as_folders if b.counts and b.as_kind == "proses" and (getattr(b, "code_bytes", 0) or getattr(b, "data_bytes", 0))]
+    folders = [b for b in folders if b.as_label in h_names] or folders          # yalnız bellek sorulan CPU'nun AS'i
+    used = [f"{b.as_label}: kod {fmt_mb(b.code_bytes)} / veri {fmt_mb(b.data_bytes)}" for b in folders]
     used_txt = f" Kullanılan program (offline block klasörü): {_short(used, 6)}." if used else ""
     return [_f(c, f"CPU load memory (code / data MB) backup'tan okunamıyor ({_short(cpus, 3)}). Dikkate alınacak minimum PO "
                   f"belleğe göre 90 (1 + 1 MB) ile 1.626 (16 + 16 MB) arasındadır.{used_txt}", [FAQ_PO], Confidence.LOW,
-               confirm=f"{_short(cpus, 3)}: CPU'nun code / data belleğini (MB) HW Config'ten al; minimum PO'yu "
+               confirm=f"CPU'nun code / data belleğini (MB) HW Config'ten al ({_short(cpus, 3)}); minimum PO'yu "
                        "FAQ 38855207 tablosundan bul ve AS RT PO ile karşılaştır." + used_txt)]
 
 

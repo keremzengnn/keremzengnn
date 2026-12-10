@@ -365,6 +365,16 @@ Kullanıcı çıktısında (rapor, Excel, HTML, Word) "KANIT / ÇIKARIM / heuris
 doğrulanmış bulgular ana tabloda, diğerleri sonda "Teyit edilecek noktalar" bölümünde. HANDOFF kural 5'teki KANIT / ÇIKARIM
 ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadece kullanıcıya gösterilmez.
 
+## Teyit listesi / gerçek proje turu (2026-12-10, genel kurallar)
+- `confirm.consolidate` (rapor `confirm_items`, envanter `Inventory.confirm_view`, teklif Teyit sayfası aynı kaynak): aynı konunun maddeleri
+  tek madde (`_CONCEPTS`: kurulu yazılım / lisans / sürüm, kısmi V10 geçişi, hardware, author'lar, halef …; AS listesi sonda),
+  aksiyon sahibine göre gruplu (Müşteri / Siemens / Ekip; rapor Para + Bullets, Excel / envanter 'Sorumlu' sütunu). Birleştirme bilgiyi atmaz;
+  'Açık konu' / 'Uyarı' konu adıyla birleşmez. Library OS (role == library) rol sorusu değildir. Yeni teyit türü = `_CONCEPTS`'e bir satır.
+- 'Released Modules'ta bulunamadı' kalemleri türüne göre (`mlfb_info.hw_class`: CPU / CP / IM / I/O / saha cihazı arayüzü (CFU) / ağ):
+  yalnız AS dışı türler (saha arayüzü, ağ) bulunamadıysa etki Orta; listede aynı ürünün başka MLFB varyantı varsa yazılır.
+- Tutarlılık: library (.s7l) projesi OS migration hacmine, envanter 'Custom FB' toplamına ve WinCC build sayımına girmez (ayrı yazılır);
+  envanter tanınmayan author kümesi = rapor (şifreli block dahil); PC station listesi backup'ta (NetPro) varsa 'eksik' yazılmaz.
+
 ## Sürümleme
 SemVer; tek kaynak `pcs7_analyzer/__init__.py` `__version__` (pyproject senkron). Her sürümde `CHANGELOG.md` (Keep a Changelog)
 ilk başlığı aynı sürüm olmalı (`tests/test_version.py`). Release: `v<sürüm>` tag'i -> `windows.yml` `PCS7Analyzer-<sürüm>.exe` yayınlar.

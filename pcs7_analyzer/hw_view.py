@@ -19,6 +19,8 @@ _IM_OTHER = re.compile(r"^6ES7 ?(15[0-9])-(\d)")
 
 NOTE_VERIFY = "HW Config'te doğrula"
 
+from .mlfb_info import hw_class   # noqa: E402  (MISSING_SHORT ile birlikte: 'listede yok' kalemlerinin türü)
+
 
 def _fw_text(fw: str) -> str:
     return (fw or "").strip()
@@ -111,7 +113,7 @@ class TreeStation:
         for title, items in (("", self.cpus), ("", self.cps)):
             c: Counter = Counter()
             for mlfb, fw, name in items:
-                c[(f"{name or mlfb}" + (f" {fw}" if fw else "")).strip()] += 1
+                c[(f"{name or model_of(mlfb) or mlfb}" + (f" {fw}" if fw else "")).strip()] += 1   # HW Config adı yoksa model adı (MLFB değil)
             parts += [f"{k} ×{n}" if n > 1 else k for k, n in c.items()]
         d = self.distributed_text
         if d:
@@ -196,6 +198,8 @@ _OTHER_KIND = re.compile(r"^6ES7 ?972-")
 ACCESSORY_STATUS = "Aksesuar, uyumluluk sorunu değildir"
 GSD_STATUS = "GSD cihazı, Released listesi kapsamı dışında"
 NOT_FOUND_STATUS = "Released listesinde yok, halef belirlenemedi"
+MISSING_SHORT = {"cpu": "CPU", "cp": "CP", "im": "IM", "io": "modül", "field": "saha arayüzü", "net": "ağ bileşeni",
+                 "acc": "aksesuar", "other": "diğer"}      # 'listede yok' kalemlerinin türü (mlfb_info.hw_class)
 
 
 def is_network_component(mlfb: str) -> bool:
@@ -378,7 +382,8 @@ def station_summary(rows: list[list]) -> dict:
     by: dict[str, dict] = {}
     for r in rows:
         s = r[6]
-        d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0, "oku_m": Counter(), "cfg_m": Counter()})
+        d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0, "oku_m": Counter(), "cfg_m": Counter(),
+                                 "yok_k": Counter()})
         n = r[5] if isinstance(r[5], int) else 1
         if "HW Config bu modül için FW tutmaz" in s:
             d["ok"] += n
@@ -389,6 +394,7 @@ def station_summary(rows: list[list]) -> dict:
             d["fw"] += n
         elif s == NOT_FOUND_STATUS:
             d["yok"] += n
+            d["yok_k"][MISSING_SHORT.get(hw_class(str(r[2]))[0], "diğer")] += n
         elif "FW okunamadı" in s:
             d["oku"] += n
             d["oku_m"][re.sub(r"\s*-\s+", " ", str(r[3] or r[2])).strip()] += n     # 'ET 200M- IM 153-2' -> 'ET 200M IM 153-2' 
@@ -400,7 +406,8 @@ def station_summary(rows: list[list]) -> dict:
         if d["fw"]:
             parts.append(f"{d['fw']} modül FW güncellemesi gerektiriyor")
         if d["yok"]:
-            parts.append(f"{d['yok']} modül listede yok")
+            kinds = ", ".join(f"{k} ×{v}" for k, v in d["yok_k"].most_common())
+            parts.append(f"{d['yok']} modül listede yok ({kinds})" if kinds else f"{d['yok']} modül listede yok")
         if d["oku"]:
             mods = ", ".join(f"{m} ×{k}" for m, k in d["oku_m"].most_common(3))
             parts.append(f"{mods}: tip listede var, FW backup'tan okunamadı (HW Config'te bak)")

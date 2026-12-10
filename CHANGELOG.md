@@ -9,7 +9,12 @@ Sürüm tek kaynağı `pcs7_analyzer/__init__.py` (`__version__`).
 - OS proje veritabanı (.mdf) sayıları: WinCC tag, alarm, text library dili, bağlantı, User Administrator kaydı (silinmiş kayıtlar hariç).
 - Paket sınırı ana OS .mdf için 512 MB.
 
+### Değişti
+- Teyit listesi birleştirildi ve aksiyon sahibine göre gruplandı (Müşteri / Siemens / Ekip); aynı konunun maddeleri tek madde.
+- Released Modules'ta bulunamayan kalemler türüne göre (CPU / CP / IM / saha cihazı arayüzü / ağ) gruplanıyor.
+
 ### Düzeltildi
+- Library projesi OS migration hacmine, envanter 'Custom FB' toplamına ve WinCC build sayımına girmiyor.
 - ET 200S / ET 200pro CPU'ları CPU sayılıyor; H station tespiti HW Config station tipini esas alıyor (tek CPU 410-5H H sayılmıyor).
 - Block klasörü kontrolleri yalnız kendi station'ının CPU'suna bakıyor; PC station S7 programı AS sayılmıyor.
 - Library'den sürüm tespiti eski sürümden kalan birkaç block'tan etkilenmiyor; sürüm satırı gerçek kaynağı yazıyor.

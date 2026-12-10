@@ -84,6 +84,10 @@ class Inventory:
         if item not in self.confirm:
             self.confirm.append(item)
 
+    def confirm_view(self) -> list:
+        """Kullanıcıya görünen teyit listesi: konu bazında birleşik, aksiyon sahibine göre gruplu (`confirm.consolidate`)."""
+        return confirm_mod.consolidate(self.confirm)
+
     def sheet(self, name: str) -> Sheet:
         return next(s for s in self.sheets if s.name == name)
 
@@ -609,8 +613,8 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
         cats[cat] += 1
         if nums is not None:
             nums.setdefault(cat, []).append(f"{b.kind}{b.number}")
-        if cat == subblk.CAT_UNKNOWN_AUTHOR and b.author:
-            unk_authors.add(b.author.strip())
+        if cat in (subblk.CAT_UNKNOWN_AUTHOR, subblk.CAT_PROTECTED_NON_SIEMENS) and b.author:
+            unk_authors.add(b.author.strip())        # şifreli olsun olmasın: tanınmayan her author kodu sorulur (rapor ile aynı küme)
         n = subblk.effective_instances(bf, ("FB", b.number)) if b.kind == "FB" and bf.memo_available else ""
         name = b.name or (f"{sym} (symbol)" if sym else "")
         if detail is not None:        # 'Blok detayı': (proje, AS, kategori, author, dil, sıra, metin)
@@ -828,20 +832,21 @@ def _caller_column(src: Source, d: DiscoveryResult, bm, inv: Inventory, spans: l
     # Çağıran bilgisi: FB'lerin multi-instance çağrıları block interface'inden (kesin); FC / OB çağıranları XUTILS referans
     # verisinden (kesin değil: tarih / kapsam). Eski / düşük kapsamlı referans verisi çağıran bilgisi sayılmaz.
     parts = []
-    if n_multi:
-        parts.append(f"FB multi-instance çağrıları block interface'inden okundu ({n_multi} block)")
     notes = [xs.quality_note() for xs in xsets if xs.quality_note()]
     if has_x and not notes:
         g = [xs.generated_datetime() for xs in xsets if xs.generated_datetime()]
         covs = [xs.coverage for xs in xsets if xs.coverage is not None]
         meta = ", ".join(x for x in ((f"{max(g):%Y-%m-%d}" if g else ""), (f"kapsam %{round(min(covs) * 100)}" if covs else "")) if x)
-        parts.append("FC / OB çağıranları referans verisinden okundu" + (f" ({meta})" if meta else "") + "; kesin değil")
+        parts.append("referans verisinden okundu" + (f" ({meta})" if meta else "") + ", kesin değil")
     elif notes:
-        parts.append("FC / OB çağıran bilgisi referans verisinden alınamadı (" + notes[0] + ")")
+        parts.append("referans verisinden alınamadı (" + notes[0] + ")")
     else:
-        parts.append("FC / OB çağıranları okunamadı")
-    inv.add_confirm("Çağıran block'lar", "; ".join(parts) + ": FC / OB çağıranları için SIMATIC Manager'da Cross-reference "
-                    "(Extras > Reference Data) ile kontrol edin", "Bloklar")
+        parts.append("backup'tan okunamadı")
+    if n_multi:
+        parts.append(f"FB multi-instance çağrıları block interface'inden okundu ({n_multi} block)")
+    # tek cümle: ne yapılacak + neden (FC / OB çağıranı kaynağı)
+    inv.add_confirm("Çağıran block'lar", "FC / OB çağıranları için SIMATIC Manager'da Cross-reference (Extras > Reference Data) ile "
+                    f"kontrol et ({'; '.join(parts)})", "Bloklar")
 
 
 def _programs(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
@@ -1386,7 +1391,9 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
             fam = STEP7_TO_PCS7.get(".".join(re.match(r"(\d+)\.(\d+)\.(\d+)", st["used_s7"]).groups()))
             s7[lab + (f" (PCS 7 {fam} ailesi)" if fam else "")].append(st["name"])
     builds: dict = defaultdict(list)
-    for o in d.os_projects:
+    # .s7l library projesindeki OS (master data) tesis PC'sinin WinCC sürümünü göstermez: başka OS projesi varsa sayıma girmez
+    real_os = [o for o in d.os_projects if not getattr(o, "is_library", False)]
+    for o in (real_os if any(x.wincc_build for x in real_os) else d.os_projects):
         if o.wincc_build:
             builds[o.wincc_build].append(o)
     fams, wincc_vals, wincc_src = [], [], ""
@@ -1477,7 +1484,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
             if len(r) > 3 and r[3] == "FB":
                 key = {subblk.CAT_CUSTOM: "custom", subblk.CAT_UNKNOWN_AUTHOR: "unknown",
                        subblk.CAT_PROTECTED_NON_SIEMENS: "unknown", subblk.CAT_HEADERLESS: "headerless"}.get(r[2])
-                if key:
+                if key and not getattr(info, "is_library", False):      # library projesi custom toplamına girmez (rapor / 'Bloklar' özeti ile aynı kural)
                     custom[key][lab] += 1
     _confirm_author_versions(inv, unv)
     for lib in sorted(libs):
@@ -1545,7 +1552,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     if inv.warnings:
         rows.append(["Not", "Uyarı", f"{len(inv.warnings)} uyarı -> 'Uyarılar' sayfası"])
     if inv.confirm:
-        rows.append(["Not", confirm_mod.HEADING, f"{len(inv.confirm)} madde -> son sayfa"])
+        rows.append(["Not", confirm_mod.HEADING, f"{len(inv.confirm_view())} madde -> son sayfa"])
     return sh
 
 
@@ -1652,8 +1659,8 @@ def _clean_warnings(inv: Inventory) -> None:
 
 
 def _confirm_sheet(inv: Inventory) -> Sheet:
-    return Sheet(confirm_mod.SHEET_INVENTORY, ["Konu", "Yapılacak", "Nerede"],
-                 [[c.topic, c.action, c.where] for c in inv.confirm],
+    return Sheet(confirm_mod.SHEET_INVENTORY, ["Sorumlu", "Konu", "Yapılacak", "Nerede"],
+                 [[c.owner or confirm_mod.owner_of(c), c.topic, c.action, c.where] for c in inv.confirm_view()],
                  note="Backup'tan kesin okunamayan her şey burada; ana sayfalarda yalnız doğrulanmış bilgi var.")
 
 

@@ -27,11 +27,17 @@ FORBIDDEN = re.compile(
 )
 
 
+OWNER_CUSTOMER, OWNER_SIEMENS, OWNER_TEAM = "Müşteri", "Siemens", "Ekip"
+OWNERS = (OWNER_CUSTOMER, OWNER_SIEMENS, OWNER_TEAM)      # gösterim sırası
+
+
 @dataclass(frozen=True)
 class ConfirmItem:
     topic: str          # kısa konu (ör. "OS projeleri", "AS 1 donanım")
     action: str         # aksiyon cümlesi: ne yapılacak / kimden istenecek
     where: str = ""     # isteğe bağlı: dosya / sayfa / varlık adı
+    owner: str = ""     # aksiyon sahibi (OWNERS); `consolidate` doldurur
+    key: str = ""       # konu anahtarı (rapor / envanter / teklif aynı konuyu aynı anahtarla sayar)
 
 
 def is_clean(text: str) -> bool:
@@ -97,7 +103,8 @@ def _situation_items(an) -> list[ConfirmItem]:
         out.append(ConfirmItem("Block klasörü ↔ AS eşlemesi",
                                f"Block klasörlerinin AS'e ait olduğunu HW Config / NetPro'dan doğrula: {', '.join(weak[:8])}"
                                + (f" (+{len(weak) - 8})." if len(weak) > 8 else "."), "ombstx"))
-    noted = sorted({f"{o.info.name} ({o.role_note})" for o in an.os_projects if o.role_note})
+    # library projesindeki OS (role == "library") rolü belli: master data, soru yok
+    noted = sorted({f"{o.info.name} ({o.role_note})" for o in an.os_projects if o.role_note and o.role != "library"})
     if noted:
         out.append(ConfirmItem("OS rolleri", f"Şu OS projelerinin rolünü müşteriden teyit et: {'; '.join(noted[:6])}.", "wincproj"))
     # Rolü dosyadan (SETTINGS.OM) veya addan belirlenebilen OS için soru yok: yalnız belirlenemeyenler (role_note) sorulur
@@ -144,3 +151,282 @@ def collect(an) -> list[ConfirmItem]:
             seen.add(key)
             out.append(it)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Birleştirme (consolidate): aynı konunun maddeleri tek madde, aksiyon sahibine göre gruplu
+# ---------------------------------------------------------------------------
+# Kullanıcı isteği (2026-12-10): 'Teyit edilecek noktalar' 20 maddeye çıkıyor, okunmuyor. Kurallar:
+# (a) aynı konunun maddeleri (birden çok AS, rapor + envanter + teklif tekrarı) tek madde, AS listesi sonda;
+# (b) aynı anlama gelen madde tek; (c) ana tabloda zaten yazan / çözülmüş bilgi sorulmaz (`is_plain_action`, library OS rolü);
+# (d) madde başına kısa aksiyon cümlesi; (e) müşteriden istenecek veri kaybolmaz (merge = bilgi birleştirir, atmaz).
+# `collect` ham liste verir; render katmanları (rapor / envanter / teklif) `consolidate` çağırır.
+
+_SENT = re.compile(r"(?<=[a-zçğıöşü0-9)])\.\s+(?=[A-ZÇĞİÖŞÜ])")
+_GENERIC_TOPICS = {"Açık konu", "Uyarı", "Backup yapısı"}      # her biri ayrı bir konu: konu adıyla birleştirilmez
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip().rstrip(".") for x in _SENT.split((text or "").strip()) if x.strip()]
+
+
+def _join_actions(actions) -> str:
+    """Cümleleri tekrarsız birleştirir (bilgi kaybolmaz)."""
+    seen, out = set(), []
+    for a in actions:
+        for s in _sentences(a):
+            if s.lower() not in seen:
+                seen.add(s.lower())
+                out.append(s)
+    return _fix(". ".join(out))
+
+
+def _scope(topic: str) -> tuple[str, str]:
+    base, _, sc = topic.partition(" · ")
+    return base, sc
+
+
+def _first_where(items) -> str:
+    return next((i.where for i in items if i.where), "")
+
+
+def _uniq(seq) -> list:
+    return list(dict.fromkeys(x for x in seq if x))
+
+
+def _natural(s: str):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def _scope_list(names, n: int = 12) -> str:
+    names = sorted(dict.fromkeys(names), key=_natural)
+    return ", ".join(names[:n]) + (f" (+{len(names) - n})" if len(names) > n else "")
+
+
+def _scoped_merge(items: list[ConfirmItem], topic: str, key: str, owner: str) -> ConfirmItem:
+    """Aynı cümle her AS için tekrarlanıyorsa tek cümle + AS listesi; farklıysa cümleler birleşir."""
+    scopes = [_scope(i.topic)[1] for i in items]
+    if all(scopes):
+        norm: dict[str, list[str]] = {}
+        for i, sc in zip(items, scopes):
+            norm.setdefault(i.action.replace(sc, "{}"), []).append(sc)
+        names = _scope_list(scopes)
+        if len(norm) == 1:
+            act = next(iter(norm))
+            act = act.replace("{}", names) if "{}" in act else f"{_fix(act).rstrip('.')}. AS: {names}."
+            return ConfirmItem(topic, _fix(act), _first_where(items), owner, key)
+        acts = [a.replace("{}", "").lstrip(": ").strip() for a in norm]
+        return ConfirmItem(topic, _fix(_join_actions(acts).rstrip(".") + f". AS: {names}."), _first_where(items), owner, key)
+    return ConfirmItem(topic, _join_actions(i.action for i in items), _first_where(items), owner, key)
+
+
+def _merge_default(items, topic, key, owner):
+    if len(items) == 1:
+        i = items[0]
+        sc = _scope(i.topic)[1]
+        act = i.action[len(sc) + 2:] if sc and i.action.startswith(f"{sc}: ") else i.action     # konu zaten ' · AS01' taşıyor
+        if act is not i.action:
+            act = ("İ" if act[:1] == "i" else act[:1].upper()) + act[1:]
+        return ConfirmItem(i.topic, act, i.where, owner, key)
+    return _scoped_merge(items, topic, key, owner)
+
+
+def _b_sw_license(items, topic, key, owner):
+    """Kurulu yazılım / sürüm / lisans: aynı üç kaynak (Installed Software, ALM License keys, PCS 7 License Information)
+    istenir; hangi bilgilerin bunlarla doğrulanacağı tek cümlede."""
+    topics = [i.topic for i in items]
+    src: list[str] = []
+    clause = []
+    for i in items:
+        head = i.action.split(":", 1)[0]
+        if i.topic in ("Açık konu", "Yazılım / lisans") and "verilmedi" in head:     # 'X export'u verilmedi / Y export'u verilmedi: ...'
+            if re.search(r"Installed Software[^/]*verilmedi", head):
+                src.append("Installed Software")
+            if re.search(r"ALM[^/]*verilmedi", head):
+                src.append("ALM License keys")
+        else:
+            clause.append(i.action)
+    ctext = " ".join(clause)
+    if "Installed Software" in ctext:
+        src.append("Installed Software")
+    if re.search(r"\bALM\b", ctext):
+        src.append("ALM License keys")
+    if "License Information" in ctext:
+        src.append("PCS 7 License Information")
+    order = ["Installed Software", "ALM License keys", "PCS 7 License Information"]
+    src = [s for s in order if s in src]
+    ver = [t for t in topics if t in ("PCS 7 sürümü", "PCS 7 versiyonu", "WinCC versiyonu")]
+    fam = next((m.group(1) for i in items if i.topic == "PCS 7 sürümü"
+                for m in [re.search(r"\((V\d[\d.]*)\)", i.action)] if m), "")
+    what = []
+    if ver or "Installed Software" in src:
+        what.append("kurulu STEP 7 / CFC / SFC / WinCC / PCS 7 sürümü" + (f" (backup'tan {fam} görünüyor)" if fam else ""))
+    if "ALM License keys" in src or any("lisans" in t.lower() for t in topics):
+        what.append("mevcut lisanslar")
+    if any(t.startswith("OS PO") for t in topics):
+        what.append("OS PO sayısı")
+    if any(t.startswith("SFC Visualization") for t in topics):
+        what.append("SFC Visualization lisans adedi")
+    if any(t.startswith("Add-on") for t in topics):
+        what.append("add-on (Modbus TCP vb.) lisans durumu")
+    what = _uniq(what)
+    if src:
+        act = (", ".join(src[:-1]) + " ve " + src[-1] if len(src) > 1 else src[0]) + " çıktısını iste"
+        if what:
+            act += f"; {', '.join(what[:-1]) + ' ve ' + what[-1] if len(what) > 1 else what[0]} bunlarla doğrulanır"
+    else:
+        act = f"{', '.join(what) or 'Mevcut sürüm ve lisans bilgisini'} müşteriden iste"
+    return ConfirmItem(topic, _fix(act), _first_where(items), owner, key)
+
+
+def _b_authors(items, topic, key, owner):
+    codes, scopes = [], []
+    for i in items:
+        m = re.search(r"\(([^()]+)\)", i.action)
+        if m and re.search(r"author", i.action, re.I):
+            codes += [c.strip() for c in m.group(1).split(",") if c.strip()]
+        m2 = re.search(r"AS:\s*(.+?)\.?$", i.action)
+        if m2:
+            scopes += [c.strip() for c in m2.group(1).split(",") if c.strip()]
+    if not codes:
+        return _merge_default(items, topic, key, owner)
+    codes = sorted(dict.fromkeys(codes))
+    act = (f"Author kodlarının ({', '.join(codes[:10])}{f' +{len(codes) - 10}' if len(codes) > 10 else ''}) integratör mi "
+           "Siemens add-on mu olduğunu müşteriden doğrula")
+    if scopes:
+        act += f". AS: {_scope_list(scopes)}"
+    return ConfirmItem(topic, _fix(act), _first_where(items), owner, key)
+
+
+def _b_halef(items, topic, key, owner):
+    mlfb = [re.sub(r"^Halef:\s*", "", i.topic) for i in items]
+    more = f" +{len(mlfb) - 8}" if len(mlfb) > 8 else ""
+    return ConfirmItem(topic, _fix(f"Released Modules listesinde olmayan MLFB'ler için ({', '.join(mlfb[:8])}{more}) halef modülü "
+                                   "Siemens'ten teyit al; yeni MLFB teklife eklenmedi"), _first_where(items), owner, key)
+
+
+def _b_team_fill(items, topic, key, owner):
+    parts = []
+    if any(i.topic == "PO paketleri" for i in items):
+        parts.append("PO paket seçimi ve adedi (PO sayıları Dayanak'ta)")
+    if any(i.topic == "Yolculuk" for i in items):
+        parts.append("yolculuk satırı (müşteri lokasyonu ve kişi sayısı)")
+    return ConfirmItem(topic, _fix(f"{' ve '.join(parts)} ekip tarafından doldurulur"), _first_where(items), owner, key)
+
+
+def _b_longest(items, topic, key, owner):
+    """Aynı konunun farklı ifadeleri: en bilgili cümle kalır, AS listesi eklenir."""
+    best = max(items, key=lambda i: len(i.action))
+    scopes = [_scope(i.topic)[1] for i in items if _scope(i.topic)[1]]
+    act = best.action
+    if scopes and "AS:" not in act:
+        act = _fix(act).rstrip(".") + f". AS: {_scope_list(scopes)}."
+    return ConfirmItem(topic, _fix(act), _first_where(items), owner, key)
+
+
+def _b_join(items, topic, key, owner):
+    if len(items) == 1:
+        i = items[0]
+        return ConfirmItem(topic, i.action, i.where, owner, key)
+    return ConfirmItem(topic, _join_actions(i.action for i in items), _first_where(items), owner, key)
+
+
+@dataclass(frozen=True)
+class _Concept:
+    key: str
+    topic: str                  # birleşmiş maddenin konusu
+    owner: str
+    test: object                # (ConfirmItem) -> bool
+    build: object = _merge_default
+
+
+def _topic_is(*names):
+    return lambda i: _scope(i.topic)[0] in names
+
+
+def _topic_re(pat: str):
+    rx = re.compile(pat)
+    return lambda i: rx.search(_scope(i.topic)[0]) is not None
+
+
+_PARTIAL_V10 = re.compile(r"kısmen V10|kısmi V10|V10 library block")
+_MISSING_SW = re.compile(r"(Installed Software|ALM)[^:]* export'u verilmedi")
+_SW_TOPICS = ("PCS 7 sürümü", "PCS 7 versiyonu", "WinCC versiyonu", "Yazılım / lisans", "Mevcut lisanslar",
+              "SFC Visualization lisansı", "Lisans: upgrade paketi / tam lisans", "Add-on lisansı")
+
+_CONCEPTS: tuple[_Concept, ...] = (
+    _Concept("partial_v10", "Kısmi V10 geçişi", OWNER_CUSTOMER,
+             lambda i: _scope(i.topic)[0] == "Karışık library versiyonları" or bool(_PARTIAL_V10.search(i.action)), _b_longest),
+    _Concept("sw_license", "Kurulu yazılım ve lisans bilgisi", OWNER_CUSTOMER,
+             lambda i: (_scope(i.topic)[0] in _SW_TOPICS or i.topic.startswith("OS PO")
+                        or (i.topic == "Açık konu" and bool(_MISSING_SW.search(i.action)))), _b_sw_license),
+    _Concept("hardware", "Hardware", OWNER_TEAM,
+             lambda i: i.topic == "Hardware" or (i.topic == "Açık konu" and "HW ağacında doğrulanamayan" in i.action), _b_join),
+    _Concept("f_io_export", "F-I/O HW export", OWNER_CUSTOMER, _topic_is("F-I/O HW export")),
+    _Concept("authors", "Block author'ları", OWNER_CUSTOMER, _topic_is("Block author'ları"), _b_authors),
+    _Concept("know_how", "Know-how protection", OWNER_CUSTOMER, _topic_is("Know-how protection")),
+    _Concept("min_po", "Minimum PO (bellek)", OWNER_TEAM, _topic_re(r"^Minimum PO")),
+    _Concept("xref", "Çağıran block'lar", OWNER_TEAM, _topic_is("Çağıran block'lar"), _b_join),
+    _Concept("netpro_counter", "NetPro bağlantı sayacı", OWNER_TEAM, _topic_is("NetPro bağlantı sayacı"), _b_join),
+    _Concept("os_roles", "OS rolleri", OWNER_CUSTOMER, _topic_is("OS rolleri")),
+    _Concept("os_language", "OS / PC dili", OWNER_CUSTOMER, _topic_is("OS / PC dili")),
+    _Concept("halef", "Halef modül", OWNER_SIEMENS, _topic_re(r"^Halef:"), _b_halef),
+    _Concept("team_fill", "Teklif satırları (ekip)", OWNER_TEAM, lambda i: i.topic in ("PO paketleri", "Yolculuk"), _b_team_fill),
+    _Concept("pc_renewal", "PC yenileme", OWNER_CUSTOMER, _topic_is("PC yenileme")),
+    _Concept("f_systems", "S7 F Systems", OWNER_SIEMENS, _topic_is("S7 F Systems")),
+)
+
+_OWNER_SIEMENS = re.compile(r"Siemens'ten|Siemens desteğ|Siemens'e\b|SIOS|Compatibility Tool", re.I)
+_OWNER_CUSTOMER = re.compile(r"müşteri|proje sahibi|iste\b|istenmeli|verilmedi", re.I)
+
+
+def owner_of(it: ConfirmItem) -> str:
+    """Aksiyon sahibi: açık ifade (Siemens'ten / müşteriden) yoksa Ekip (kendi kontrolü)."""
+    if it.owner in OWNERS:
+        return it.owner
+    t = f"{it.topic} {it.action}"
+    if _OWNER_SIEMENS.search(t) and not re.search(r"müşteri", t, re.I):
+        return OWNER_SIEMENS
+    return OWNER_CUSTOMER if _OWNER_CUSTOMER.search(t) else OWNER_TEAM
+
+
+def consolidate(items) -> list[ConfirmItem]:
+    """Teyit maddelerini konuya göre birleştirir ve aksiyon sahibine göre sıralar (Müşteri, Siemens, Ekip; her grupta ilk
+    görülme sırası). Aynı konunun maddeleri tek madde, AS'ler sonda listelenir; hiçbir madde bilgisini kaybetmez.
+    Girdi `ConfirmItem` veya (konu, aksiyon[, nerede]) demeti olabilir."""
+    norm: list[ConfirmItem] = []
+    for it in items:
+        if isinstance(it, ConfirmItem):
+            norm.append(it)
+        else:
+            t = tuple(it)
+            norm.append(ConfirmItem(t[0], t[1], t[2] if len(t) > 2 else ""))
+    groups: dict[str, list[ConfirmItem]] = {}
+    meta: dict[str, _Concept | None] = {}
+    for it in norm:
+        c = next((x for x in _CONCEPTS if x.test(it)), None)
+        if c is not None:
+            key = c.key
+        else:
+            base = _scope(it.topic)[0]
+            key = f"{base}|{it.action}" if base in _GENERIC_TOPICS else f"topic:{base}"
+        groups.setdefault(key, []).append(it)
+        meta.setdefault(key, c)
+    out: list[ConfirmItem] = []
+    for key, grp in groups.items():
+        c = meta[key]
+        if c is not None:
+            out.append(c.build(grp, c.topic, c.key, c.owner))
+            continue
+        built = _merge_default(grp, _scope(grp[0].topic)[0], key, "")
+        out.append(ConfirmItem(built.topic, built.action, built.where, owner_of(built), key))
+    order = {o: n for n, o in enumerate(OWNERS)}
+    return sorted(out, key=lambda i: order.get(i.owner, len(order)))        # sort kararlı: grup içi sıra korunur
+
+
+def group_by_owner(items) -> list[tuple[str, list[ConfirmItem]]]:
+    """[(sahip, maddeler)], OWNERS sırasıyla; boş grup yok. Madde sahibi boşsa `owner_of`."""
+    by: dict[str, list[ConfirmItem]] = {}
+    for i in items:
+        by.setdefault(i.owner if i.owner in OWNERS else owner_of(i), []).append(i)
+    return [(o, by[o]) for o in OWNERS if o in by]

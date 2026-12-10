@@ -53,7 +53,13 @@ def test_confirm_section_is_last_and_not_a_table(an, full):
     doc = build_document(an, full=full)
     _, tail = _split(doc)
     # numarasız madde listesi: Word Tablo numarası değişmez. Word'de Referanslar teyit bölümünden sonra (en son).
-    assert [type(b) for b in tail] == ([Heading, Bullets] if full else [Heading, Bullets, Heading, Table])
+    # madde listesi aksiyon sahibine göre gruplu: (Para "**Sahip**" + Bullets) çiftleri
+    kinds = [type(b) for b in tail]
+    n_groups = kinds.count(Para)
+    pairs = [Para, Bullets] * n_groups
+    assert n_groups >= 1 and kinds == [Heading] + pairs + ([] if full else [Heading, Table])
+    owners = [re.sub(r"\*", "", b.text) for b in tail if isinstance(b, Para)]
+    assert owners == [o for o in confirm.OWNERS if o in owners]            # Müşteri / Siemens / Ekip sırası
     assert [b.caption for b in doc if isinstance(b, Table) and b.caption.startswith("Tablo ")] == [
         "Tablo 1: Genel değerlendirme", "Tablo 2: AS envanteri", "Tablo 3: OS yapısı", "Tablo 4: WinCC yapısı",
         "Tablo 5: Yazılım içeriği", "Tablo 6: Zorluklar ve etkileri"]
@@ -112,7 +118,8 @@ def test_excel_confirm_sheet_last_and_main_sheets_clean(an, tmp_path):
                 assert confirm.is_clean(v), (s["name"], v)
                 assert v not in ("KANIT", "ÇIKARIM")
     rows = wb.sheets[-1]["rows"]
-    assert [getattr(c, "v", c) for c in rows[0]] == ["Konu", "Aksiyon", "Nerede"] and len(rows) > 1
+    assert [getattr(c, "v", c) for c in rows[0]] == ["Sorumlu", "Konu", "Aksiyon", "Nerede"] and len(rows) > 1
+    assert {str(getattr(r[0], "v", r[0])) for r in rows[1:]} <= set(confirm.OWNERS)
     bulgu = next(s for s in wb.sheets if s["name"] == "Bulgular")["rows"]
     head = [getattr(c, "v", c) for c in bulgu[0]]
     assert "Güven" not in head

@@ -58,7 +58,7 @@ def test_unchanged_sheets_headers(inv_out):
     assert inv.sheet("OS projeleri").headers == ["OS", "Rol", "Yer", "Multiproject", "WinCC build", "Custom picture",
                                                   "Son değişiklik"]
     assert inv.sheet("Projeler").headers[:1] == ["Tür"]
-    assert inv.sheet("Teyit edilecekler").headers == ["Konu", "Yapılacak", "Nerede"]
+    assert inv.sheet("Teyit edilecekler").headers == ["Sorumlu", "Konu", "Yapılacak", "Nerede"]
     if inv.has("Uyarılar"):
         assert inv.sheet("Uyarılar").headers == ["Uyarı"]
         assert all(len(r) == 1 for r in inv.sheet("Uyarılar").rows)

@@ -620,7 +620,8 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
             continue
         near = near_released(m.order)
         if near:          # listede aynı ürünün başka MLFB varyantı var (ör. …-0XX0 / …-1XX0): değişim satırı yazılmaz
-            confirm.append((f"Released: {m.order}", f"{m.order} listede birebir yok, aynı ürünün {', '.join(near[:3])} "
+            from .mlfb_info import pretty
+            confirm.append((f"Released: {m.order}", f"{m.order} listede birebir yok, aynı ürünün {', '.join(pretty(x) for x in near[:3])} "
                                                     "varyantı listede: uyumu Compatibility Tool / SIOS'tan teyit et."))
             continue
         model = module_model(an, m.order)
@@ -839,7 +840,9 @@ def _basis_sheets(wb, d: PricingDraft, extra: list[tuple[str, str]] | None = Non
     wb.add("Dayanak", ["Bölüm", "Kalem", "Neden / dayanak", "Finding ID"], _basis_rows(d), widths=[14, 60, 70, 18])
     risk = [[fid, title, status, scope, detail] for fid, title, status, scope, detail in d.risk_inputs]
     wb.add("Risk girdileri", ["Finding ID", "Konu", "Durum", "Kapsam", "Bulgu"], risk, widths=[10, 34, 10, 20, 90])
-    wb.add("Teyit", ["Konu", "Aksiyon"], [list(x) for x in d.confirm + list(extra or [])], widths=[40, 100])
+    from . import confirm as _cf                      # rapor / envanter ile aynı birleştirme + aksiyon sahibi (Müşteri / Siemens / Ekip)
+    items = _cf.consolidate(list(d.confirm) + list(extra or []))
+    wb.add("Teyit", ["Sorumlu", "Konu", "Aksiyon"], [[i.owner or _cf.owner_of(i), i.topic, i.action] for i in items], widths=[12, 40, 100])
 
 
 def _project_rows(d: PricingDraft) -> list[list]:
