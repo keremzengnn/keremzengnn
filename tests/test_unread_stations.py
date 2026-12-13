@@ -28,7 +28,8 @@ def test_unread_station_is_counted_without_double_count(tmp_path):
     assert any("99.s7h" in e.path and "silinmiş station" in e.reason for e in an.unknown.entries)
     assert len(unique_stations(an)) == 2
     q = quality.compute(an)
-    assert q["hw_total"] == 2 and q["hw_sure"] == 0            # paydası station sayısı (.s7h taraması kesin sayılmaz)
+    # .s7h station'ı HOBJECT1 station kaydına eşleniyor + CPU okundu -> kesin; HW'si okunamayan (hobject) kesin değil
+    assert q["hw_total"] == 2 and q["hw_sure"] == 1
 
 
 def test_readable_station_not_duplicated(tmp_path):
@@ -72,7 +73,8 @@ def test_inventory_lists_unread_station(tmp_path):
     hw = [c for c in inv.confirm if c.topic == "Hardware"]
     assert len(hw) == 1 and "ST_SOUTH" in hw[0].action
     from pcs7_analyzer.index_page import _inventory_quality
-    assert _inventory_quality(inv, {})["hw_total"] == 2
+    iq = _inventory_quality(inv, {})
+    assert iq["hw_total"] == 2 and iq["hw_sure"] == 1
 
 
 def test_pc_station_type_is_not_counted_as_as():

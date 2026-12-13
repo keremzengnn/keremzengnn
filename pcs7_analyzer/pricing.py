@@ -2,7 +2,8 @@
 
 FİYAT YOK: fiyat, maliyet, kur, marj okunmaz, yazılmaz, hesaplanmaz. Fiyat / saat ücreti sütunları ve gizli sayfalar
 (Fiyatlar, Configurator_EM, Data, PMD Profili ...) şablonda olduğu gibi kalır. Halef tahmini yok: Released listesinde olmayan
-donanım için "halef belirlenemedi". MLFB yalnız repodaki veriden (licenses / data/license_upgrades_V10.0.csv).
+donanım için halef YALNIZ kaynaklı bilgiyle yazılır (`mlfb_info.successors`: Released'ta aynı ürünün başka MLFB'si veya
+data/hw_successors.csv); yoksa "halef belirlenemedi". MLFB yalnız repodaki veriden (licenses / data/license_upgrades_V10.0.csv).
 
 - `build_draft(an, settings, customer)` -> `PricingDraft`
 - `write_draft(draft, out)`  : şablonsuz taslak (Proje, Mühendislik, Teknik Açıklamalar, Proje Teknik Çalışma, Dayanak, Teyit)
@@ -31,6 +32,7 @@ FORBIDDEN_SHEETS = {"fiyatlar", "configurator_em", "data", "pmd profili"}   # as
 DRAFT_NOTE = "TASLAK – araç tarafından doldurulmuştur, kontrol ediniz"
 GROUP_SW = "Yazılım"
 GROUP_HW = "Donanım (halef belirlenemedi)"
+GROUP_HW_SUCC = "Donanım (halef)"          # halef MLFB'si kaynaklı biliniyor (mlfb_info.successors)
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +55,7 @@ class Product:
                 from .offer.eval import classify
                 self.kind = classify(self.mlfb)
             else:
-                self.kind = "HW değişimi" if self.group == GROUP_HW else "opsiyon yazılım"
+                self.kind = "HW değişimi" if self.group in (GROUP_HW, GROUP_HW_SUCC) else "opsiyon yazılım"
 
     @property
     def item_group(self) -> str:
@@ -614,17 +616,25 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
     out.extend(_extra_items(an, facts, out, confirm, st, ist))
     out.extend(_ister_items(an, ist, want, confirm, inotes))
     from .report import module_model
-    from .mlfb_info import near_released
+    from .mlfb_info import successors
     for m in an.hw_matches:
         if m.kind != "modül" or "bulunamadı" not in str(m.status) or "aksesuar" in (m.note or "").lower():
             continue
-        near = near_released(m.order)
-        if near:          # listede aynı ürünün başka MLFB varyantı var (ör. …-0XX0 / …-1XX0): değişim satırı yazılmaz
-            from .mlfb_info import pretty
-            confirm.append((f"Released: {m.order}", f"{m.order} listede birebir yok, aynı ürünün {', '.join(pretty(x) for x in near[:3])} "
-                                                    "varyantı listede: uyumu Compatibility Tool / SIOS'tan teyit et."))
-            continue
+        sx = successors(m.order)       # kaynaklı halef: data/hw_successors.csv veya Released listesinde aynı ürünün başka MLFB'si
         model = module_model(an, m.order)
+        if len(sx) == 1:               # tek halef: MLFB'li satır, kaynağı Dayanak'ta
+            out.append(Product(sx[0][0], m.count, f"Mevcut {m.order}{' ' + model if model else ''} yerine halef modül",
+                               f"Released Modules V10.0 SP2 listesinde bulunamadı ({', '.join(m.stations)}); halef kaynağı: {sx[0][1]}",
+                               _fids(an, "HW_RELEASED"), GROUP_HW_SUCC))
+            continue
+        if sx:                         # birden çok aday: hangisi olduğu kaynaktan seçilemez -> MLFB'siz satır, adaylar yazılır
+            cand = ", ".join(f"{x[0]} ({x[1]})" for x in sx[:4])
+            out.append(Product("", m.count, f"Mevcut {m.order}{' ' + model if model else ''} yerine: halef seçilecek ({cand})",
+                               f"Released Modules V10.0 SP2 listesinde bulunamadı ({', '.join(m.stations)})",
+                               _fids(an, "HW_RELEASED"), GROUP_HW))
+            confirm.append((f"Halef seçimi: {m.order}", f"{m.order} için birden çok halef adayı var ({cand}); uygun olanı "
+                                                        "Compatibility Tool / SIOS'tan seç."))
+            continue
         out.append(Product("", m.count, f"Mevcut {m.order}{' ' + model if model else ''} yerine: halef belirlenemedi",
                            f"Released Modules V10.0 SP2 listesinde bulunamadı ({', '.join(m.stations)})",
                            _fids(an, "HW_RELEASED"), GROUP_HW))
@@ -776,7 +786,7 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
     inotes: list[tuple[str, str]] = []
     products = _products(an, st, confirm, ist, inotes)
     facts = _facts(an, any(p.group.startswith("Lisans upgrade") for p in products), ist)
-    facts["no_hw_change"] = not any(p.group == GROUP_HW for p in products)
+    facts["no_hw_change"] = not any(p.group in (GROUP_HW, GROUP_HW_SUCC) for p in products)
     po_notes = []
     po = _po_needs(an)
     if "as" in po:

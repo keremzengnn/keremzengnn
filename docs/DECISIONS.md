@@ -149,3 +149,8 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 - **Anonimleştirme:** teklifler "T1, T2…" (csv sırası); dosya / müşteri adı ve fiyat çıktıya girmez, eşleme yalnız `eslesme.csv`'de. Hata satırlarında yalnız MLFB + kalem tipi.
 - **Kapsam etiketi:** `yalniz_upgrade | hedef_konfig_degisti | bilinmiyor`; özet "tümü" ve "yalniz_upgrade" ayrı verilir (hedef değişen teklifler upgrade kapsamasını bozmasın). Kapsama ve fazla kalem yan yana.
 - **Hata sınıfları:** `kural yok` (eksik, manuel olmayan tip), `manuel` (eksik; IPC-server / network / HW değişimi / diğer), `adet yanlış`, `yanlış kalem / fazla` (araçta var, teklifte yok), `veri okunmuyor` (backup / analiz hatası). `--compare-to` önceki ozet.json ile tip bazında kapsama / fazla farkı.
+
+## 2026-12-13 — HW kesin ve halef (kullanıcı kararı: testler doğruysa kabul)
+- **HW kesin:** .cfg export, doğrulanmış hOmSave7 ağacı VE .s7h station'ı (dosya adı = ID hex, aynı klasörde HOBJECT1 station kaydına eşleniyor + CPU okundu; `quality.station_sure`, envanterde `index_page._scan_sure`). HW'si okunamayan (`hobject`) ve eşlenemeyen .s7h kesin değil; kesin ≤ station sayısı.
+- **Halef:** yalnız kaynaklı: Released listesinde aynı ürünün (aynı açıklama) başka MLFB'si veya `data/hw_successors.csv` (kaynak sütunu zorunlu, kaynaksız satır okunmaz). İkisi de yoksa "halef belirlenemedi" (tahmin yok). Tek halef = teklifte MLFB'li satır (grup "Donanım (halef)", Dayanak'ta kaynak); birden çok aday = MLFB'siz satır + "Halef seçimi" teyidi; 'Halef modül' teyidi yalnız halefsizler için.
+- **Cihaz teşhisi:** MLFB ailesi adı yalnız MLFB yapısından kesin çıkıyorsa (ET 200S/SP elektronik modül DI/DO/AI/AO, IM 151-1/-3, 41x-3 F/E/X); CP 340/341 (6ES7 34[01]) tür = CP.

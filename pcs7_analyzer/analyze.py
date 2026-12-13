@@ -456,6 +456,7 @@ class Analysis:
 # Yardımcılar
 # ---------------------------------------------------------------------------
 
+_CP_S7 = re.compile(r"^6ES7 ?34[01]-")          # S7-300 CP 340 / 341 (hw_view.kind_of ile aynı)
 from .hw_view import _CPU  # noqa: E402  tek tanım (S7-400 / S7-300 / ET 200S-pro CPU)
 _HSYNC = re.compile(r"^6ES7 ?960-1AA")
 _F_ORDER = re.compile(r"^6ES7 ?(13[68]-|326-|336-)")   # F-DI/F-DO/F-AI (ET 200S/iSP F, SM326/336)
@@ -533,7 +534,7 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
                 continue
             if _CPU.match(mod.order_no):
                 st.cpus.append((mod.order_no, mod.firmware, mod.name))
-            elif mod.order_no.startswith("6GK7"):
+            elif mod.order_no.startswith("6GK7") or _CP_S7.match(mod.order_no):
                 st.cps.append((mod.order_no, mod.firmware, mod.name))
             elif _HSYNC.match(mod.order_no):
                 st.h_sync += 1
@@ -612,7 +613,7 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
         for (order, fw), n in st.inventory.items():
             if _CPU.match(order):
                 st.cpus += [(order, fw, "")] * n
-            elif order.startswith("6GK7"):
+            elif order.startswith("6GK7") or _CP_S7.match(order):
                 st.cps += [(order, fw, "")] * n
             elif _HSYNC.match(order):
                 st.h_sync += n

@@ -19,12 +19,34 @@ def compute(an) -> dict:
     filled = [b for b in folders if is_filled(b)]
     ob_only = [b for b in filled if is_ob_only(b)]
     counted = [b for b in filled if not is_ob_only(b)]
-    return {"hw_sure": sum(1 for s in stations if s.kind == "cfg" or (s.kind == "hwtree" and getattr(s, "tree_sure", False))),
+    return {"hw_sure": sum(1 for s in stations if station_sure(an, s)),
             "hw_total": len(stations),
             "folders_sure": sum(1 for b in counted if b.mapping_confidence == Confidence.HIGH.value),
             "folders_total": len(counted), "folders_empty": len(folders) - len(filled),
             "folders_ob_only": len(ob_only), "confirm": n_confirm,
             "warnings": len(getattr(an, "warnings", []) or [])}
+
+
+def station_sure(an, s) -> bool:
+    """HW kesin: .cfg export, doğrulanmış hOmSave7 ağacı veya .s7h taraması. .s7h station'ı, dosya adı (ID hex) aynı
+    klasördeki HOBJECT1'de bir station kaydına (OBJLEVEL 5) karşılık geliyorsa VE CPU okunduysa kesindir; HW'si okunamayan
+    ('hobject') station ve eşlenemeyen .s7h kesin değildir."""
+    kind = getattr(s, "kind", "")
+    if kind == "cfg":
+        return True
+    if kind == "hwtree":
+        return bool(getattr(s, "tree_sure", False))
+    if kind == "s7h":
+        return bool(getattr(s, "cpus", None)) and s7h_files_mapped(getattr(an, "blockmap", None), s.project, str(s.source))
+    return False
+
+
+def s7h_files_mapped(bm, project: str, source: str) -> bool:
+    """Virgülle ayrılmış .s7h dosyalarının hepsi HOBJECT1 station kaydına eşleniyor mu (`BlockMap.station_for_s7h`)."""
+    rels = [r.strip() for r in source.split(", ") if r.strip()]
+    if bm is None or not rels:
+        return False
+    return all(bm.station_for_s7h(project, r) for r in rels)
 
 
 def is_filled(b) -> bool:

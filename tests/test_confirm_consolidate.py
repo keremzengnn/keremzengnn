@@ -134,7 +134,7 @@ def test_hw_released_groups_missing_by_type_and_severity():
     # yalnız saha cihazı arayüzü (CFU PA) bulunamadıysa: AS'in kendi donanımı değil -> Orta; listedeki varyant yazılır
     (g,) = hw_released(c, _hw_an(("6ES7 655-5PX11-0XX0", "", 2, ["AS01"])))
     assert "Saha cihazı arayüzü:" in g.detail and g.severity is Severity.LOW
-    assert "6ES7 655-5PX11-1XX0" in g.detail and "birebir eşleşme yok" in g.detail
+    assert "Halef: 6ES7 655-5PX11-1XX0 (Released listesinde aynı ürün)" in g.detail
 
 
 def test_station_summary_breaks_missing_down_by_type():

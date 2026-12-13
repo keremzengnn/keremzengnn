@@ -191,6 +191,7 @@ HW_HEADERS = ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"]
 HW_UNREAD = "HW okunamadı"        # station HOBJECT1'den biliniyor (sayılır), HW verisi (.s7h / export) backup'ta yok
 KIND_ORDER = ("Rack", "PS", "CPU", "CP", "IM", "modül", "GSD", "Aksesuar", "diğer")
 
+_CP_S7 = re.compile(r"^6ES7 ?34[01]-")        # CP 340 / CP 341 (S7-300 seri CP): 6ES7 ailesinde ama CP
 _RACK = re.compile(r"^6ES7 ?(400|390)-")
 _PS = re.compile(r"^6ES7 ?(40[57]|307)-")
 _IM_KIND = re.compile(r"^6ES7 ?(15\d|46\d|36\d)-")
@@ -198,7 +199,8 @@ _OTHER_KIND = re.compile(r"^6ES7 ?972-")
 
 ACCESSORY_STATUS = "Aksesuar, uyumluluk sorunu değildir"
 GSD_STATUS = "GSD cihazı, Released listesi kapsamı dışında"
-NOT_FOUND_STATUS = "Released listesinde yok, halef belirlenemedi"
+NOT_FOUND_PREFIX = "Released listesinde yok"
+NOT_FOUND_STATUS = NOT_FOUND_PREFIX + ", halef belirlenemedi"      # halef yoksa (kaynaklı halef varsa 'Halef: <MLFB> (kaynak)' yazılır)
 MISSING_SHORT = {"cpu": "CPU", "cp": "CP", "im": "IM", "io": "modül", "field": "saha arayüzü", "net": "ağ bileşeni",
                  "acc": "aksesuar", "other": "diğer"}      # 'listede yok' kalemlerinin türü (mlfb_info.hw_class)
 
@@ -216,7 +218,7 @@ def kind_of(mlfb: str, header: bool = False, gsd: bool = False) -> str:
         return "GSD"
     if _CPU.match(m):
         return "CPU"
-    if m.startswith("6GK7"):
+    if m.startswith("6GK7") or _CP_S7.match(m):
         return "CP"
     if _HSYNC.match(m) or re.match(r"^6ES7 ?960-1(AB|BB)", m):
         return "Aksesuar"
@@ -273,7 +275,11 @@ def v10_status(kind: str, mlfb: str, fw: str, released) -> str:
         return "-"
     r = released.match(mlfb, fw or "")
     if r.status is MatchStatus.NOT_FOUND:
-        return ACCESSORY_STATUS if r.note else NOT_FOUND_STATUS
+        if r.note:
+            return ACCESSORY_STATUS
+        from .mlfb_info import successor_text
+        sx = successor_text(mlfb)         # kaynağı olan halef (Released'ta aynı ürün / hw_successors.csv); yoksa 'halef belirlenemedi'
+        return f"{NOT_FOUND_PREFIX}, {sx}" if sx else NOT_FOUND_STATUS
     if r.status is MatchStatus.LISTED_FW_DIFFERS:
         return "FW güncellemesi gerekli (listede: " + ", ".join(sorted({e.fw for e in r.entries if e.fw})) + ")"
     if not fw and all(e.fw for e in r.entries):
@@ -403,7 +409,7 @@ def station_summary(rows: list[list]) -> dict:
             d["nc"] += n
         elif s.startswith("FW güncellemesi"):
             d["fw"] += n
-        elif s == NOT_FOUND_STATUS:
+        elif s.startswith(NOT_FOUND_PREFIX):
             d["yok"] += n
             d["yok_k"][MISSING_SHORT.get(hw_class(str(r[2]))[0], "diğer")] += n
         elif "FW okunamadı" in s:

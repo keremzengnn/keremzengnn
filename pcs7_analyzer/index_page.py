@@ -107,6 +107,22 @@ def _cpu_name(mlfb: str) -> str:
     return name or str(mlfb or "")
 
 
+def _scan_sure(inv, stale: set) -> int:
+    """.s7h taramasından gelen station'lardan kesin olanlar (analizdeki `quality.station_sure` ile aynı kural): projenin
+    okunan .s7h dosyalarının hepsi HOBJECT1 station adına eşleniyor (`inv.s7h_station`) ve CPU okundu. `_scan_stations`
+    ile aynı gruplama (proje başına bir giriş)."""
+    from .inventory import SRC_S7H, hw_kind
+    names = getattr(inv, "s7h_station", {}) or {}
+    by: dict = {}
+    for proj, rel, method, mlfb, _fw, _n in getattr(inv, "hw_scan", []) or []:
+        if method != SRC_S7H or proj in stale:
+            continue
+        d = by.setdefault(proj, {"rels": set(), "cpu": False})
+        d["rels"].add(rel)
+        d["cpu"] = d["cpu"] or hw_kind(mlfb) == "CPU"
+    return sum(1 for d in by.values() if d["cpu"] and d["rels"] and all(names.get(r) for r in d["rels"]))
+
+
 def _inventory_quality(inv, fa: dict) -> dict:
     """Analizdeki `quality.compute` ile aynı tanım: dolu (FB / FC / DB ... içeren) block klasörleri, yalnız OB olanlar ve
     library projeleri paydadan hariç; HW = export + hOmSave7 ağacı + .s7h taraması station'ları."""
@@ -123,7 +139,7 @@ def _inventory_quality(inv, fa: dict) -> dict:
         exp = getattr(inv, "hw_stations", []) or []
         tree = [t for t in (getattr(inv, "hw_tree_stations", []) or []) if t.project not in stale]
         hw_total = len(exp) + len(tree) + len(_scan_stations(inv, stale)) + len(_unread_stations(inv, stale))
-        hw_sure = len(exp) + sum(1 for t in tree if getattr(t, "sure", False))
+        hw_sure = len(exp) + sum(1 for t in tree if getattr(t, "sure", False)) + _scan_sure(inv, stale)
     except Exception:  # noqa: BLE001 - HW sayısı yoksa satır yazılmaz
         pass
     return {"hw_sure": hw_sure, "hw_total": hw_total,

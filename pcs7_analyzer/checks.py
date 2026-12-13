@@ -133,13 +133,13 @@ def hw_released(c, an):
     if bad:
         def _st(s):    # kullanıcı çıktısında belirsizlik eki yok ('bulunamadı, teyit edilmeli' -> 'bulunamadı')
             return re.sub(r",?\s*teyit (edilmeli|gerekli)", "", str(s)).strip()
-        from .mlfb_info import AS_SIDE_CLASSES, HW_CLASSES, hw_class, near_released, pretty
+        from .mlfb_info import AS_SIDE_CLASSES, HW_CLASSES, hw_class, successor_text
         cls_order = {lab: i for i, (_k, lab, _p) in enumerate(HW_CLASSES)}
 
         def _line(m):
             st = _st(m.status)
-            near = near_released(m.order) if st.startswith("bulunamadı") else []
-            tail = ("; listede aynı ürünün " + ", ".join(pretty(x) for x in near[:2]) + " MLFB'si var, birebir eşleşme yok") if near else ""
+            sx = successor_text(m.order) if st.startswith("bulunamadı") else ""     # kaynaklı halef (Released'ta aynı ürün / csv)
+            tail = f"; {sx}" if sx else ""
             why = "" if st.startswith("bulunamadı") else f"{st}; "      # 'bulunamadı' her satırda tekrarlanmaz (başlıkta yazıyor)
             return f"{m.order} {m.fw} ×{m.count} ({why}{', '.join(m.stations)}{tail})".replace("  ", " ")
         by_cls: dict[str, list] = {}
@@ -1637,13 +1637,15 @@ def hw_released_dropped(c, an):
     old = _released_v91()
     if old is None:
         raise NotChecked("data/released_modules_V9.1.csv yok")
+    from .mlfb_info import successor_text
     from .released_modules import MatchStatus
     hits = [m for m in an.hw_matches if m.kind == "modül" and m.status == MatchStatus.NOT_FOUND.value
             and old.match(m.order).entries]
     if not hits:
         return []
     return [_f(c, f"{len(hits)} modül tipi Released Modules V9.1 listesinde vardı, V10.0 SP2 listesinde yok: "
-                  + _short([f"{m.order} {m.fw} ×{m.count} ({', '.join(m.stations)})".replace("  ", " ") for m in hits], 6)
+                  + _short([f"{m.order} {m.fw} ×{m.count} ({', '.join(m.stations)}"
+                            + (f"; {_sx}" if (_sx := successor_text(m.order)) else "") + ")" for m in hits], 6).replace("  ", " ")
                   + ". V10.0 SP2'de released değil -> değişim planlanmalı.",
                [an.released_list, "released_modules_V9.1.csv", RELEASED_V91], scope=hits[0].stations[0] if hits[0].stations else "")]
 
@@ -1940,7 +1942,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "AS_MIN_PO_MEMORY": ("CPU bellek konfigürasyonunu (code / data MB) HW Config'ten al; minimum PO tablosuyla karşılaştır.", "Siemens"),
     "HW_CPU_PROPS": ("Update sonrası CPU properties'te Local Data boyutunu, clock ve OB85 ayarlarını kontrol et.", "Siemens"),
     "LIB_APL_BASIS_PAIR": ("APL ve Basis Library'yi birlikte güncelle; Basis Library'nin kurulu olduğunu doğrula.", "Siemens"),
-    "HW_RELEASED_DROPPED": ("V10.0 SP2'de released olmayan modülleri değiştir; halef modülü Released Modules / Compatibility Tool ile belirle.",
+    "HW_RELEASED_DROPPED": ("V10.0 SP2'de released olmayan modülleri değiştir; halefi belli olmayanlar için halef modülü Released Modules / Compatibility Tool ile belirle.",
                             "Siemens + Müşteri"),
     "OS_LANGUAGE": ("PC işletim sistemi dilini ve eklenecek display dillerini müşteriden teyit et; Asian text varsa USB hardlock planla.", "Müşteri"),
     "WINCC_SCRIPT_RISK": ("Script'leri V10.0 SP2'de test et; 3rd party bileşenlerin uyumunu teyit et.", "Siemens"),

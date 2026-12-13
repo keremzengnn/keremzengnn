@@ -58,8 +58,45 @@ def near_released(mlfb: str) -> list[str]:
     return same
 
 
+@lru_cache(maxsize=1)
+def _successors() -> dict[str, list[tuple[str, str]]]:
+    """data/hw_successors.csv (mlfb, successor, kaynak): kaynağı olmayan satır yok sayılır (halef uydurulmaz)."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    try:
+        with open(DATA_DIR / "hw_successors.csv", encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                m, s, k = norm(r.get("mlfb", "")), (r.get("successor") or "").strip(), (r.get("kaynak") or "").strip()
+                if m and s and k:
+                    out.setdefault(m, []).append((s, k))
+    except (OSError, csv.Error):
+        pass
+    return out
+
+
+SRC_SAME_PRODUCT = "Released listesinde aynı ürün"
+
+
+def successors(mlfb: str) -> list[tuple[str, str]]:
+    """Kaynağı olan halefler [(MLFB, kaynak)]: önce data/hw_successors.csv (kaynak sütunu zorunlu), sonra Released listesinde
+    aynı ürünün (aynı açıklama) başka MLFB varyantı (`near_released`). İkisi de yoksa boş: halef tahmin edilmez."""
+    n = norm(mlfb)
+    out = [(pretty(s), f"kaynak: {k}") for s, k in _successors().get(n, [])]
+    have = {norm(m) for m, _ in out}
+    out += [(pretty(x), SRC_SAME_PRODUCT) for x in near_released(mlfb) if x not in have]
+    return out
+
+
+def successor_text(mlfb: str, limit: int = 2) -> str:
+    """'Halef: 6ES7 655-5PX11-1XX0 (Released listesinde aynı ürün)'; halef yoksa ''."""
+    sx = successors(mlfb)
+    return "Halef: " + ", ".join(f"{m} ({src})" for m, src in sx[:limit]) if sx else ""
+
+
 def _cpu4(m: re.Match) -> str:
     h = "H" if m.group(3) == "H" else ""
+    if m.group(2) == "3" and m.group(3) in ("F", "E", "X"):     # 41x-3: 'F' = F-CPU PN/DP, 'E' = PN/DP, 'X' = DP (MLFB'nin 8. hanesi)
+        return {"F": f"CPU 41{m.group(1)}F-3 PN/DP (S7-400 F)", "E": f"CPU 41{m.group(1)}-3 PN/DP (S7-400)",
+                "X": f"CPU 41{m.group(1)}-3 DP (S7-400)"}[m.group(3)]
     return f"CPU 41{m.group(1)}-{m.group(2)}{h} (S7-400{'H' if h else ''})"
 
 
@@ -96,6 +133,8 @@ _FAMILY: list[tuple[str, object]] = [
     (r"^6ES71532", "IM 153-2 (ET 200M, redundant)"),
     (r"^6ES71534", "IM 153-4 PN (ET 200M)"),
     (r"^6ES71521", "IM 152-1 (ET 200iSP)"),
+    (r"^6ES71511", "IM 151-1 (ET 200S, PROFIBUS DP)"),
+    (r"^6ES71513", "IM 151-3 PN (ET 200S)"),
     (r"^6ES7151", "IM 151 (ET 200S)"),
     (r"^6ES71556", "IM 155-6 (ET 200SP)"),
     (r"^6ES71555", "IM 155-5 (ET 200MP)"),
@@ -103,6 +142,11 @@ _FAMILY: list[tuple[str, object]] = [
     (r"^6ES71580", "IM 158 (DP/DP coupler)"),
     (r"^6ES71317", "ET 200iSP DI"), (r"^6ES71327", "ET 200iSP DO"),
     (r"^6ES71347", "ET 200iSP AI"), (r"^6ES71357", "ET 200iSP AO"), (r"^6ES71387", "ET 200iSP modül"),
+    # Elektronik modül numaralandırması (131 DI / 132 DO / 134 AI / 135 AO; -4 = ET 200S, -6 = ET 200SP): MLFB yapısından kesin
+    (r"^6ES71314", "ET 200S DI modül"), (r"^6ES71324", "ET 200S DO modül"),
+    (r"^6ES71344", "ET 200S AI modül"), (r"^6ES71354", "ET 200S AO modül"),
+    (r"^6ES71316", "ET 200SP DI modül"), (r"^6ES71326", "ET 200SP DQ modül"),
+    (r"^6ES71346", "ET 200SP AI modül"), (r"^6ES71356", "ET 200SP AQ modül"),
     (r"^6ES713[0-9]4", "ET 200S modül"),
     (r"^6ES713[0-9]6", "ET 200SP modül"),
     (r"^6ES7195", "Bus module / active backplane (ET 200M)"),
@@ -146,7 +190,7 @@ def label(mlfb: str) -> str:
 HW_CLASSES = (
     ("field", "Saha cihazı arayüzü", r"^6ES76555"),                       # CFU (PA / DIQ / CIO HART), Compact FF Link, AFD: AS CPU / I/O değil
     ("cpu", "CPU", r"^6ES7(41\d|31[2-9]|1517|1518|1548)"),
-    ("cp", "CP (haberleşme)", r"^6GK7"),
+    ("cp", "CP (haberleşme)", r"^(6GK7|6ES734[01])"),               # CP 340 / 341 (seri, S7-300) 6ES7 ailesindedir
     ("net", "Ağ bileşeni", r"^6GK[15]"),
     ("im", "IM / DP coupler / link", r"^6ES7(15\d|46\d|36\d)"),
     ("acc", "Aksesuar", r"^6ES7960"),
@@ -165,4 +209,4 @@ def hw_class(mlfb: str) -> tuple[str, str]:
     return "other", "Diğer"
 
 
-__all__ = ["describe", "label", "norm", "hw_class", "HW_CLASSES", "AS_SIDE_CLASSES", "SRC_LIST", "SRC_FAMILY"]
+__all__ = ["successors", "successor_text", "near_released", "describe", "label", "norm", "hw_class", "HW_CLASSES", "AS_SIDE_CLASSES", "SRC_LIST", "SRC_FAMILY"]

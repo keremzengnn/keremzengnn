@@ -213,6 +213,11 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
 - `.s7h` adı = station ID (hex); station listesinde olmayan .s7h silinmiş station kaydı, sayılmaz (`blockmap.orphan_s7h`).
 - NetPro "Partner backup'ta" sütunu (eski "Aynı proje" multiproject'te hep Hayır çıkıyordu).
 
+## HW kesin / halef (2026-12-13, genel kurallar)
+- 'HW kesin N/M' (`quality.station_sure`, envanter `index_page._scan_sure`): .cfg export, doğrulanmış hwtree, VE .s7h station'ı (dosya adı ID hex aynı klasörde HOBJECT1 station kaydına eşleniyor + CPU okundu). HW'si okunamayan (`hobject`) / eşlenemeyen .s7h kesin değil.
+- Halef YALNIZ kaynaklı (`mlfb_info.successors`): Released'ta aynı ürünün başka MLFB varyantı (`near_released`) veya `data/hw_successors.csv` (mlfb, successor, kaynak; kaynak zorunlu, satır uydurulmaz). Yoksa 'halef belirlenemedi'. Tek halef = teklifte MLFB'li satır (`GROUP_HW_SUCC`, kaynak Dayanak'ta); 'Halef modül' teyidi yalnız halefsizler için.
+- MLFB ailesi model adı yalnız MLFB yapısından kesin çıkıyorsa eklenir (tahmin yok); CP 340/341 (6ES7 34[01]) tür = CP.
+
 ## Kullanıcı geri bildirimi (2026-12-09 turu)
 - İç prosedür yolu `analyze.STAGED_PATH`: **V8.2 SP1 → V9.1 SP2 → V10.0 SP2** (8.2.4 / V9.1 yazılmaz).
 - `TECHN71` (DIG_MON, RATIO_P, STATEREP …) = PCS 7 Library V7.1; `RED_IO52` = Siemens Redundant IO library (custom değil).
