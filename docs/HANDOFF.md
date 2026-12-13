@@ -6,6 +6,30 @@
 
 ---
 
+## 0. GÜNCEL DURUM (2026-12-13) — önce bunu oku
+
+Bu bölüm 1-11'den yenidir; çelişirse bu geçerlidir. Çalışma branch'i: `claude/pcs7-parser-cli-setup-xc22u5` (main'e PR ile alınır).
+- **Sürüm 1.1.0** (CHANGELOG). Teknik hafıza: `CLAUDE.md`; son tur kuralları "Gerçek proje turu (2026-12-10)", "Teyit listesi /
+  gerçek proje turu", "Station varlığı HOBJECT1'den" bölümlerinde. Açık işler: `docs/ACIK_ISLER.md`; FAZ 2 planı: `docs/FAZ2_IYILESTIRME_PLANI.md`.
+- **Ölçüm odaklı geliştirme:** `python tools/teklif_degerlendir.py --set <klasör>` (klasörde `eslesme.csv`: teklif, backup, kapsam =
+  yalniz_upgrade | hedef_konfig_degisti | bilinmiyor). Çıktı anonim `ozet.md/json`; `--compare-to` önceki koşuyla fark. Teklifler,
+  backup'lar ve ölçüm klasörü repoya GİRMEZ (yerel). Şimdiye kadar 7 backup, 5 ölçülebilir teklif; yalnız 1'i "yalnız upgrade"
+  (upgrade lisans paketleri orada birebir tuttu). Hedef konfigürasyonu değişen tekliflerde (yeni PC / sanallaştırma / HW) kapsama
+  düşük çıkması araç hatası değil. Yeni "yalnız upgrade" çiftleri en değerli veri.
+- **Kullanıcı kararları (2026-12-10..13):** AdvLb100 = APL V10.0, DRIVR100 = Basis V10.0; tek CPU 410-5H station H sayılmaz;
+  teyit listesi birleşik ve sahibe göre gruplu; know-how protected / tanınmayan author için "üreticiden iste / sahibini sor" yazılmaz;
+  saha arayüzü (CFU PA) / ağ bileşeni Released'ta yoksa etki Düşük; PC station AS değildir; HW'si okunamayan station yine AS sayılır;
+  Released'ta bulunamayan modül için halef yalnız kaynağı olan bilgiyle yazılır (aynı ürünün Released varyantı veya
+  `data/hw_successors.csv`), uydurma yok; müşteri isteğine bağlı kalemler (IPC server, switch, HW yenileme) ölçümde "manuel".
+- **Çalışma düzeni:** ana oturum yönetici; kod `pcs7-developer` agent'larına dosya sahipliğiyle verilir, ana oturum her teslimde
+  tam pytest + demo QA + yedi paketin çıktısını (`fark`) bağımsız doğrular, temiz bir `git worktree`'de testi koşup push'lar.
+- **Veri güvenliği:** repo public. Müşteri adı / proje / PC / station adı, IP, fiyat, teklif içeriği repoya, teste, docs'a girmez
+  (`tests/test_private_guard.py`). Testler sentetik fixture ile (`_dbfwriter`).
+- **Bilinen sınırlar:** hOmSave7 modül ağacı (rack / slot / adres) çözülmedi (HW yalnız .cfg / .s7h'den); archive tag / tag iç-dış
+  ayrımı yok; AS-AS bağlantı ID'si bir PC station'a gidiyorsa bulgu Yüksek (AS ↔ OS haberleşmesi olabilir, backup'tan ayrılamıyor).
+
+---
+
 ## 1. Rolün
 
 Sen bu projenin **baş geliştiricisi ve teknik ortağısın**. Kullanıcı (Kerem) Siemens'te çalışan bir **SIMATIC PCS 7
