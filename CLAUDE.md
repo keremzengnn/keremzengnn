@@ -207,6 +207,9 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
   tek kaynak; QA `CONTRA_STATION_COUNTS`. Gösterim rolü `licenses.role_label` ('single station'). "H-AS'e bağlı OS PC" satırda
   yazılmaz (kullanıcı kararı), yalnız teklif Dayanak bilgi satırında açıklamalı.
 - Roller belliyse backup'ta olmayan tür = 0 (bilinmiyor değil; ister hedef farkı bununla). Client olup server yoksa server bilinmiyor.
+- **Station varlığı HOBJECT1'den** (OBJLEVEL 5 / `blockmap.STATION_TYPES` + S7 program zinciri), HW okunamasa da sayılır:
+  `Station.kind == "hobject"` (cpus / inventory boş, `blockmap.mapped_stations`; ad + proje ile eşlenir, çift sayılmaz). Rapor / envanter /
+  index AS sayısı `an.stations`'tan; 'Released listesinde' cümlesi yalnız HW'si okunanlar için, okunamayanlar "HW okunamadı" + Hardware teyit maddesi.
 - `.s7h` adı = station ID (hex); station listesinde olmayan .s7h silinmiş station kaydı, sayılmaz (`blockmap.orphan_s7h`).
 - NetPro "Partner backup'ta" sütunu (eski "Aynı proje" multiproject'te hep Hayır çıkıyordu).
 

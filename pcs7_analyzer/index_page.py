@@ -118,11 +118,11 @@ def _inventory_quality(inv, fa: dict) -> dict:
         counted = list(fa)
     hw_sure = hw_total = 0
     try:
-        from .inventory import _scan_stations, _stale_dirs
+        from .inventory import _scan_stations, _stale_dirs, _unread_stations
         stale, _ = _stale_dirs(inv)
         exp = getattr(inv, "hw_stations", []) or []
         tree = [t for t in (getattr(inv, "hw_tree_stations", []) or []) if t.project not in stale]
-        hw_total = len(exp) + len(tree) + len(_scan_stations(inv, stale))
+        hw_total = len(exp) + len(tree) + len(_scan_stations(inv, stale)) + len(_unread_stations(inv, stale))
         hw_sure = len(exp) + sum(1 for t in tree if getattr(t, "sure", False))
     except Exception:  # noqa: BLE001 - HW sayısı yoksa satır yazılmaz
         pass
@@ -173,7 +173,9 @@ def summary_lines(out_dir: Path) -> list[str]:
                 c = list(c) + ["", "", ""]
                 cpus[" ".join(x for x in (c[2] or _cpu_name(c[0]), c[1]) if x)] += 1
         cpu_txt = ", ".join(f"{k} ×{n}" if n > 1 else k for k, n in cpus.most_common()) or "CPU tespit edilemedi"
-        lines.append(f"AS: {len(rep['stations'])} station — {cpu_txt}")
+        n_unread = sum(1 for st in rep["stations"] if st.get("kind") == "hobject")
+        lines.append(f"AS: {len(rep['stations'])} station — {cpu_txt}"
+                     + (f" ({n_unread} station'ın HW'si okunamadı)" if n_unread else ""))
     elif _state_rows(inv, "Hardware"):
         hw = [r for r in _state_rows(inv, "Hardware") if r[1] != "-"]
         cpus = Counter(r[2].split(",")[0].split(";")[0].strip() for r in hw if "CPU" in r[2])

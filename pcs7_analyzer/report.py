@@ -620,18 +620,22 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_CHANGE, next(f.detail for f in hw if f.blocking)])
     elif hw and all(f.severity is Severity.LOW for f in hw):
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_OK,
-                     f"Tüm modüller {tgt} Released Modules listesinde [2]. " + " ".join(f.detail for f in hw)])
+                     _released_all_ok(an, tgt) + " ".join(f.detail for f in hw) + unread_note(an)])
     elif hw:
-        rows.append(["AS hardware (CPU, CP, I/O)", STATUS_ATTN, next(f.detail for f in hw if f.severity is not Severity.LOW)])
+        rows.append(["AS hardware (CPU, CP, I/O)", STATUS_ATTN,
+                     next(f.detail for f in hw if f.severity is not Severity.LOW) + unread_note(an)])
     elif no_as_data(an):
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED, NO_AS_TEXT])
     elif "HW_RELEASED" in nc:
-        rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED, nc["HW_RELEASED"]])
+        rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED, nc["HW_RELEASED"] + unread_note(an)])
     elif not (an.stations or getattr(an, "hw_tree", None)):
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED, "HW verisi yok, hardware kontrolü yapılmadı."])
+    elif unread_hw_stations(an) and not any(not s.hw_unread for s in unique_stations(an)) and not getattr(an, "hw_tree", None):
+        rows.append(["AS hardware (CPU, CP, I/O)", STATUS_NOT_CHECKED,
+                     "HW verisi backup'ta okunamadı, hardware kontrolü yapılmadı." + unread_note(an)])
     else:
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_OK,
-                     f"Tüm modüller {tgt} Released Modules listesinde [2]. Değişim gerekmiyor."])
+                     _released_all_ok(an, tgt) + "Değişim gerekmiyor." + unread_note(an)])
 
     if no_as_data(an):
         rows.append(["AS block / library", STATUS_NOT_CHECKED, NO_AS_TEXT])
@@ -820,6 +824,24 @@ def unique_stations(an: Analysis) -> list:
         if old is None or (sum(s.inventory.values()), len(s.cpus)) > (sum(old.inventory.values()), len(old.cpus)):
             best[key] = s
     return list(best.values())
+
+
+def unread_hw_stations(an: Analysis) -> list[str]:
+    """HW verisi backup'ta okunamayan station'lar (HOBJECT1'den biliniyor, kind='hobject'); doğal sıra."""
+    return sorted((s.name for s in unique_stations(an) if getattr(s, "hw_unread", False)), key=_natkey)
+
+
+def unread_note(an: Analysis) -> str:
+    """' N station'ın HW'si backup'ta okunamadı (.s7h yok): X, Y.' (okunamayan yoksa boş)."""
+    names = unread_hw_stations(an)
+    return f" {len(names)} station'ın HW'si backup'ta okunamadı (.s7h yok): {_fmt_list(names, 8)}." if names else ""
+
+
+def _released_all_ok(an: Analysis, tgt: str) -> str:
+    """'Tüm modüller ... listesinde' cümlesi yalnız HW'si okunan station'lar için; okunamayan varsa kapsam yazılır."""
+    if unread_hw_stations(an):
+        return f"HW'si okunan station'ların tüm modülleri {tgt} Released Modules listesinde [2]. "
+    return f"Tüm modüller {tgt} Released Modules listesinde [2]. "
 
 
 def _as_rows(an: Analysis) -> list[list[str]]:

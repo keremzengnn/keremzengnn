@@ -188,6 +188,7 @@ def accepted(ts: TreeStation, min_ratio: float = 0.8) -> bool:
 # --- Tablo satırları ------------------------------------------------------------------------------------------------
 
 HW_HEADERS = ["Station", "Tür", "MLFB", "Model", "FW", "Adet", "V10.0 SP2"]
+HW_UNREAD = "HW okunamadı"        # station HOBJECT1'den biliniyor (sayılır), HW verisi (.s7h / export) backup'ta yok
 KIND_ORDER = ("Rack", "PS", "CPU", "CP", "IM", "modül", "GSD", "Aksesuar", "diğer")
 
 _RACK = re.compile(r"^6ES7 ?(400|390)-")
@@ -341,6 +342,9 @@ def rows_from_items(by_station: dict, released=None) -> list[list]:
     order = {k: i for i, k in enumerate(KIND_ORDER)}
     rows = []
     for st in sorted(by_station, key=lambda s: str(s).lower()):
+        if by_station[st] is None:               # station biliniyor, HW verisi backup'ta okunamadı
+            rows.append([st, "-", "-", "-", "-", "-", HW_UNREAD])
+            continue
         items = merge_items(by_station[st])     # aynı cihazın FW'siz + FW'li kaydı tek, 6GK5 yok
         for (kind, mlfb, model, fw), n in sorted(items.items(),
                                                  key=lambda x: (order.get(x[0][0], 99), x[0][1], x[0][3])):
@@ -365,9 +369,14 @@ def analysis_rows(an) -> list[list]:
     tree = tree_items(an.hw_tree) if an.hw_tree else {}
     items: dict = {}
     for st in an.stations:
+        if getattr(st, "hw_unread", False):
+            items.setdefault(st.name, None)       # aynı adlı okunmuş station varsa onun satırları kalır
+            continue
         if st.kind == "hwtree" and st.name in tree:
             items[st.name] = tree[st.name]
             continue
+        if items.get(st.name, 0) is None:
+            items[st.name] = Counter()      # aynı adlı okunmuş station var: okunamadı işareti kalkar
         c = items.setdefault(st.name, Counter())
         for (order, fw), n in st.inventory.items():
             c[(kind_of(order), order, model_of(order, (getattr(st, "names", None) or {}).get(order, "")), fw)] += n
@@ -383,9 +392,11 @@ def station_summary(rows: list[list]) -> dict:
     for r in rows:
         s = r[6]
         d = by.setdefault(r[0], {"fw": 0, "yok": 0, "oku": 0, "ok": 0, "nc": 0, "oku_m": Counter(), "cfg_m": Counter(),
-                                 "yok_k": Counter()})
+                                 "yok_k": Counter(), "unread": False})
         n = r[5] if isinstance(r[5], int) else 1
-        if "HW Config bu modül için FW tutmaz" in s:
+        if s == HW_UNREAD:
+            d["unread"] = True
+        elif "HW Config bu modül için FW tutmaz" in s:
             d["ok"] += n
             d["cfg_m"][re.sub(r"\s*-\s+", " ", str(r[3] or r[2])).strip()] += n
         elif s.startswith("Kontrol edilmedi"):
@@ -402,6 +413,9 @@ def station_summary(rows: list[list]) -> dict:
             d["ok"] += n
     out = {}
     for st, d in by.items():
+        if d["unread"]:
+            out[st] = "HW backup'ta okunamadı (.s7h yok)"
+            continue
         parts = []
         if d["fw"]:
             parts.append(f"{d['fw']} modül FW güncellemesi gerektiriyor")

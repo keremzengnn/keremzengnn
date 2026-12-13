@@ -146,6 +146,11 @@ class Station:
     as_kind: str = "proses"                                              # 'proses' | 'haberleşme' (block klasörü / chart yok); `_classify_as_kind`
     as_kind_reason: str = ""                                             # sınıflandırma kanıtı (haberleşme ise dolu)
 
+    @property
+    def hw_unread(self) -> bool:
+        """kind='hobject': station varlığı HOBJECT1'den biliniyor, HW verisi (.s7h / export) backup'ta okunamadı."""
+        return self.kind == "hobject"
+
 
 @dataclass
 class HwMatch:
@@ -615,6 +620,33 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
                 st.f_modules += n
         an.stations.append(st)
         log(f"HW (.s7h fallback): {st.name}" + (f" ({st.station_text}, ID zinciri)" if st.station_text else " (proje bazında)"))
+    _add_unread_stations(d, an, log)
+
+
+def _add_unread_stations(d: DiscoveryResult, an: Analysis, log) -> None:
+    """Station varlığı HOBJECT1'den (OBJLEVEL 5 / STATION_TYPES) ve S7 program zincirinden bilinir; HW verisi (.s7h / export)
+    okunamasa da AS sayılır: kind='hobject', cpus / inventory boş. Mevcut station'larla (ad + proje) çift sayılmaz."""
+    if an.blockmap is None:
+        return
+    from .blockmap import mapped_stations
+    lib_dirs = {p.rsplit("/", 1)[0] if "/" in p else "" for p in d.libraries}
+    cands = mapped_stations(an.blockmap, lib_dirs)
+    by_proj: dict[str, int] = Counter(c[0] for c in cands)
+    have: dict[str, int] = Counter(s.project for s in an.stations)
+    for pd, sid, name, stype in cands:
+        if have.get(pd, 0) >= by_proj[pd]:
+            continue                       # projedeki tüm station'lar zaten okunmuş (ad farkı çift sayıma yol açmasın)
+        if any(s.project in (pd, "-") and (_norm(s.name) == _norm(name) or _name_match(name, s.name))
+               for s in an.stations):
+            continue
+        base = f"{pd}/" if pd else ""
+        st = Station(name=name, source=f"{base}hOmSave7/s7hstatx/HOBJECT1.DBF", project=pd or "-", kind="hobject",
+                     station_text=stype)
+        an.stations.append(st)
+        have[pd] += 1
+        an.unknown.add("hwconfig", st.source, f"station {name}: HW verisi (.s7h / export) backup'ta okunamadı; "
+                       "yalnız station varlığı HOBJECT1'den alındı")
+        log(f"Station (HW okunamadı): {name}")
 
 
 def sname_empty(st: Station, groups: dict) -> bool:

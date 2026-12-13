@@ -282,14 +282,23 @@ def _hardware(inv: Inventory) -> None:
         if name in by_station:
             name = f"{name} (.s7h)"
         by_station[name] = items
+    unread = _unread_stations(inv, stale)            # station var (HOBJECT1), HW verisi yok: 'HW okunamadı' satırı
+    for name, pd, _t in unread:
+        by_station.setdefault(name if name not in by_station else f"{name} ({Path(pd).name or '-'})", None)
     sh.rows = hw_view.rows_from_items(by_station, released)
     # Export'u / .s7h'si olmayan projeler: ham DBF taraması tablo yapılmaz, tek teyit maddesi (HW Config export'u iste)
     shown = {p for p, items in _scan_by_project(inv, stale).items() if any(v[2] == SRC_S7H for v in items.values())}
-    missing = [Path(p).name or p or "-" for p in _scan_by_project(inv, stale) if p not in shown]
+    unread_proj = {pd for _n, pd, _t in unread}
+    missing = [Path(p).name or p or "-" for p in _scan_by_project(inv, stale) if p not in shown and p not in unread_proj]
+    if unread:
+        names = sorted(n for n, _p, _t in unread)
+        inv.add_confirm("Hardware", f"{len(names)} station'ın HW'si backup'ta okunamadı (.s7h yok): "
+                        f"{_short_list(names, 8)}. HW Config export'unu (.cfg) veya hOmSave7/s7hstatx altındaki s7h dosyalarını iste.",
+                        "hOmSave7/s7hstatx")
     if missing:
         inv.add_confirm("Hardware", f"{len(missing)} projede HW Config export'u (.cfg) yok ({_short_list(sorted(missing), 8)}): "
                         "CPU / CP / modül listesi için SIMATIC Manager'da HW Config > Station > Export ile .cfg alın", "HW Config")
-    elif not inv.hw_stations and not inv.hw_tree_stations and not scan_sts:
+    elif not inv.hw_stations and not inv.hw_tree_stations and not scan_sts and not unread:
         inv.add_confirm("Hardware", "HW Config export'u (.cfg) yok: CPU / CP / modül listesi için SIMATIC Manager'da "
                         "HW Config > Station > Export ile .cfg alın", "HW Config")
     inv.sheets.append(sh)
@@ -298,6 +307,41 @@ def _hardware(inv: Inventory) -> None:
     if released is not None and any("FW okunamadı" in str(r[6]) or "FW tutmaz" in str(r[6]) for r in sh.rows):
         inv.add_confirm("Hardware", "Bazı modüllerin firmware sürümü backup'tan okunamadı; firmware online "
                         "(Module Information / modül etiketi) ile kontrol edilmeli", "HW Config")
+
+
+def _unread_stations(inv: Inventory, stale: set) -> list[tuple[str, str, str]]:
+    """[(station adı, proje klasörü, tip)]: HOBJECT1'de station kaydı + S7 program zinciri var, HW verisi (export / ağaç /
+    .s7h) okunamadı. Analiz (`analyze._add_unread_stations`) ile aynı kural: ad + proje ile eşlenir, çift sayılmaz."""
+    bm = getattr(inv, "blockmap", None)
+    if bm is None:
+        return []
+    from .blockmap import mapped_stations
+    libs = {p.rsplit("/", 1)[0] if "/" in p else "" for p in getattr(inv.discovery, "libraries", []) or []}
+    cands = [c for c in mapped_stations(bm, libs) if c[0] not in stale]
+    exp_names = {_norm_name(s["name"]) for s in inv.hw_stations}
+    tree = {(t.project, _norm_name(t.name)) for t in inv.hw_tree_stations if t.project not in stale}
+    scan: dict = defaultdict(list)                       # proje -> okunan .s7h station adları (None = adı çözülemeyen)
+    for proj, rel, method, *_ in inv.hw_scan:
+        if method == SRC_S7H and proj not in stale:
+            nm = inv.s7h_station.get(rel)
+            nm = _norm_name(nm) if nm else None
+            if nm not in scan[proj]:
+                scan[proj].append(nm)
+    by_proj = Counter(c[0] for c in cands)
+    read = Counter()
+    for proj, nms in scan.items():
+        read[proj] += len(nms)
+    for proj, nm in tree:
+        read[proj] += 1
+    out = []
+    for pd, _sid, name, stype in cands:
+        nn = _norm_name(name)
+        if (nn in exp_names or _norm_name(Path(pd).name) in exp_names or (pd, nn) in tree or nn in scan.get(pd, [])
+                or read[pd] >= by_proj[pd]):
+            continue
+        out.append((name, pd, stype))
+        read[pd] += 1
+    return out
 
 
 def _scan_stations(inv: Inventory, stale: set) -> dict:
@@ -1530,7 +1574,11 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     scan_sts = _scan_stations(inv, stale)
     for name, items in sorted(scan_sts.items(), key=lambda x: x[0].lower()):
         rows.append(["Hardware", name, _scan_line(items)])
-    if not inv.hw_stations and not inv.hw_tree_stations and not scan_sts:   # export'u olmayan proje: ham HW dosyaları tablo yapılmaz (teyit: _hardware)
+    from .hw_view import HW_UNREAD
+    unread = _unread_stations(inv, stale)
+    for name, _pd, _t in sorted(unread, key=lambda x: x[0].lower()):
+        rows.append(["Hardware", name, HW_UNREAD])          # station var, HW verisi backup'ta yok
+    if not inv.hw_stations and not inv.hw_tree_stations and not scan_sts and not unread:   # export'u olmayan proje: ham HW dosyaları tablo yapılmaz (teyit: _hardware)
         rows.append(["Hardware", "-", "HW Config export yok"])
 
     # 4) OS: proje başına tek satır

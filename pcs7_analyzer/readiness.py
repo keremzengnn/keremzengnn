@@ -151,6 +151,8 @@ def is_h_station(s) -> bool:
     st = ((getattr(s, "station_text", "") or "").split() or [""])[0].upper()
     if st in ("S7-400", "S7-300"):
         return False
+    if st == "S7-400H" and getattr(s, "kind", "") == "hobject":
+        return True            # HW okunamadı: HOBJECT1 station tipi H (OBJTYP 1315650)
     return any(is_h_cpu(o, n) for o, _, n in getattr(s, "cpus", []) or [])
 
 

@@ -109,8 +109,13 @@ def _short(items, n=8) -> str:
 # Hardware
 # ---------------------------------------------------------------------------
 
+def _hw_read_stations(an) -> list:
+    """HW verisi okunan station'lar (kind='hobject': yalnız varlığı HOBJECT1'den biliniyor, CPU / modül yok)."""
+    return [s for s in an.stations if not getattr(s, "hw_unread", False)]
+
+
 def hw_released(c, an):
-    if not an.stations:
+    if not _hw_read_stations(an):
         raise NotChecked("HW Config (.cfg / .s7h) bulunamadı")
     if not an.released_list:
         raise NotChecked("data/released_modules_<versiyon>.csv yok")
@@ -1398,7 +1403,8 @@ def lib_apl_multi_as(c, an):
     versions = _lib_versions(an, "APL")
     v8 = {v: a for v, a in versions.items() if (_apl_version_tuple(v) or (99, 0)) < (9, 0)}
     # gerçek AS sayısı = (proje, ad) başına tek CPU'lu station; yoksa proses block klasörü sayısı (dolu klasör != AS)
-    n_as = len({((s.project or "-").lower(), (s.name or "").strip().lower()) for s in an.stations if s.cpus})
+    n_as = len({((s.project or "-").lower(), (s.name or "").strip().lower()) for s in an.stations
+                 if s.cpus or getattr(s, "hw_unread", False)})     # HW okunamayan station da AS
     if not n_as:
         n_as = len([b for b in an.as_folders if b.counts and getattr(b, "as_kind", "proses") == "proses"])
     if not v8 or n_as < 2 or not an.os_projects:
@@ -1626,7 +1632,7 @@ def _released_v91():
 
 
 def hw_released_dropped(c, an):
-    if not an.stations or not an.released_list:
+    if not _hw_read_stations(an) or not an.released_list:
         raise NotChecked("HW Config (.cfg / .s7h) veya data/released_modules_<versiyon>.csv yok")
     old = _released_v91()
     if old is None:

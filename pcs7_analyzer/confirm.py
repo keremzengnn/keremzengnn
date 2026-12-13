@@ -89,6 +89,12 @@ def _situation_items(an) -> list[ConfirmItem]:
     elif an.pcs7_family and an.pcs7_family_confidence != Confidence.HIGH.value:
         out.append(ConfirmItem("PCS 7 sürümü", f"PCS 7 sürümünü ({an.pcs7_family}) SIMATIC Manager proje özelliklerinden veya Installed Software export'undan teyit et.",
                                "proje dosyaları"))
+    unread = sorted(s.name for s in getattr(an, "stations", []) or [] if getattr(s, "hw_unread", False))
+    if unread:     # station HOBJECT1'den biliniyor (sayıya girer), HW verisi yok
+        out.append(ConfirmItem("Hardware", f"{len(unread)} station'ın HW'si backup'ta okunamadı (.s7h yok): "
+                               f"{', '.join(unread[:8])}" + (f" (+{len(unread) - 8})" if len(unread) > 8 else "")
+                               + ". HW Config export'unu (.cfg) veya hOmSave7/s7hstatx altındaki s7h dosyalarını iste.",
+                               "hOmSave7/s7hstatx"))
     from .quality import is_filled, is_ob_only
     # Eşleme ancak ID zinciri (S7 program -> CPU -> station) kurulamadıysa sorulur; zincir tam ise çözülmüştür
     unsure = [b for b in an.as_folders if is_filled(b) and b.mapping_confidence != Confidence.HIGH.value

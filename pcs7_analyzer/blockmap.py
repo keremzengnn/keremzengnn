@@ -105,6 +105,20 @@ class BlockMap:
         return next((x for x in self.links if x.block_folder and x.block_folder.lower() == low), None)
 
 
+def mapped_stations(bm: "BlockMap", library_projects=()) -> list[tuple[str, int, str, str]]:
+    """HOBJECT1'de station kaydı olan VE bir S7 program zinciri ona bağlanan station'lar: [(proje, station ID, ad, tip)].
+    HW verisi (.s7h / export) okunamasa da station vardır; library (.s7l) projeleri hariç. Sıra: proje, ID."""
+    libs = set(library_projects)
+    out: dict = {}
+    for lk in bm.links:
+        if lk.station_id is None or lk.project in libs:
+            continue
+        hit = bm.stations.get((lk.project, lk.station_id))
+        if hit and hit[0] and hit[1] != STATION_TYPES[1315651]:       # PC station (RTX) AS değildir
+            out.setdefault((lk.project, lk.station_id), (lk.project, lk.station_id, hit[0], hit[1]))
+    return [out[k] for k in sorted(out)]
+
+
 def orphan_s7h(src, rel: str, cache: dict | None = None) -> bool:
     """`BlockMap.is_orphan_s7h`in blockmap'siz hali (envanter): aynı klasördeki HOBJECT1.DBF'te station ID'leri okunur;
     .s7h adı (ID hex) bunlardan biri değilse True (silinmiş station kaydı). DBF yok / okunamadı / ad hex değil -> False."""
@@ -476,4 +490,4 @@ def diagnostics(bm: BlockMap) -> str:
     return "\n".join(out) + "\n"
 
 
-__all__ = ["BlockMap", "ProgramLink", "resolve", "cross_check", "symbol_cross_check", "diagnostics"]
+__all__ = ["BlockMap", "ProgramLink", "mapped_stations", "resolve", "cross_check", "symbol_cross_check", "diagnostics"]

@@ -77,9 +77,11 @@ def test_without_export_hardware_sheet_from_s7h_no_confirm_item(tmp_path):
     shutil.rmtree(bk / "exports")
     inv = build_inventory(bk)
     assert inv.has("Hardware")
-    assert not [c for c in inv.confirm if c.topic == "Hardware"]
+    # Bilinçli güncelleme: AS02'nin station kaydı HOBJECT1'de var ama .s7h yok -> sayılır, 'HW okunamadı' + tek Hardware teyit maddesi
+    hw = [c for c in inv.confirm if c.topic == "Hardware"]
+    assert len(hw) == 1 and "AS02" in hw[0].action and "AS01" not in hw[0].action
     cur = {(r[0], r[1]): r[2] for r in inv.sheet("Mevcut durum").rows}
-    assert ("Hardware", "AS01") in cur
+    assert ("Hardware", "AS01") in cur and cur[("Hardware", "AS02")] == "HW okunamadı"
     assert [t for t in _sheet_texts(inv) if not confirm.is_clean(t)] == []
     assert inv.sheets[-1].name == confirm.SHEET_INVENTORY
 
