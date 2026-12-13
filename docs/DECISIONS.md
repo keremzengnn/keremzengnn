@@ -143,3 +143,9 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 - **Lisans modu:** `upgrade` (varsayılan) / `tam`. Diğer Maliyetler'e yalnız teyitsiz add-on lisansı satırı. v11 şablon düzeni (Teknik Açıklamalar F = Kapsam Dışı; Riskler sayfasında yüzde yazılmaz).
 - **Rapor hizalaması (onaylandı):** lisans bölümü = teklif Ürün listesi satırları (tek kaynak `OfferInputs`); envanter Mevcut durum'a istasyon sayıları satırı; tek opsiyon/add-on tablosu.
 - Değişmeyenler: fiyat yok, halef tahmini yok, FAT/SAT yok.
+
+## 2026-12-13 — Toplu teklif ölçümü (`teklif_degerlendir.py --set`)
+- **Girdi:** klasörde `eslesme.csv` (teklif, backup, kapsam; göreli yollar; backup boş olabilir). Backup başına tek analiz (önbellek); backup'sız teklif yalnız kalem-tipi dağılımına girer. Çıktı `ozet.md` + `ozet.json`.
+- **Anonimleştirme:** teklifler "T1, T2…" (csv sırası); dosya / müşteri adı ve fiyat çıktıya girmez, eşleme yalnız `eslesme.csv`'de. Hata satırlarında yalnız MLFB + kalem tipi.
+- **Kapsam etiketi:** `yalniz_upgrade | hedef_konfig_degisti | bilinmiyor`; özet "tümü" ve "yalniz_upgrade" ayrı verilir (hedef değişen teklifler upgrade kapsamasını bozmasın). Kapsama ve fazla kalem yan yana.
+- **Hata sınıfları:** `kural yok` (eksik, manuel olmayan tip), `manuel` (eksik; IPC-server / network / HW değişimi / diğer), `adet yanlış`, `yanlış kalem / fazla` (araçta var, teklifte yok), `veri okunmuyor` (backup / analiz hatası). `--compare-to` önceki ozet.json ile tip bazında kapsama / fazla farkı.
