@@ -210,6 +210,7 @@ def verified_view(an: Analysis) -> Analysis:
         return an
     v = copy.copy(an)
     v.findings = [f for f in an.findings if f.verified]
+    v.all_findings = list(an.findings)        # kapsam notları için (ör. F-I/O export'ta yok: 'tüm modüller' denmez)
     return v
 
 
@@ -839,8 +840,15 @@ def unread_note(an: Analysis) -> str:
 
 def _released_all_ok(an: Analysis, tgt: str) -> str:
     """'Tüm modüller ... listesinde' cümlesi yalnız HW'si okunan station'lar için; okunamayan varsa kapsam yazılır."""
+    # F-block var ama export'ta F-I/O yok (F Configuration Pack'siz export): F-I/O bu kontrole girmedi, 'tüm modüller' denmez
+    # doğrulanmamış (teyit listesindeki) bulgu da kapsamı daraltır: verified_view'da all_findings
+    f_io = sorted({f.scope for f in (getattr(an, "all_findings", None) or an.findings)
+                   if f.check_id == "HW_F_EXPORT_MISSING" and f.scope})
+    f_note = (f"F-I/O modülleri HW export'ta görünmüyor ({_fmt_list(f_io, 4)}), bu kontrole girmedi. " if f_io else "")
     if unread_hw_stations(an):
-        return f"HW'si okunan station'ların tüm modülleri {tgt} Released Modules listesinde [2]. "
+        return f"HW'si okunan station'ların tüm modülleri {tgt} Released Modules listesinde [2]. " + f_note
+    if f_io:
+        return f"HW'de görünen modüllerin tümü {tgt} Released Modules listesinde [2]. " + f_note
     return f"Tüm modüller {tgt} Released Modules listesinde [2]. "
 
 

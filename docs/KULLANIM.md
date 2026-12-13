@@ -49,7 +49,8 @@ teknik açıklamaları doldurur.
 - **Şablon yoksa:** `teklif_taslak.xlsx` şablondaki sayfa adlarıyla (Proje, Ürün Listesi - Fiyatlama, Mühendislik, Diğer Maliyetler, Teknik Açıklamalar) yazılır.
 - **teklif_dayanak.xlsx:** her kalemin nedeni + Finding ID, risk girdileri (Riskler sayfasına yüzde yazılmaz), PO sayıları (yalnız sayı), teyit edilecek noktalar.
 - **Ayarlar:** `fiyatlama_teslim` (`online` varsayılan | `goods`), `fiyatlama_lisans_modu` (`upgrade` varsayılan | `tam`), `teklif_oneri_notlari` (`true` | `false`).
-- Adedi bilinmeyen kalemde Adet boş kalır; Released Modules listesinde olmayan donanım için MLFB yazılmaz ("halef belirlenemedi").
+- Adedi bilinmeyen kalemde Adet boş kalır. Released Modules listesinde olmayan donanım: kaynaklı tek halef varsa (Released'ta aynı
+  ürünün başka MLFB'si veya `data/hw_successors.csv`) halef MLFB'si yazılır, kaynak Dayanak'ta; yoksa MLFB yazılmaz ("halef belirlenemedi").
 - Şablonda yer kalmayan satırlar uyarı olarak dayanak dosyasında listelenir. Şablonun kendi `#REF!` hataları düzeltilmez, uyarılır.
 - Gerçek teklif ile karşılaştırma (geliştirici): `python tools/teklif_degerlendir.py <gerçek_teklif.xlsx> [--backup <klasör|zip>]` -> `offer_eval.md` (repoya girmez).
 

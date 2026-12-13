@@ -92,6 +92,16 @@ def test_placeholder_not_for_path_like(tmp_path):
     assert "PLACEHOLDER" not in checks(tmp_path)
 
 
+def test_placeholder_bare_question_mark(tmp_path):
+    """Tek başına '?' boş değer yer tutucusudur (ör. partner adı); soru cümlesi ('…mı?') değildir."""
+    (tmp_path / "rapor.md").write_text("AS01: ID NetPro'da ? bağlantısına ait\n", encoding="utf-8")
+    assert "PLACEHOLDER" in checks(tmp_path)
+    (tmp_path / "rapor.md").write_text("- AS01 -> ?: tutarlı\n", encoding="utf-8")
+    assert "PLACEHOLDER" in checks(tmp_path)
+    (tmp_path / "rapor.md").write_text("Proje kısmen V10'a taşındı mı? Müşteriye sor.\n", encoding="utf-8")
+    assert "PLACEHOLDER" not in checks(tmp_path)
+
+
 def test_no_action(tmp_path):
     write_json(tmp_path / "findings.json", [
         {"fid": "F-001", "check_id": "LIB_SFC", "status": "BLOCKER", "action": ""},
@@ -239,7 +249,7 @@ def test_every_qa_check_has_a_firing_fixture():
                "qa_duplicate_as", "qa_os_only_assurance", "qa_bare_mlfb", "qa_word_cell_cut", "qa_status_labels",   # test_qa_quality.py
                "qa_contra_as_count", "qa_contra_blocker", "qa_contra_fsystem", "qa_contra_confirm_count",
                "qa_contra_index_counts", "qa_contra_logic_matrix", "qa_contra_accessory", "qa_contra_clients",
-               "qa_contra_offer_opc", "qa_contra_offer_model", "qa_contra_station_counts"}  # test_qa_contra.py
+               "qa_contra_offer_opc", "qa_contra_offer_model", "qa_contra_station_counts", "qa_contra_as_total"}  # test_qa_contra.py
     assert {c.__name__ for c in QA_CHECKS} == covered
 
 

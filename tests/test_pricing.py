@@ -157,6 +157,22 @@ def test_fill_v11_proje_sheet_and_formulas_kept(tmp_path):
     assert cells["Ürün Listesi - Fiyatlama"][("D", 2)] == "Engineering upgrade paketi"
 
 
+def _all_formulas(path: Path) -> dict[str, list[str]]:
+    with zipfile.ZipFile(path) as z:
+        return {n: re.findall(r"<f\b[^>]*/>|<f\b[^>]*[^/]>.*?</f>|<f>.*?</f>", z.read(n).decode("utf-8"))
+                for n in sorted(z.namelist()) if n.startswith("xl/worksheets/") and n.endswith(".xml")}
+
+
+@pytest.mark.parametrize("layout", ["v11", "old"])
+def test_fill_keeps_every_formula_in_workbook(tmp_path, layout):
+    """Kabul kriteri (FAZ 2): doldurma sonrası şablonun TÜM sayfalarındaki formüller (sayı ve metin) aynı kalır."""
+    tpl = (_v11 if layout == "v11" else _old)(tmp_path / "t.xlsx")
+    pricing.fill_template(_draft(qty_unknown=False), tpl, tmp_path / "o.xlsx")
+    before, after = _all_formulas(tpl), _all_formulas(tmp_path / "o.xlsx")
+    assert sum(map(len, before.values())) > 0
+    assert before == after
+
+
 def test_fill_project_sheet_name_resolved_from_formula(tmp_path):
     """Proje sayfasının adı '3' olabilir: ad Ürün Listesi B/C formülündeki sayfa referansından çözülür (sabit 'Proje' değil)."""
     tpl = _v11(tmp_path / "t3.xlsx", proj_name="3")

@@ -202,6 +202,9 @@ ST_OTHER_PARTNER = "ID NetPro'da başka partnere gidiyor"
 ST_NO_CONN = "ID NetPro'da yok"
 ST_PEER_UNREAD = "karşı taraf block klasörü okunmadı"
 ST_PEER_ID_OTHER = "karşı block ID'si NetPro'da başka partnere gidiyor"
+# NetPro'da bu Local ID'li bağlantı var ama partner (modül / station / proje) adı kayıtta yok (unspecified bağlantı veya başka
+# projedeki partner): partner bilinmediği için 'başka partnere gidiyor' çelişkisi kurulamaz, teyit edilir.
+ST_PARTNER_UNKNOWN = "ID'nin NetPro bağlantısında partner adı yok"
 
 
 @dataclass
@@ -276,6 +279,9 @@ def match_with_netpro(instances_by_as: dict, netpro, station_of: dict | None = N
                 if not found:
                     row.status = ST_NO_CONN
                     row.detail = "NetPro'da bu Local ID'li bağlantı yok" if conns else "NetPro okunamadı"
+                elif plabel is None and not partner:
+                    row.status = ST_PARTNER_UNKNOWN
+                    row.detail = "NetPro bağlantı kaydında partner adı yok"
                 elif plabel is None:
                     if _fold(partner) in owner_stations:
                         row.status = ST_PEER_UNREAD
@@ -320,13 +326,14 @@ def summary_lines(rows: list[CommMatch]) -> list[str]:
     """(AS, partner, durum) bazında özet: 'AS02 -> AS03: tutarlı (ID 0x0C; 1 send / 0 recv instance)'."""
     groups: dict = {}
     for r in rows:
-        groups.setdefault((r.as_label, r.partner or "?", r.status), []).append(r)
+        groups.setdefault((r.as_label, r.partner or "", r.status), []).append(r)
     out = []
     for (a, p, st), rs in sorted(groups.items()):
         ids = sorted({r.id for r in rs})
         send = len({r.db for r in rs if r.role == "send"})
         recv = len({r.db for r in rs if r.role == "recv"})
         other = len({r.db for r in rs if r.role not in ("send", "recv")})
-        parts = [f"{send} send", f"{recv} recv"] + ([f"{other} rol ?"] if other else [])
-        out.append(f"{a} -> {p}: {st} (ID {', '.join(f'0x{i:X}' for i in ids)}; {' / '.join(parts)} instance)")
+        parts = [f"{send} send", f"{recv} recv"] + ([f"{other} rolü okunamadı"] if other else [])
+        to = f" -> {p}" if p else ""                     # partner yok (ID NetPro'da yok / partner adı yok): ok yazılmaz
+        out.append(f"{a}{to}: {st} (ID {', '.join(f'0x{i:X}' for i in ids)}; {' / '.join(parts)} instance)")
     return out

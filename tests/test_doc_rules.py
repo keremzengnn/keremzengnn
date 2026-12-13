@@ -9,7 +9,7 @@ import pytest
 
 from pcs7_analyzer import licenses, released_extract
 from pcs7_analyzer.checks import ACTIONS, CHECKS, NotChecked, get_check
-from pcs7_analyzer.model import Confidence
+from pcs7_analyzer.model import Confidence, Severity
 from pcs7_analyzer.released_modules import MatchStatus, ReleasedModules
 
 DATA = Path(__file__).resolve().parent.parent / "pcs7_analyzer" / "data"
@@ -168,6 +168,17 @@ def test_released_dropped_flags_v91_only_modules(tmp_path):
     assert any("[8]" in s for s in f[0].sources)
     with pytest.raises(NotChecked):
         run("HW_RELEASED_DROPPED", an_())
+
+
+def test_released_dropped_severity_follows_hw_class(tmp_path):
+    """HW_RELEASED ile aynı etki kuralı: yalnız saha arayüzü (CFU) düştüyse Düşük; AS donanımı (I/O) varsa check etkisi (Orta)."""
+    nf = MatchStatus.NOT_FOUND.value
+    cfu = NS(kind="modül", status=nf, order="6ES7 655-5PX11-0XX0", fw="V1.2", count=2, stations=["AS01"])
+    io = NS(kind="modül", status=nf, order="6ES7 654-0UE23-0XX1", fw="", count=1, stations=["AS01"])
+    only_cfu = run("HW_RELEASED_DROPPED", an_(stations=[st()], hw_matches=[cfu], released_list=_released(tmp_path)))
+    assert len(only_cfu) == 1 and only_cfu[0].severity is Severity.LOW
+    both = run("HW_RELEASED_DROPPED", an_(stations=[st()], hw_matches=[cfu, io], released_list=_released(tmp_path)))
+    assert both[0].severity is get_check("HW_RELEASED_DROPPED").severity
 
 
 def test_released_v91_csv_is_reproducible_and_complete_enough():

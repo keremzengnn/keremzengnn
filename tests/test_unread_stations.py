@@ -65,6 +65,22 @@ def test_all_read_keeps_original_sentence(tmp_path):
     assert "okunamadı (.s7h yok)" not in md and "HW'si okunan station" not in md
 
 
+def test_released_sentence_excludes_missing_f_io():
+    """F-block var ama export'ta F-I/O yok (HW_F_EXPORT_MISSING): 'Tüm modüller listede' denmez, F-I/O kapsam dışı yazılır."""
+    from types import SimpleNamespace as NS
+    from pcs7_analyzer.report import _released_all_ok
+    st = NS(name="AS01", project="P", inventory={"x": 1}, cpus=[1], hw_unread=False)
+    f = NS(check_id="HW_F_EXPORT_MISSING", scope="AS01")
+    txt = _released_all_ok(NS(stations=[st], findings=[f]), "V10.0 SP2")
+    assert not txt.startswith("Tüm modüller") and "F-I/O modülleri HW export'ta görünmüyor (AS01)" in txt
+    assert _released_all_ok(NS(stations=[st], findings=[]), "V10.0 SP2").startswith("Tüm modüller V10.0 SP2")
+    # doğrulanmamış (teyit listesindeki) bulgu ana tablo görünümünde yok ama kapsamı yine daraltır (report.verified_view)
+    from pcs7_analyzer.report import verified_view
+    low = NS(check_id="HW_F_EXPORT_MISSING", scope="AS01", verified=False)
+    v = verified_view(NS(stations=[st], findings=[low]))
+    assert v.findings == [] and "F-I/O" in _released_all_ok(v, "V10.0 SP2")
+
+
 def test_inventory_lists_unread_station(tmp_path):
     _two_stations_one_s7h(tmp_path)
     inv = build_inventory(tmp_path)

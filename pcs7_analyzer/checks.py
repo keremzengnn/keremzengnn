@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from . import docrefs
 from .fmt import fmt_date, fmt_month, fmt_num
 from .model import Confidence, Finding, Severity
-from .parsers.comm_params import (ST_NO_CONN, ST_NO_PEER, ST_OK, ST_OTHER_PARTNER, ST_PEER_ID_OTHER, ST_PEER_UNREAD)
+from .parsers.comm_params import (ST_NO_CONN, ST_NO_PEER, ST_OK, ST_OTHER_PARTNER, ST_PARTNER_UNKNOWN, ST_PEER_ID_OTHER,
+                                  ST_PEER_UNREAD)
 from .parsers.subblk import lang_name
 from .parsers.wincc import archive_manager_summary
 
@@ -449,7 +450,7 @@ def _comm_group(an, statuses) -> dict:
     out: dict = {}
     for m in getattr(an, "comm_matches", None) or []:
         if m.status in statuses:
-            out.setdefault(m.as_label, {}).setdefault(m.partner or "?", []).append(m)
+            out.setdefault(m.as_label, {}).setdefault(m.partner or "", []).append(m)    # boş partner metne '?' olarak girmez
     return out
 
 
@@ -497,6 +498,13 @@ def comm_peer_unread(c, an):
             out.append(_f(c, f"{label} -> {partner}: {_short(dbs, 4)}: karşı AS'in block klasörü okunamadı, R_ID eşleşmesi kontrol edilemedi.",
                           _comm_src(an, label), Confidence.LOW, scope=label,
                           confirm=f"{label} -> {partner} bağlantılarında ({_short(dbs, 2)}) karşı AS'in block klasörünü / R_ID'sini kontrol et."))
+    # NetPro'da bağlantı var ama partner adı yok: partner bilinmeden 'başka partnere gidiyor' (COMM_ID_CONFLICT) denmez
+    for label, parts in sorted(_comm_group(an, {ST_PARTNER_UNKNOWN}).items()):
+        dbs = sorted({_comm_row_txt(m) for rows in parts.values() for m in rows})
+        out.append(_f(c, f"{label}: {_short(dbs, 4)}: ID'nin NetPro bağlantısında partner adı yok (unspecified bağlantı veya başka "
+                         "projedeki partner); R_ID eşleşmesi kontrol edilemedi.",
+                      _comm_src(an, label), Confidence.LOW, scope=label,
+                      confirm=f"{label} bağlantılarında ({_short(dbs, 2)}) NetPro'da partner station'ı ve karşı block'un R_ID'sini kontrol et."))
     return out
 
 
@@ -533,8 +541,9 @@ def blk_custom(c, an):
     for b in an.as_folders:
         if not b.custom_blocks:
             continue
+        memo = getattr(b, "memo_available", True)          # DBT yoksa instance sayısı bilinmiyor: '[0 inst.]' yazılmaz
         items = [f"FB{x.number} {x.name or '(header yok)'}" + (" STL" if lang_name(x.lang) == "STL" else "")
-                 + f" [{x.instances} inst.]" for x in b.custom_blocks]
+                 + (f" [{x.instances} inst.]" if memo else "") for x in b.custom_blocks]
         d = f"{b.as_label}: {len(items)} custom FB: " + _short(items, 6)
         if b.unknown_authors:
             d += ". Sınıflandırılmamış author kodları: " + ", ".join(b.unknown_authors[:8])
@@ -545,7 +554,7 @@ def blk_custom(c, an):
 def blk_unused(c, an):
     out = []
     for b in an.as_folders:
-        if not b.memo_available:
+        if not b.memo_available or getattr(b, "truncated_records", 0):     # kesik DBF: eksik instance DB'leri 'yok' sayılmaz
             continue
         unused = [f"FB{x.number} {x.name}" for x in b.custom_blocks if x.instances == 0]
         if unused or b.unused_library_fbs:
@@ -1643,11 +1652,15 @@ def hw_released_dropped(c, an):
             and old.match(m.order).entries]
     if not hits:
         return []
+    from .mlfb_info import AS_SIDE_CLASSES, hw_class
+    # HW_RELEASED ile aynı etki kuralı (aynı olgu): yalnız saha arayüzü / ağ bileşeni düştüyse Düşük, AS donanımı varsa check'in etkisi
+    sev = None if {hw_class(m.order)[0] for m in hits} & AS_SIDE_CLASSES else Severity.LOW
     return [_f(c, f"{len(hits)} modül tipi Released Modules V9.1 listesinde vardı, V10.0 SP2 listesinde yok: "
                   + _short([f"{m.order} {m.fw} ×{m.count} ({', '.join(m.stations)}"
                             + (f"; {_sx}" if (_sx := successor_text(m.order)) else "") + ")" for m in hits], 6).replace("  ", " ")
                   + ". V10.0 SP2'de released değil -> değişim planlanmalı.",
-               [an.released_list, "released_modules_V9.1.csv", RELEASED_V91], scope=hits[0].stations[0] if hits[0].stations else "")]
+               [an.released_list, "released_modules_V9.1.csv", RELEASED_V91], scope=hits[0].stations[0] if hits[0].stations else "",
+               severity=sev)]
 
 
 def as_min_po_memory(c, an):

@@ -51,6 +51,17 @@ def test_peer_unread_is_confirm_item():
     assert K.comm_id_conflict(K.get_check("COMM_ID_CONFLICT"), _an([], [])) == []
 
 
+def test_unknown_partner_is_confirm_not_conflict_and_no_question_mark():
+    """Partner adı NetPro'da yoksa COMM_ID_CONFLICT (Yüksek) değil, COMM_PEER_UNREAD teyit maddesi; metinde '?' yok."""
+    an = _an([_m("AS01", 7, C.ST_PARTNER_UNKNOWN, ""), _m("AS01", 8, C.ST_NO_CONN, "")], [_b("AS01")])
+    assert K.comm_id_conflict(K.get_check("COMM_ID_CONFLICT"), an) == []
+    f = K.comm_peer_unread(K.get_check("COMM_PEER_UNREAD"), an)
+    assert len(f) == 1 and f[0].confidence.value == "low" and f[0].confirm_action
+    assert "partner adı yok" in f[0].detail and "?" not in f[0].detail
+    g = K.comm_peer_mismatch(K.get_check("COMM_PEER_MISMATCH"), an)
+    assert len(g) == 1 and "?" not in g[0].detail and g[0].detail.startswith("AS01: ")
+
+
 def test_comm_std_drops_no_data_sentence_when_matched():
     b = _b("AS01", fb_by_name={"SEND_R": 209}, fb_instances_eff={209: 3})
     c = K.get_check("COMM_STD")

@@ -16,7 +16,8 @@ from pathlib import Path
 
 HATA, UYARI = "HATA", "UYARI"
 CELL_WORD_LIMIT = 25
-PLACEHOLDERS = re.compile(r"\b(TODO|TBD|FIXME|XXX|lorem ipsum|lorem)\b|(?<![\w/])N/A(?![\w/])", re.I)
+# tek başına '?' (ör. "NetPro'da ? bağlantısına", "AS -> ?:") = boş değer yer tutucusu; soru cümlesi ('…mı?') değil
+PLACEHOLDERS = re.compile(r"\b(TODO|TBD|FIXME|XXX|lorem ipsum|lorem)\b|(?<![\w/])N/A(?![\w/])|(?<=\s)\?(?=[\s'’:])", re.I)
 EXCEL_ERRORS = ("#REF!", "#NAME?", "#DIV/0!", "#VALUE!", "#N/A", "#NUM!", "#NULL!")
 SECRET_PATTERNS = [(re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "IP adresi"),
                    (re.compile(r"(?i)\b(password|passwd|şifre|parola)\s*[:=]\s*\S+"), "şifre")]
@@ -557,6 +558,30 @@ def qa_contra_as_count(q):
                     + "; ".join(f"{n} AS, {h} H ({w})" for (n, h), w in sorted(seen.items())))
 
 
+_AS_TOTAL_MD = re.compile(r"\*\*AS:\*\*\s*(\d+) station\b")              # rapor 'Mevcut mimari'
+_AS_TOTAL_INDEX = re.compile(r"\bAS:\s*(\d+) station\b")                 # index.html özet satırı
+_AS_TOTAL_OFFER = re.compile(r"—\s*(\d+) AS\b")                          # teklif Mühendislik: 'upgrade — 2 AS (1 H), …'
+
+
+def qa_contra_as_total(q):
+    """Toplam AS sayısı tek: rapor 'Mevcut mimari', index.html özeti ve teklif Mühendislik açıklaması aynı sayıyı yazar
+    (H sayısı yazılmayan '2 AS' satırları da; qa_contra_as_count yalnız '(N H)' biçimini karşılaştırır)."""
+    seen: dict[int, str] = {}
+    for where, t in _texts(q):
+        if where.startswith("rapor.md"):
+            for m in _AS_TOTAL_MD.finditer(t):
+                seen.setdefault(int(m.group(1)), where)
+    idx = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", q.texts.get("index.html", ""))))
+    for m in _AS_TOTAL_INDEX.finditer(idx):
+        seen.setdefault(int(m.group(1)), "index.html")
+    for r in (q.offer or {}).get("Mühendislik", []):
+        for m in _AS_TOTAL_OFFER.finditer(" | ".join(str(c) for c in r)):
+            seen.setdefault(int(m.group(1)), "teklif_taslak.xlsx/Mühendislik")
+    if len(seen) > 1:
+        yield Issue(HATA, "CONTRA_AS_TOTAL", "Toplam AS sayısı çıktılar arasında farklı: "
+                    + "; ".join(f"{n} AS ({w})" for n, w in sorted(seen.items())))
+
+
 _NO_BLOCKER = re.compile(r"engelleyen bir (?:blok|block), library (?:veya|ve) hardware bulunmadı|engelleyici (?:bulgu )?yok", re.I)
 
 
@@ -763,7 +788,7 @@ QA_CHECKS = [qa_unreadable,
              # çelişki kontrolleri
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
              qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
-             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts]
+             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

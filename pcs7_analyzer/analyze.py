@@ -202,6 +202,7 @@ class BlockFolderResult:
     memo_block_size: int = 0
     memo_issues: dict = field(default_factory=dict)          # {DBT anomali: n}
     bad_records: int = 0
+    truncated_records: int = 0                            # kesik SUBBLK.DBF: header'a göre dosyada olmayan kayıt
     sfb_instances: dict = field(default_factory=dict)     # {SFB no: instance DB sayısı}
     other_types: dict = field(default_factory=dict)       # {SUBBLKTYP kodu: kayıt sayısı} (bilinmeyen alt kayıt)
     standard_blocks: list = field(default_factory=list)  # header'sız, isimden Siemens standart block (ÇIKARIM)
@@ -791,6 +792,7 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
     res.memo_format, res.memo_block_size = bf.memo_format, bf.memo_block_size
     res.memo_issues = dict(bf.memo_issues)
     res.bad_records = bf.bad_records
+    res.truncated_records = getattr(bf, "truncated_records", 0)
     res.other_types = dict(bf.other_types)
     # Know-how protected: Siemens library block'ı şifreli olması normal (listelenmez, sadece sayılır); asıl risk
     # Siemens dışı şifreli block (integratör / tanınmayan author / header'sız; F-System ve standart hariç)
@@ -1684,7 +1686,8 @@ def _analyze_project_class(an: Analysis) -> None:
     confirmed = False
     prot = sum(len(b.protected) for b in folders)
     if prot:
-        reasons.append(f"know-how protected, tanınmayan author'lu block: {prot}")
+        # b.protected = Siemens DIŞI şifreli block'lar (integratör + tanınmayan author); 'tanınmayan' denmez (integratör bilinebilir)
+        reasons.append(f"know-how protected, Siemens dışı author'lu block: {prot}")
     cats = Counter(c.category for b in folders for c in b.custom_blocks)
     integ = cats[CAT_CUSTOM]
     non_siemens = integ + cats[CAT_UNKNOWN_AUTHOR] + cats[CAT_PROTECTED_NON_SIEMENS]
@@ -1931,6 +1934,11 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
                 log(traceback.format_exc())
         if bfr.bad_records:
             _unk(an, "blocks", info.dbf, f"{bfr.bad_records} SUBBLK kaydı okunamadı (atlandı)", where="BLKNUMBER")
+        if getattr(bfr, "truncated_records", 0):     # kesik dosya: sayılar eksik, sessiz geçilmez (uyarı + unknown.log)
+            msg = (f"SUBBLK.DBF kesik, header'daki {bfr.truncated_records} kayıt dosyada yok; "
+                   "bu klasörün block / instance sayıları eksik")
+            an.warnings.append(f"{info.dbf}: {msg}")
+            _unk(an, "blocks", info.dbf, msg, where="SUBBLK.DBF")
         record_instance_issues(bfr, an.unknown, info.dbt or info.dbf)   # neden başına bir satır (+ DBT anomalileri)
         if bfr.other_types:
             an.unknown.add("blocks", info.dbf, "tanınmayan SUBBLKTYP alt kayıtları (sayılmadı): " + ", ".join(

@@ -59,6 +59,17 @@ def test_match_missing_peer_and_unknown_id(tmp_path):
     assert {r.status for r in only_a if r.id in (0x10, 0x11)} == {C.ST_PEER_UNREAD}
 
 
+def test_match_partner_name_missing_is_unknown_not_conflict(tmp_path):
+    """NetPro'da Local ID'li bağlantı var ama partner adı (modül / station / proje) boş: 'başka partnere gidiyor' denmez."""
+    inst = _inst(tmp_path)
+    np_ = N(pc_stations=[], connections=[conn("ASA", 6, "", partner_station="", partner_project="")])
+    rows = {(r.as_label, r.db, r.id): r for r in C.match_with_netpro({"ASA": inst["ASA"]}, np_)}
+    assert rows["ASA", 12, 6].status == C.ST_PARTNER_UNKNOWN and rows["ASA", 12, 6].partner == ""
+    lines = C.summary_lines(list(rows.values()))
+    assert not any(" ?" in x or "?:" in x for x in lines)
+    assert any(x.startswith(f"ASA: {C.ST_PARTNER_UNKNOWN} (ID 0x6") for x in lines)
+
+
 def test_tcon_par(tmp_path):
     blk = bytearray(64)
     blk[0:2] = b"\x00\x40"

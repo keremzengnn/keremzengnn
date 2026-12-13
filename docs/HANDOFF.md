@@ -64,6 +64,8 @@ yazıyor; mesajları dağınık olabilir, niyeti çıkar, belirsizse **tek** net
 
 ## 3. Mevcut durum (devir anı)
 
+> Tarihsel kayıt (2026-12-06/07). Güncel durum ve kararlar bölüm 0'da; test sayısı, açık işler ve halef kuralı burada eskidir.
+
 - Repo: `keremzengnn/keremzengnn` (**PUBLIC**). Branch: `claude/pcs7-parser-cli-setup-xc22u5` (PR açılmadı).
 - **Güncel durum (2026-12-06): önce `docs/ACIK_ISLER.md` (açık işler + karar notları) ve `docs/YOL_HARITASI_v1_1.md` oku.**
   Son tur: HW ağacı (hOmSave7), PO (OS: Info.LicCount; AS RT PO: MELDOM driver hariç), lisans upgrade zinciri, NetPro S7
@@ -79,8 +81,8 @@ yazıyor; mesajları dağınık olabilir, niyeti çıkar, belirsizse **tek** net
   - **Yeni:** `pcs7_analyzer/offer/` paketi (FAZ 2, devam ediyor: `xlsxread`, `mlfb_lookup`, `rules` = `OfferInputs` tek kaynak, `excel`, `eval`); çıktılar `teklif_taslak.xlsx` + `teklif_dayanak.xlsx`. Ayrıca `docrefs.py`, `licenses._step_rows`, `an.project_class`, `an.net_structure`.
   - **Yeni veri dosyaları** (`pcs7_analyzer/data/`): `released_modules_V9.1.csv`, `min_po_by_memory.csv`, `doc_pages.json`, `required_setups.json`, `license_items_V10.0.csv` (Katalog ST PCS 7 2024'ten tam/upgrade/opsiyon lisans MLFB'leri, fiyatsız), `pricing_texts.json`, `license_upgrades_V10.0.csv`. Yeni dosya adlarında 'catalog/katalog/price/fiyat' geçmez (.gitignore bunları yok sayar; geçmişte `offer/catalog.py` commit edilmedi ve CI kırıldı).
   - **Yeni kurallar:** OS_LIMITS, LIC_ARCHIVE_TAGS, LIC_PDM_TAGS, AS_MIN_PO_MEMORY, HW_CPU_PROPS, LIB_APL_BASIS_PAIR, HW_RELEASED_DROPPED, OS_LANGUAGE, COMM_HIDDEN, PROJ_STANDARD (CLAUDE.md tablosunda kaynaklarıyla).
-  - **Kullanıcı kararları (teklif):** teklif Excel'ine yeni sayfa eklenmez; mühendislik saatini ekip hesaplar (Hours boş, Description'a parametreler); PO paket adedine dönüştürülmez; lisans modu upgrade/tam; fiyat/halef/FAT-SAT yok. Ayrıntı CLAUDE.md "Teklif Excel'i" ve DECISIONS.md.
-  - **Çalışma ağacında commit'siz iş olabilir** (`pricing.py`, `offer/rules.py`, `settings.py`, `tests/test_pricing.py`): `git status` bak, başka agent'ın dosyasına dokunma.
+  - **Kullanıcı kararları (teklif):** teklif Excel'ine yeni sayfa eklenmez; mühendislik saatini ekip hesaplar (Hours boş, Description'a parametreler); PO paket adedine dönüştürülmez; lisans modu upgrade/tam; fiyat / halef tahmini / FAT-SAT yok (2026-12-13'ten beri yalnız kaynaklı halef yazılır). Ayrıntı CLAUDE.md "Teklif Excel'i" ve DECISIONS.md.
+  - (2026-12-06 notu, artık geçersiz: o tarihteki commit'siz dosyalar commit edildi.) Her oturumda yine `git status` bak.
   - Açık işler: `docs/ACIK_ISLER.md` (Senden / Bende bekleyen).
 - Eski durum notu: tüm testler geçiyor (~444), Windows CI (`.github/workflows/windows.yml`) yeşil, CI `PCS7Analyzer.exe`
   artifact'ı üretiyor (Actions → son run → Artifacts → `PCS7Analyzer-windows`).

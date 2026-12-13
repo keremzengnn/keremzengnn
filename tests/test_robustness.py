@@ -176,6 +176,31 @@ def test_subblk_bad_numeric_field_keeps_folder(tmp_path):
     assert bf.n_records == 3
 
 
+def test_subblk_truncated_body_is_reported(tmp_path):
+    """Kesik SUBBLK.DBF (header 3 kayıt, dosyada 1): sessiz eksik sayım yok; truncated_records + uyarı, BLK_UNUSED susar."""
+    from types import SimpleNamespace as NS
+    from pcs7_analyzer import checks
+    from pcs7_analyzer._dbfwriter import write_dbf, SUBBLK_FIELDS
+    from pcs7_analyzer.parsers.subblk import parse_subblk, clear_cache
+    import pcs7_analyzer._vendor.dbfread as dbfread
+    recs = [dict(SUBBLKTYP="00014", BLKNUMBER=f"0199{i}", BLOCKNAME=f"B{i}", USERNAME="BM") for i in range(3)]
+    p = tmp_path / "SUBBLK.DBF"
+    write_dbf(p, SUBBLK_FIELDS, recs)
+    t = dbfread.DBF(str(p), encoding="latin1", load=False)
+    p.write_bytes(p.read_bytes()[: t.header.headerlen + t.header.recordlen])     # yalnız ilk kayıt kaldı
+    clear_cache()
+    bf = parse_subblk(p, with_instances=False)
+    assert bf.truncated_records == 2
+    full = tmp_path / "ok"
+    full.mkdir()
+    write_dbf(full / "SUBBLK.DBF", SUBBLK_FIELDS, recs)
+    assert parse_subblk(full / "SUBBLK.DBF", with_instances=False).truncated_records == 0
+    b = NS(as_label="AS01", memo_available=True, truncated_records=2, info=NS(dbf="x"), unused_library_fbs=["FB1 X"],
+           custom_blocks=[NS(number=1, name="X", instances=0)])
+    c = checks.get_check("BLK_UNUSED")
+    assert c.func(c, NS(as_folders=[b])) == []
+
+
 def test_subblk_truncated_header_clear_error(tmp_path):
     import pytest
     from pcs7_analyzer.parsers.subblk import parse_subblk, clear_cache

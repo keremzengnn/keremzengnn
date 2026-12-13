@@ -7,7 +7,8 @@ okunmaz, human review, her faz sonunda özet → test + demo QA + sızıntı tar
 - Fiyat, maliyet, kur, marj hiçbir yerde işlenmez.
 - Doğrulanmamış bilgi kullanıcı çıktısında ana tabloya girmez; çıktının sonunda tek "Teyit edilecek noktalar" listesinde,
   aksiyon cümlesi olarak durur. Dahili güven modeli (`Confidence`) ve geliştirici tanı dosyaları kalır.
-- Halef (successor) ürün kaynağı yok: uyumsuz donanım için "halef belirlenemedi" yazılır, tahmin yapılmaz.
+- Halef (successor) tahmin yapılmaz: yalnız kaynaklı halef (Released'ta aynı ürünün başka MLFB'si veya `data/hw_successors.csv`,
+  2026-12-13); kaynak yoksa "halef belirlenemedi".
 - Teklif Excel'i doldurma (FAZ 2) arka plan işidir; kod ayrıca onay alır. Öncelik FAZ 0 → 1 → 3.
 - FAT/SAT/eğitim kalemi eklenmez.
 - Kod barındırma şimdilik değişmez.

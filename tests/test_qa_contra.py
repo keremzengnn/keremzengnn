@@ -19,6 +19,19 @@ def test_contra_as_count_fires_and_clean(tmp_path):
     assert "CONTRA_AS_COUNT" not in checks(tmp_path)
 
 
+def test_contra_as_total_without_h_part(tmp_path):
+    """H'siz '3 AS' satırı da karşılaştırılır (rapor ↔ index.html ↔ teklif Mühendislik)."""
+    (tmp_path / "rapor.md").write_text("- **AS:** 3 station (H: 0, H olmayan: 3).\n", encoding="utf-8")
+    (tmp_path / "index.html").write_text("<p>AS: 3 station — CPU 416-2 DP V5.3</p>", encoding="utf-8")
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Mühendislik": [["Position", "Description"], ["0020", "upgrade — 2 AS, 19 PC"]]})
+    c = checks(tmp_path)
+    assert c["CONTRA_AS_TOTAL"][0].level == HATA and "2 AS" in c["CONTRA_AS_TOTAL"][0].message
+    write_xlsx(tmp_path / "teklif_taslak.xlsx", {"Mühendislik": [["Position", "Description"], ["0020", "upgrade — 3 AS, 19 PC"]]})
+    assert "CONTRA_AS_TOTAL" not in checks(tmp_path)
+    (tmp_path / "index.html").write_text("<p>AS: 4 station — x</p>", encoding="utf-8")
+    assert "index.html" in checks(tmp_path)["CONTRA_AS_TOTAL"][0].message
+
+
 def test_contra_blocker(tmp_path):
     write_json(tmp_path / "findings.json", [{"fid": "F-001", "status": "BLOCKER", "guven": "KANIT", "action": "x"}])
     (tmp_path / "rapor.md").write_text("Upgrade'i engelleyen bir blok, library veya hardware bulunmadı.\n", encoding="utf-8")

@@ -112,6 +112,23 @@ def test_project_class_nonstandard_reasons_and_thresholds():
     assert len(fs) == 1 and fs[0].severity is Severity.MEDIUM and fs[0].confidence == Confidence.HIGH
 
 
+def test_project_class_protected_label_not_unknown_author():
+    """b.protected = Siemens dışı şifreli block'lar (integratör dahil): 'tanınmayan author' denmez."""
+    an = an_([folder(custom_blocks=[cb()], protected=["FB900", "FB901"], counts={"FB": 100})])
+    A._analyze_project_class(an)
+    txt = "; ".join(an.project_class.reasons)
+    assert "know-how protected, Siemens dışı author'lu block: 2" in txt and "tanınmayan author'lu block" not in txt
+
+
+def test_blk_custom_no_instance_count_without_dbt():
+    """SUBBLK.DBT yoksa instance sayısı bilinmiyor: '[0 inst.]' yazılmaz (DBT varsa yazılır)."""
+    x = NS(number=900, name="MOTOR", lang="1", instances=0, category="Custom", author="BM")
+    no_memo = run("BLK_CUSTOM", an_([folder(custom_blocks=[x], memo_available=False)]))
+    assert "FB900 MOTOR STL" in no_memo[0].detail and "inst." not in no_memo[0].detail
+    memo = run("BLK_CUSTOM", an_([folder(custom_blocks=[x], memo_available=True)]))
+    assert "[0 inst.]" in memo[0].detail
+
+
 def test_project_class_count_threshold_and_ratio_boundary():
     big = folder(custom_blocks=[cb()] * 26, counts={"FB": 1000})
     an = an_([big])

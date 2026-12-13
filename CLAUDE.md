@@ -60,8 +60,8 @@ Aynı isimli dosyalar (SUBBLK.DBF vb.) her block klasöründe tekrar eder: **her
   `DRIV(ER|R)\d{2,3}` (`DRIVER81`, **`DRIVR100`**). Versiyon: 2 hane `91`→V9.1, 3 hane `100`→V10.0 (kullanıcı teyitli,
   2026-12-10). Tek kategori tanımı `subblk.block_category` (envanter, rapor, Excel, checks hepsi bunu kullanır): Siemens library block'u
   şifreli olsa da NORMAL, listelenmez (Modbus / haberleşme / Logic Matrix / SFC / F-System / V7.1 hariç); listelenenler: Custom
-  (`data/known_integrators.json`: BM, MANAR, UK), **Şifreli, Siemens dışı** (asıl risk), **Tanınmayan author** (ÇIKARIM, kullanıcı
-  teyit eder), Header'sız. Siemens sayılmayan / teyitsiz kodlar: `BTECN100`, `LibBCM`, `S7LibIL`, `IK_RTSYS`, `AdvLibMK`, `TEAMPA`.
+  (`data/known_integrators.json`: BM, MANAR, UK …), **Şifreli, tanınmayan author** (asıl risk), **Tanınmayan author** (custom
+  sayılır; ayrı teyit maddesi üretilmez, 2026-12-10), Header'sız. Siemens sayılmayan / teyitsiz kodlar: `BTECN100`, `LibBCM`, `S7LibIL`, `IK_RTSYS`, `AdvLibMK`, `TEAMPA`.
   Aynı projede APL ≤V9.x + V10.0 → karışık versiyon + "proje kısmen V10'a geçmiş olabilir" ÇIKARIM.
 - F-block'ların header'ı boştur (korumalı) → numara aralığı ve symbol table ile tanınır.
 - **Instance → FB eşlemesi:** DB kaydının `SSBPART` memo'su: byte0 `0x0A`=FB instance / `0x0B`=SFB instance,
@@ -358,7 +358,7 @@ Acik_Konular_Kaynak); Word'e Tablo 4 WinCC yapısı; HTML'e upgrade hazırlık l
 - Teklif Excel'ine **yeni sayfa eklenmez**; veri Proje sayfasına (Ürün Listesi B/C formülle bağlıysa) veya formülsüzse doğrudan Ürün Listesi'ne yazılır.
 - Mühendislik **saatini ekip hesaplar**: Hours boş; Description'a parametreler (AS/OS sayısı, sürüm farkı, proje sınıfı, custom/SIS FB, AS RT PO · OS PO); E sütununa anketten "Ekip referansı" öneri notu.
 - PO paket adedine **dönüştürülmez** (reddedildi). Lisans modu `upgrade` (varsayılan) / `tam`. Diğer Maliyetler'e yalnız teyitsiz add-on lisansı satırı.
-- v11 şablon düzeni (Teknik Açıklamalar F = Kapsam Dışı; Riskler sayfasında yüzde yazılmaz). Fiyat yok, halef yok, FAT/SAT yok.
+- v11 şablon düzeni (Teknik Açıklamalar F = Kapsam Dışı; Riskler sayfasında yüzde yazılmaz). Fiyat yok, halef tahmini yok (yalnız kaynaklı halef: bkz. "HW kesin / halef"), FAT/SAT yok.
 - Rapor hizalaması: lisans bölümü = teklif Ürün listesi satırları (`OfferInputs`), envanter Mevcut durum'a istasyon sayıları satırı, tek opsiyon/add-on tablosu.
 - Ekip anketi kuralları: `COMM_HIDDEN`, `PROJ_STANDARD` (`an.project_class`), `data/required_setups.json` (Excel `Setup_Addon`); Safety Matrix yalnız Installed Software'den; Drive ES block kalıbı yok.
 - Doküman sayfa referansı: `docrefs.py` + `data/doc_pages.json`; kaynakta "s. NN" serbest.
@@ -379,9 +379,24 @@ ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadec
   aksiyon sahibine göre gruplu (Müşteri / Siemens / Ekip; rapor Para + Bullets, Excel / envanter 'Sorumlu' sütunu). Birleştirme bilgiyi atmaz;
   'Açık konu' / 'Uyarı' konu adıyla birleşmez. Library OS (role == library) rol sorusu değildir. Yeni teyit türü = `_CONCEPTS`'e bir satır.
 - 'Released Modules'ta bulunamadı' kalemleri türüne göre (`mlfb_info.hw_class`: CPU / CP / IM / I/O / saha cihazı arayüzü (CFU) / ağ):
-  yalnız AS dışı türler (saha arayüzü, ağ) bulunamadıysa etki Orta; listede aynı ürünün başka MLFB varyantı varsa yazılır.
+  yalnız AS dışı türler (saha arayüzü, ağ) bulunamadıysa etki Düşük (`checks` `AS_SIDE_CLASSES`, kullanıcı kararı 2026-12-13);
+  listede aynı ürünün başka MLFB varyantı varsa yazılır.
 - Tutarlılık: library (.s7l) projesi OS migration hacmine, envanter 'Custom FB' toplamına ve WinCC build sayımına girmez (ayrı yazılır);
   envanter tanınmayan author kümesi = rapor (şifreli block dahil); PC station listesi backup'ta (NetPro) varsa 'eksik' yazılmaz.
+
+## Denetim 2026-12-13 (genel kurallar)
+- NetPro'da Local ID'li bağlantı var ama partner adı (modül / station / proje) yoksa `comm_params.ST_PARTNER_UNKNOWN`: COMM_ID_CONFLICT
+  (Yüksek) kurulmaz, COMM_PEER_UNREAD teyit maddesi. Boş değer metne '?' olarak girmez; QA `PLACEHOLDER` tek başına '?' yakalar.
+- 'Tüm modüller … Released Modules listesinde' cümlesi HW_F_EXPORT_MISSING varsa yazılmaz: "HW'de görünen modüllerin tümü …; F-I/O
+  modülleri HW export'ta görünmüyor, bu kontrole girmedi" (`report._released_all_ok`).
+- Proje sınıfı nedeni: `b.protected` = Siemens dışı şifreli block (integratör dahil) -> "know-how protected, Siemens dışı author'lu block".
+- SUBBLK.DBT yoksa BLK_CUSTOM '[N inst.]' yazmaz. Kesik SUBBLK.DBF (header kayıt sayısı dosyaya sığmıyor) -> `truncated_records`,
+  uyarı + unknown.log; BLK_UNUSED o klasörde susar (eksik instance DB 'yok' sayılmaz).
+- HW_RELEASED_DROPPED (V9.1'de var, V10.0 SP2'de yok) HW_RELEASED ile aynı etki kuralını kullanır: yalnız saha arayüzü / ağ düştüyse Düşük.
+- QA `CONTRA_AS_TOTAL`: toplam AS sayısı rapor 'Mevcut mimari' ↔ index.html ↔ teklif Mühendislik ('2 AS', H'siz satır dahil) aynı.
+- Teklif doldurma: şablonun TÜM sayfalarındaki formüller (sayı + metin) doldurma sonrası aynı (`test_fill_keeps_every_formula_in_workbook`).
+- Karar bekleyen (kod değişmedi): 'SIS FB' tanımı (F-System'li AS'in tüm custom FB'leri mi), DRIVER71 = Basis V7.1 mi PCS 7 Library
+  V7.1 mi, kaynaklı halefin (ör. saha arayüzü) ürün listesine adetli girmesi, ES'in NetPro'da PC station'ı yokken ES 1 sayılması.
 
 ## Sürümleme
 SemVer; tek kaynak `pcs7_analyzer/__init__.py` `__version__` (pyproject senkron). Her sürümde `CHANGELOG.md` (Keep a Changelog)

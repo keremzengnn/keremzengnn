@@ -257,6 +257,7 @@ class BlockFolder:
     # SSBPART'ı instance gibi görünen ama FB numarası çözülemeyen / geçersiz DB sayısı.
     unresolved_instances: int = 0
     bad_records: int = 0          # BLKNUMBER okunamayan kayıt (atlandı)
+    truncated_records: int = 0    # header'daki kayıt sayısına göre dosyada olmayan (kesik DBF) kayıt sayısı
     protected: set = field(default_factory=set)      # {(kind, nr)} know-how protected (PASSWORD = 3)
     local_data: dict = field(default_factory=dict)   # {(kind, nr): LOCDATALEN} (block'un kendi local data'sı)
     code_len: dict = field(default_factory=dict)     # {(kind, nr): MC5LEN} derlenmiş kod boyutu (byte), ana kayıttan
@@ -523,6 +524,12 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
         raise ValueError(f"SUBBLK.DBF bozuk / kesik: alan yok ({', '.join(sorted(missing))})")
     total = dbf_record_count(dbf_path)
     bf = BlockFolder(path=dbf_path.parent, memo_available=memo)
+    try:                          # kesik DBF (yarım kopya / zip hatası): header'daki kayıt sayısı dosyaya sığmıyor
+        hl, rl = int(table.header.headerlen), int(table.header.recordlen)
+        if rl > 0 and total > 0:
+            bf.truncated_records = max(0, total - max(0, (dbf_path.stat().st_size - hl) // rl))
+    except (AttributeError, OSError, TypeError, ValueError):
+        pass
     present = set()
     headers: dict[tuple, dict] = {}
     main_headers: dict[tuple, dict] = {}
