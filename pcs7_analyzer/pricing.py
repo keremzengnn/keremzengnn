@@ -485,9 +485,31 @@ def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None =
 # ---------------------------------------------------------------------------
 # PO paketleri (kullanıcı kararı 2026-12-14: ihtiyaç paket kalemlerine çevrilir)
 # ---------------------------------------------------------------------------
-PO_RESERVE = 0.20             # varsayılan rezerv (ayar 'teklif_po_rezerv'); gerçek tekliflerden: bkz. docs/DECISIONS.md 2026-12-14
+PO_RESERVE = 0.20             # varsayılan rezerv (ayar 'teklif_po_rezerv'; kullanıcı kararı 2026-12-14): V10'da PO artabilir
+PO_SOURCE = "[1] Software update V10.0 SP2, 4.3 (OS RT PO artabilir); FAQ 38855207 (CPU belleğine göre minimum PO)"
 PO_INCLUDED_OS = 100          # OS Server / Single Station / Server Redundancy lisansı kurulum başına 100 OS RT PO içerir (katalog)
 PO_INCLUDED_ES_SINGLE = 250   # ES Single Station 250 AS/OS RT PO içerir (katalog s. 3/13)
+
+
+SFC_LIC_SOURCE = "[7] Licenses V10.0, 6.3 (OS client: SFC Visualization isteğe bağlı lisans, SFC'yi görüntüleyen OS client başına)"
+
+
+def _sfc_visu_new(an, ist, facts: dict, sfc_os: int, confirm: list, inotes: list) -> None:
+    """Tam lisans / hedef konfigürasyon: SFC Visualization adedi ürün listesine YAZILMAZ. Lisans SFC'yi görüntüleyen OS client
+    başınadır; backup'ta SfcRtBase yalnız server projesinde olur, hangi client'ın SFC gösterdiği çıkmaz (gerçek tekliflerde adet
+    client sayısının alt kümesi). SFC kullanım kanıtı (SfcRtBase dolu veya AS'te FB300 instance) varsa teyit + üst sınır bilgisi."""
+    fb300 = sum(int((getattr(b, "fb_instances", None) or {}).get(300, 0) or 0) for b in an.as_folders)
+    if not (facts.get("has_sfc_visu") or fb300):
+        return
+    c = licenses.counts_from_analysis(an).counts
+    tgt = ist.target_counts() if ist is not None else {}
+    n = sum((tgt.get(k, c.get(k)) or 0) for k in ("os_client", "os_single"))
+    ev = ", ".join(x for x in ((f"SfcRtBase {sfc_os} OS projesinde" if sfc_os else ""),
+                               (f"AS'te {fb300} SFC instance (FB300)" if fb300 else "")) if x)
+    inotes.append(("SFC Visualization", f"SFC kullanılıyor ({ev}); üst sınır: OS client + single station sayısı = {n} (adet ekip "
+                                        f"belirler); ürün listesine yazılmadı. Kaynak: {SFC_LIC_SOURCE}"))
+    confirm.append(("SFC Visualization adedi", "SFC Visualization lisansı: SFC'yi görüntüleyen OS client / single station adedini "
+                                                 f"belirle (üst sınır {n}); {SFC_LIC_SOURCE}."))
 
 
 def _po_reserve(st: dict | None) -> float:
@@ -561,9 +583,11 @@ def _po_rows(an, st: dict, ist, mode: str, confirm: list, inotes: list, lic_fids
         add("rt_os_po100", k100 * n_inst, why)
         lines.append(f"{why} → kurulum başına {k1000} × 1000 + {k100} × 100 PO")
     if lines:
-        inotes.append(("PO paketleri", "; ".join(lines) + f". Rezerv %{r * 100:.0f} varsayımı (ayar teklif_po_rezerv)"))
-        confirm.append(("PO paketi rezervi", f"PO paketleri backup PO sayısı + %{r * 100:.0f} rezerv varsayımıyla yazıldı; "
-                                             "PCS 7 License Information ve beklenen büyümeyle teyit et."))
+        inotes.append(("PO paketleri", "; ".join(lines) + f". Rezerv %{r * 100:.0f} (ayar teklif_po_rezerv): V10'a çıkınca PO artabilir. "
+                       f"İhtiyaç = max(PO × {1 + r:.2f}, CPU belleğine göre minimum PO); bellek backup'tan okunmadığı için minimum PO "
+                       f"teyitte. Kaynak: {PO_SOURCE}"))
+        confirm.append(("PO paketi rezervi", f"PO paketleri backup PO sayısı + %{r * 100:.0f} rezerv ile yazıldı; CPU belleğine göre "
+                                             f"minimum AS PO'yu ve PCS 7 License Information'ı kontrol et ({PO_SOURCE})."))
     return out
 
 
@@ -714,9 +738,14 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
     opts = [("OpenPCS 7", "has_opc", ("OS_OPC", "OPC_3RD_PARTY"), "OS projesinde OPC konfigürasyonu var"),
             ("SFC Visualization", "has_sfc_visu", ("SFC_VISU",), "OS projesinde SFC görselleştirme verisi var")]
     sfc_os = sum(1 for o in an.os_projects if o.sfc.get("filled") and o.role not in ("library", "reference"))
+    new_lic = mode == "tam" or ist.architecture_changes
+    if new_lic:
+        _sfc_visu_new(an, ist, facts, sfc_os, confirm, inotes)
     for name, key, cids, why in opts:
         if not facts.get(key):
             continue
+        if key == "has_sfc_visu" and new_lic:
+            continue                    # tam / hedef konfigürasyon: adet ürün listesine yazılmaz (_sfc_visu_new)
         if key == "has_sfc_visu" and mode != "tam":
             # Mevcut SFC Visualization lisansı 'OS Client/SFC Visualization Upgrade Package' (katalog s. 16/5-16/6) ile yükselir;
             # V10 tam SFC Visu lisansı yalnız 'tam' modda yazılır.
@@ -734,12 +763,7 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
         if key == "has_opc" and ist.get("opc") == "OpenPCS 7":
             why = "Müşteri isteri: OpenPCS 7"
         fk = {"has_opc": "openpcs", "has_sfc_visu": "sfc_visu"}.get(key)
-        # SFC Visualization (tam): lisans SFC'yi görüntüleyen OS istasyonu başınadır; OS projesi sayısı bunu vermez ve gerçek
-        # tekliflerde adet istasyon dağılımına göre değişiyor -> adet belirlenmez (teyit), sayı uydurulmaz.
-        qty = None if key == "has_sfc_visu" else _opc_qty(an, ist)
-        if key == "has_sfc_visu":
-            confirm.append(("SFC Visualization adedi", f"SFC görselleştirme verisi {sfc_os} OS projesinde var; SFC Visualization "
-                                                       "lisans adedini SFC'yi görüntüleyecek OS istasyonu sayısına göre ekip belirlesin."))
+        qty = _opc_qty(an, ist)
         crow = item(fk, want) if fk else None
         if crow:
             out.append(Product(crow["mlfb"].strip(), qty, crow["urun"], f"{why}; MLFB: {_item_source(crow)}", _fids(an, *cids), GROUP_SW))

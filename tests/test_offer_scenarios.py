@@ -175,6 +175,41 @@ def test_po_lines_only_when_new_licenses(analyses):
     assert {p.mlfb: p.qty for p in tam10.products if p.kind == "PO paketi"}.get("6ES7653-2BB00-0XH5") is None   # 932×1.1−250=776
 
 
+@pytest.mark.parametrize("shape,ev", [("S03_red_srv_client_v91", "SfcRtBase"), ("S12_buyuk_h_v82", "FB300"),
+                                      ("S05_srv_client_tekcpu_v90", None)])
+def test_sfc_visualization_new_licenses_no_qty(analyses, shape, ev):
+    """Tam / hedef konfig: SFC Visualization ürün satırı yok; kanıt (SfcRtBase veya FB300 instance) varsa teyit + üst sınır
+    (client + single) Dayanak'ta, kaynak [7] 6.3; kanıt yoksa madde yok. Upgrade modu değişmez."""
+    from pcs7_analyzer.isterler import Isterler
+    an = analyses[shape]
+    s = next(x for x in sc.SHAPES if x.name == shape)
+    for ist in (Isterler(values={"lisans_modu": "tam"}),
+                Isterler(values={"os_mimarisi": "değişecek", "hedef_os_client_adet": s.clients + 1})):
+        d = pricing.build_draft(an, {}, isterler=ist)
+        assert not [p for p in d.products if "SFC Visualization V10" in p.desc]       # Client/SFC upgrade paketi değil
+        notes = [v for k, v in d.ister_notes if k == "SFC Visualization"]
+        conf = [a for t, a in d.confirm if t == "SFC Visualization adedi"]
+        if ev is None:
+            assert not notes and not conf
+            continue
+        n = ist.target_counts().get("os_client", s.clients) + s.singles
+        assert notes and ev in notes[0] and f"= {n} (adet ekip belirler)" in notes[0] and "[7] Licenses V10.0, 6.3" in notes[0]
+        assert conf and f"üst sınır {n}" in conf[0]
+    up = pricing.build_draft(an, {})                                       # upgrade modu: eski kural
+    assert not [v for k, v in up.ister_notes if k == "SFC Visualization"]
+    assert not [p for p in up.products if "SFC Visualization V10" in p.desc]
+    if ev == "SfcRtBase":
+        assert any(t == "SFC Visualization lisansı" and "upgrade paketiyle" in a for t, a in up.confirm)
+
+
+def test_po_note_carries_sources(analyses):
+    from pcs7_analyzer.isterler import Isterler
+    d = pricing.build_draft(analyses["S03_red_srv_client_v91"], {}, isterler=Isterler(values={"lisans_modu": "tam"}))
+    note = next(v for k, v in d.ister_notes if k == "PO paketleri")
+    assert "[1] Software update V10.0 SP2, 4.3" in note and "FAQ 38855207" in note and "minimum PO" in note
+    assert any(t == "PO paketi rezervi" and "FAQ 38855207" in a for t, a in d.confirm)
+
+
 def test_es_license_type_from_form(analyses):
     from pcs7_analyzer.isterler import Isterler
     an = analyses["S03_red_srv_client_v91"]

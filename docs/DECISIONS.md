@@ -192,4 +192,14 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
   1000 + 100 birebir; bir hedef teklifinde OS 4 kurulum × 4×1000 birebir, AS toplamı 4100'e karşı 5000 (1000'e yuvarlanmış);
   bir başka hedef teklifinde AS (ES Single Station 250 dahil) 4×100 birebir, OS 6×100'e karşı 9×100. Yalnız upgrade teklifinde
   PO satırı yok (araç da yazmıyor). Rezerv / yuvarlama ekipte değişebiliyor: parametre + teyit.
+- **Rezerv %20 (kullanıcı kararı, 2026-12-14):** mevcut PO'nun %20 fazlası; V10'a çıkınca AS / OS PO artabilir ([1] Software
+  update V10.0 SP2, 4.3; FAQ 38855207). Mantık: ihtiyaç = max(PO × 1,2, CPU belleğine göre minimum PO); bellek backup'tan
+  okunmadığı için minimum PO yalnız teyit maddesi (AS_MIN_PO_MEMORY ile tutarlı, kod davranışı değişmez). 1000'e yuvarlama ayarı
+  yok (100'lük paketlerle tamamlanır). Hedefte yalnız client artışı olan tekliflerdeki ek PO paketi: kural yok, teyit.
+
+## 2026-12-14 — SFC Visualization adedi yazılmaz (tam / hedef konfig)
+- [7] Licenses V10.0, 6.3 (OS client tablosu): SFC Visualization isteğe bağlı, SFC'yi görüntüleyen OS client başına lisans.
+  Backup'ta SfcRtBase yalnız server projesinde olur; hangi client'ın SFC gösterdiği çıkmaz (gerçek tekliflerde adet client
+  sayısının alt kümesi). Tam / hedef konfigte ürün satırı yok; SFC kanıtı (SfcRtBase dolu veya AS'te FB300 instance) varsa
+  teyit + Dayanak üst sınırı (client + single). Upgrade modunda kural aynı (Client/SFC upgrade paketi). Ölçümde 'kural yok'.
 - **Ölçüm:** `eslesme.csv` opsiyonel `isterler` sütunu (ister formu; 'Mevcut lisanslar' sayfası manuel girişe uygulanır).

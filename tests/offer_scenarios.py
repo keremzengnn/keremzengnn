@@ -60,6 +60,8 @@ class Shape:
     others: int = 0                 # header'sız + tanınmayan author'lu FB çifti sayısı (custom FB sayısına GİRMEZ)
     as_po: int = 0                  # AS RT PO (MELDOM mesajlı instance; AS01 projesinde)
     os_po: int = 0                  # OS PO (Info.LicCount; her server / single OS projesinde)
+    sfc_os: bool = False            # SfcRtBase/ChartLst dolu (ilk server / single OS projesinde)
+    sfc_fb300: int = 0              # AS01'de SFC instance (FB300) sayısı
 
 
 @dataclass
@@ -75,7 +77,8 @@ class Variant:
 SHAPES: tuple[Shape, ...] = (
     Shape("S01_tek_as_single_v81", "V8.1", singles=1),
     Shape("S02_tek_as_2single_v82_sis", "V8.2", singles=2, f_system=True, sis=2, custom=1),
-    Shape("S03_red_srv_client_v91", "V9.1", n_as=2, servers=1, redundant=True, clients=4, as_po=932, os_po=931),
+    Shape("S03_red_srv_client_v91", "V9.1", n_as=2, servers=1, redundant=True, clients=4, as_po=932, os_po=931,
+          sfc_os=True),
     Shape("S04_red_srv_client_ph_v81", "V8.1", n_as=3, servers=1, redundant=True, clients=8, ph=True, as_po=2150, os_po=1900),
     Shape("S05_srv_client_tekcpu_v90", "V9.0", n_as=1, h=False, servers=1, clients=2),
     Shape("S06_v71_single", "V7.1", singles=1, h=False),
@@ -85,7 +88,7 @@ SHAPES: tuple[Shape, ...] = (
     Shape("S10_f_system_custom_v81", "V8.1", n_as=2, servers=1, redundant=True, clients=2, f_system=True, sis=3, custom=5,
           others=1),
     Shape("S11_cfu_halef_v91", "V9.1", servers=1, clients=1, cfu=True),
-    Shape("S12_buyuk_h_v82", "V8.2", n_as=5, servers=1, redundant=True, clients=14),
+    Shape("S12_buyuk_h_v82", "V8.2", n_as=5, servers=1, redundant=True, clients=14, sfc_fb300=66),
     Shape("S13_iki_es_single_v81", "V8.1", singles=3, es=2, as_po=380, os_po=60),
     Shape("S14_srv_tek_v91_tekcpu", "V9.1", h=False, servers=1),
 )
@@ -142,6 +145,11 @@ def _as(root: Path, mp: str, i: int, s: Shape) -> None:
     for k in range(s.others):     # header'sız + tanınmayan author'lu (şifresiz): custom FB sayısına girmez
         recs += [block(FB, 4000 + 2 * k, "", "", None, ""), block(FB, 4001 + 2 * k, "XCTL", f"XCTRL{k}", 0x10, "ZZOTHER")]
     dbn = 100
+    if s.sfc_fb300 and i == 1:
+        recs.append(block(FB, 300, "SFC", "SFC_FB", 0x71, "ES_SFC"))
+        for _ in range(s.sfc_fb300):
+            recs.append(block("00010", dbn, "", "", ssb=fb_instance(300)))
+            dbn += 1
     for fb in [1800, 1801, 1802] + [2000 + k for k in range(s.custom)]:
         for _ in range(2):
             recs.append(block("00010", dbn, "", "", ssb=fb_instance(fb)))
@@ -158,8 +166,10 @@ def _as(root: Path, mp: str, i: int, s: Shape) -> None:
         write_meldom(root / mp / f"AS{i:02d}" / "meldeom", records=recs_m)
 
 
-def _os(root: Path, rel: str, name: str, single: bool = False, po: int = 0) -> None:
+def _os(root: Path, rel: str, name: str, single: bool = False, po: int = 0, sfc: bool = False) -> None:
     _file(root, f"{rel}/{name}.mcp", b"\x00WinCC\x00V08.00.00.00\x00")
+    if sfc:                          # SFC görselleştirme verisi (yalnız server / single projesinde olur)
+        _file(root, f"{rel}/SfcRtBase/ChartLst", b"V701.CH_A.1500000000.CH_A.0.0.chart.0\r\n")
     _file(root, f"{rel}/GraCS/Overview.pdl", b"pdl")
     if po:                           # OS PO: WinCC Info.LicCount (OS projesi başına)
         _file(root, f"{rel}/Info.LicCount", f"ProcessObjects: {po}\r\n".encode())
@@ -177,13 +187,13 @@ def build(root: Path, s: Shape) -> Path:
     _file(bk, f"{mp}/OS/OS.s7p", b"s7p")
     wp = f"{mp}/OS/wincproj"
     for k in range(1, s.servers + 1):
-        _os(bk, f"{wp}/OS_SRV{k}", f"OS_SRV{k}", po=s.os_po)
+        _os(bk, f"{wp}/OS_SRV{k}", f"OS_SRV{k}", po=s.os_po, sfc=s.sfc_os and k == 1)
         if s.redundant:
             _os(bk, f"{wp}/OS_SRV{k}_StBy", f"OS_SRV{k}_StBy")
     for k in range(1, s.clients + 1):            # client başına bir OS projesi (rol addan: OSCnn)
         _os(bk, f"{wp}/OSC{k:02d}", f"OSC{k:02d}")
     for k in range(1, s.singles + 1):
-        _os(bk, f"{wp}/OS_SS{k}", f"OS_SS{k}", single=True, po=s.os_po)
+        _os(bk, f"{wp}/OS_SS{k}", f"OS_SS{k}", single=True, po=s.os_po, sfc=s.sfc_os and k == 1 and not s.servers)
     pcs = [{"name": f"ES{k:02d}", "type": NP_OBJ_PCSTATION, "apps": [17895435]} for k in range(1, s.es + 1)]
     if s.ph:
         pcs.append({"name": "PH01", "type": NP_OBJ_PCSTATION, "apps": [17895449]})

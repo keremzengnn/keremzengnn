@@ -689,8 +689,10 @@ def test_sfc_visu_full_license_only_in_full_mode(demo_an):
     assert not any(p.mlfb in ("6ES7652-0XD78-2YB5", "6ES7652-0XD78-2YH5") for p in d.products)
     assert any(t == "SFC Visualization lisansı" and "upgrade paketiyle yükseltilir; adet License Information'dan" in a
                for t, a in d.confirm)
+    # Tam mod (kullanıcı kararı 2026-12-14): adet backup'tan çıkmaz ([7] 6.3, client başına) -> ürün satırı yok, teyit + üst sınır
     full = pricing.build_draft(an2, {"fiyatlama_lisans_modu": "tam"})
-    assert any(p.mlfb == "6ES7652-0XD78-2YH5" for p in full.products)
+    assert not any(p.mlfb == "6ES7652-0XD78-2YH5" for p in full.products)
+    assert any(t == "SFC Visualization adedi" and "üst sınır" in a for t, a in full.confirm)
 
 
 def test_f_systems_not_in_product_list_only_confirm(demo_an):

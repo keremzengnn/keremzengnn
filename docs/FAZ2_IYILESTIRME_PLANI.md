@@ -110,7 +110,11 @@ kurulumu (ihtiyaç × 1,2 − dahil PO, 100'e yukarı, 1000 + 100 paket). Harnes
 kural yok 20; sonra 335 / 335. Gerçek set (ister formlu): PO paketi kapsama %0 → %50, adet tuttu %50; Word teklifli tam lisans
 çiftinde 4 PO satırının 4'ü birebir. Yalnız upgrade çifti: değişmedi (fazla 0).
 
-**Açık:** PO rezerv / yuvarlama (büyük ihtiyaçta 1000'e yuvarlama görülen teklif var), SFC Visualization tam adedi, Version Cross Manager / Software Update Service
+Kararlar (2026-12-14): PO rezervi %20 sabit (kaynak [1] 4.3 + FAQ 38855207 Dayanak'ta; minimum PO teyitte), 1000'e yuvarlama
+ayarı yok. SFC Visualization (tam / hedef): adet yazılmaz, kanıt (SfcRtBase veya FB300 instance) varsa teyit + üst sınır
+(client + single, [7] 6.3); ölçümde bilinçli 'kural yok'. Harness: S03 (SfcRtBase), S12 (yalnız FB300) senaryoları.
+
+**Açık:** Version Cross Manager / Software Update Service
 (hedef konfig tekliflerinde), F Systems upgrade paketi (kaynak F Systems sürümü backup'tan okunmuyor).
 
 ## Kullanıcıdan beklenenler
