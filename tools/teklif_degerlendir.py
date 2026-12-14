@@ -20,7 +20,8 @@ def main(argv=None) -> int:
     ap.add_argument("offer", type=Path, nargs="?")
     ap.add_argument("--backup", type=Path)
     ap.add_argument("-o", "--out", type=Path, default=None)
-    ap.add_argument("--set", type=Path, help="klasör: eslesme.csv (teklif, backup, kapsam) -> toplu ozet.md + ozet.json")
+    ap.add_argument("--set", type=Path, help="klasör: eslesme.csv (teklif, backup, kapsam[, isterler]) -> toplu ozet.md + ozet.json; "
+                                             "isterler = müşteri isterleri formu (hedef konfigürasyonu simüle eder)")
     ap.add_argument("--compare-to", type=Path, help="önceki ozet.json (yalnız --set ile)")
     a = ap.parse_args(argv)
     if a.set:

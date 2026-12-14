@@ -154,3 +154,21 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 - **HW kesin:** .cfg export, doğrulanmış hOmSave7 ağacı VE .s7h station'ı (dosya adı = ID hex, aynı klasörde HOBJECT1 station kaydına eşleniyor + CPU okundu; `quality.station_sure`, envanterde `index_page._scan_sure`). HW'si okunamayan (`hobject`) ve eşlenemeyen .s7h kesin değil; kesin ≤ station sayısı.
 - **Halef:** yalnız kaynaklı: Released listesinde aynı ürünün (aynı açıklama) başka MLFB'si veya `data/hw_successors.csv` (kaynak sütunu zorunlu, kaynaksız satır okunmaz). İkisi de yoksa "halef belirlenemedi" (tahmin yok). Tek halef = teklifte MLFB'li satır (grup "Donanım (halef)", Dayanak'ta kaynak); birden çok aday = MLFB'siz satır + "Halef seçimi" teyidi; 'Halef modül' teyidi yalnız halefsizler için.
 - **Cihaz teşhisi:** MLFB ailesi adı yalnız MLFB yapısından kesin çıkıyorsa (ET 200S/SP elektronik modül DI/DO/AI/AO, IM 151-1/-3, 41x-3 F/E/X); CP 340/341 (6ES7 34[01]) tür = CP.
+
+## 2026-12-13 — Teklif: kullanıcı kararları Q1-Q4 ve senaryo turu kuralları
+- **Q1 SIS FB:** SIS FB = Siemens dışı (custom) FB'lerden yalnız F-System kategorisi olanlar (F-library author'ı / F block adı);
+  F-System'li AS'teki diğer custom FB'ler custom FB sayılır. Tek kaynak `pricing.fb_sets` (tekil, çakışmasız); mühendislik
+  'proje upgrade' / 'block değişimi' sayıları ve custom block kontrol listesi aynı kümeden.
+- **Q2:** DRIVER71 = Basis Library V7.1 (değişmedi). **Q4:** ES'in NetPro'da PC station'ı yokken ES 1 sayımı değişmedi.
+- **Q3 halef:** saha cihazı arayüzü (CFU PA vb.) / ağ bileşeni halefi bulunsa da ürün listesine adetli satır yazılmaz; Dayanak
+  'Halef (<tür>): <MLFB>' bilgi satırı + teyit ('Halef: X (kaynak); ekip seçer'). AS-yan donanım halefi eskisi gibi MLFB'li satır.
+- **Server Redundancy (upgrade modu):** redundant çift server + standby adedinde OS Server upgrade paketiyle karşılanır (katalog
+  s. 16/5; gerçek 'yalnız upgrade' kalıbı); ayrı Redundancy satırı yalnız tam lisans modunda / yeni çiftte.
+- **PH:** HW Config'te tek Process Historian PC station'ı = PH/IS upgrade paketi 1 (V8 kaynakta katalogdaki V8.x→V9.0 paketi);
+  birden çok PH = adet belirlenmedi. Tam modda PH Basic Package. İster 'PH / IS' yalnız backup'ta PH yoksa yeni PH satırı.
+- **Web Server:** Basic = 1; Web client lisansı kümülatif paket (1 / 5 / 10): ekip seçer (paket adedine dönüştürülmez).
+- **İster formu `es_lisans_tipi`:** tam lisans / yeni ES için ES Single Station (boş) veya AS/OS Engineering; boş = eski davranış.
+- **SFC Visualization (tam):** adet yazılmaz (gerçek tekliflerde dağılım kuralı tutarsız); teyit maddesi.
+- **Veri:** `license_items_V10.0.csv`'de mevcut 6 katalog satırına anahtar verildi (web_server, ph_basic, maintenance_station);
+  yeni MLFB eklenmedi.
+- **Ölçüm:** `eslesme.csv` opsiyonel `isterler` sütunu (ister formu; 'Mevcut lisanslar' sayfası manuel girişe uygulanır).

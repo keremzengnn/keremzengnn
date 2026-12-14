@@ -398,6 +398,19 @@ ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadec
 - Karar bekleyen (kod değişmedi): 'SIS FB' tanımı (F-System'li AS'in tüm custom FB'leri mi), DRIVER71 = Basis V7.1 mi PCS 7 Library
   V7.1 mi, kaynaklı halefin (ör. saha arayüzü) ürün listesine adetli girmesi, ES'in NetPro'da PC station'ı yokken ES 1 sayılması.
 
+## FAZ 2 teklif kuralları (2026-12-14, senaryo turu; kullanıcı kararları)
+- SIS FB = yalnız F-System kategorili custom FB (`pricing.fb_sets`); F-System'li AS'teki diğer custom FB'ler 'custom FB'dir. Mühendislik
+  satırları ve block listesi aynı kümeden sayılır (SIS + custom çakışmaz).
+- Halef: saha arayüzü (CFU PA vb.) / ağ bileşeni halefi Ürün listesine girmez; Dayanak 'Halef (<tür>): MLFB' + teyit ('ekip seçer').
+  AS-yan donanım (CPU / CP / IM / I/O) halefi MLFB'li satır kalır.
+- Upgrade modunda redundant OS server çifti = 2 OS Server upgrade paketi, ayrı Server Redundancy satırı yok (Dayanak bilgi + teyit);
+  tam modda Redundancy var. PH PC station'ı varsa PH/IS upgrade paketi (tam modda PH Basic). Web Server Basic adedi 1 (client paketlerini
+  ekip seçer). Tam modda SFC Visualization adedi yazılmaz (teyit). İster formu `es_lisans_tipi` (ES Single Station / AS/OS Engineering);
+  boş cevap = formsuz çıktı.
+- Ölçüm: `tools/teklif_degerlendir.py --set` (gerçek çiftler, yerel) + `tools/teklif_senaryo.py` (14 sentetik şekil, repoda). Senaryo
+  harness'i kuralların kendi şartnamesiyle tutarlılığını ölçer; gerçek doğruluk ölçüsü yalnız gerçek çiftlerdir (`eslesme.csv` isteğe bağlı
+  `isterler` sütunu). 'Yalnız upgrade' çifti gerilememeli (upgrade paketleri birebir, fazla 0).
+
 ## Sürümleme
 SemVer; tek kaynak `pcs7_analyzer/__init__.py` `__version__` (pyproject senkron). Her sürümde `CHANGELOG.md` (Keep a Changelog)
 ilk başlığı aynı sürüm olmalı (`tests/test_version.py`). Release: `v<sürüm>` tag'i -> `windows.yml` `PCS7Analyzer-<sürüm>.exe` yayınlar.

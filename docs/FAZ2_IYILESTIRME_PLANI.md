@@ -74,6 +74,39 @@ HW değişimi, Service Protect, Mühendislik satırları, Teknik Açıklamalar):
 - Belirsizlikte tahmin yok: kullanıcıya sor. Kullanıcıdan istenecekler: teklif seti + backup eşlemesi, her tekliften
   "araç şunu hiç bilemez" dediği manuel kalemlerin listesi (eval'de `manuel` sınıfı; hedef dışı).
 
+## İlerleme (2026-12-13)
+Senaryo tabanlı tur. Müşteri verisi yok; sayılar yerel ölçümden, anonim.
+
+**Yapı öğrenme (genel, anonim kalıplar; ~20 gerçek teklif, fiyat okunmadı):**
+- Kalem tipi sıklığı (teklif sayısı): IPC-server 15, opsiyon yazılım 14, tam lisans 13, network 12, PO paketi 11, diğer 10,
+  HW değişimi 8, upgrade lisans paketi 7, REDCONNECT-CP 6.
+- "Yalnız upgrade" tekliflerinde lisans tarafı kademe başına upgrade paketleri; redundant OS server çiftinde 2 OS Server
+  upgrade paketi yazılır, ayrıca Server Redundancy lisansı yazılmaz. PH varsa PH/IS upgrade paketi (V8 kaynakta V8.x→V9.0 +
+  V9.x→V10.0). REDCONNECT / CP 1623 IPC spec'inden gelir (araç yazmaz).
+- "Hedef konfig değişti" tekliflerinin çoğunda tam lisans (OS Client en sık; ES için ES Single Station veya AS/OS Engineering,
+  ikisi de görülüyor), yeni redundant çift için Server Redundancy, PO paketleri (adet backup PO'sundan birebir değil), Web Server
+  Basic + client paketi, yeni PH için PH Basic. SFC Visualization tam lisans adedi teklifler arasında farklı kuralla yazılıyor.
+- Mühendislik satırları araçtaki aktivite listesiyle aynı yapıda; custom block satırında SIS ve PCS FB listeleri ayrı yazılıyor.
+
+**Senaryo harness'i:** `tests/offer_scenarios.py` (sentetik backup üreticisi: 14 şekil — tek / çok AS, H / tek CPU, redundant
+server, N client, single station, 1-2 ES, V7.1 / V8.0 / V8.1 / V8.2 / V9.0 / V9.1, PH, F-System + SIS FB, custom FB, saha arayüzü
+halefi) × müşteri isteri varyantları (formsuz, tam lisans, tam + AS/OS Engineering, single→server/client, client artışı / azalışı,
+Web server + PC yenileme, PH + Maintenance Station) = 58 varyant. Beklenen teklif kuralla (katalog ürün numarası + adet), araçtan
+bağımsız. `tests/test_offer_scenarios.py` hepsini doğrular; `python tools/teklif_senaryo.py` özet tablo verir.
+- Önce: beklenen 315 kalem, eşleşen 267, fazla 32, kural yok 48. Sonra: 315 / 315, adet 315, fazla 0.
+
+**Kurallar (bu tur):** upgrade modunda Server Redundancy satırı yok (Dayanak bilgi + teyit); PH PC station → PH/IS upgrade
+paketleri (tek PH: 1, birden çok: belirlenmedi), tam modda PH Basic; Web Server Basic = 1 (client paketlerini ekip seçer);
+ister formuna `es_lisans_tipi` (boş = ES Single Station); tam modda SFC Visualization adedi yazılmaz (teyit); SIS FB tanımı
+(yalnız F kategorili custom FB) ve saha arayüzü / ağ halefi ürün listesine girmez (kullanıcı kararları Q1 / Q3).
+
+**Gerçek set ölçümü (5 çift):** formsuz: yalnız upgrade çifti değişmedi (upgrade paketleri 4/4, fazla 0); hedef konfig
+çiftlerinde fazla 17 → 18 (PH upgrade paketi: müşteri yeni PH almış). Eşleme dosyasına opsiyonel `isterler` sütunu eklendi
+(hedefi ister formuyla simüle eder): toplam kapsama %7 → %16, fazla 17 → 6, kural yok 36 → 24, adet tuttu %80 → %91.
+
+**Açık:** PO paketi (karar gereği yazılmaz), SFC Visualization tam adedi, Version Cross Manager / Software Update Service
+(hedef konfig tekliflerinde), F Systems upgrade paketi (kaynak F Systems sürümü backup'tan okunmuyor).
+
 ## Kullanıcıdan beklenenler
 1. 20-30 teklif Excel'i (+ mümkünse backup'ları) → yerel `Calisma\teklif_set\`, eşleme `eslesme.csv`.
 2. Her tekliften "bu kalem backup'tan çıkarılamaz" notu (manuel kalem sınıfı).
