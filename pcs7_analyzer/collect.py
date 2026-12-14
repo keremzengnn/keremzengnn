@@ -35,11 +35,23 @@ _MAX_UMF = 16_000_000         # Global/S7hMetaData.umf (HW katalog)
 _MAX_TRANSFERLOG = 50_000_000  # OS compile TransferLog zip'i (PO okuma)
 
 
-def needed(rel: str, size: int) -> bool:
-    """Bu dosyanın İÇERİĞİ analiz / envanter tarafından okunuyor mu?"""
+def wincc_roots(rels) -> tuple[str, ...]:
+    """WinCC proje klasörleri (.mcp içeren klasör; küçük harf, '/' ile biten, kök = ''). 'wincproj' altında olmayan WinCC
+    projesi (WinCC-only / Duplicator girdisi, OS PC'den alınmış kopya) içeriği de pakete girsin diye `needed`'e verilir."""
+    out = set()
+    for r in rels:
+        low = r.lower().replace(NESTED_SEP, "/")
+        if low.endswith(".mcp"):
+            d = low.rsplit("/", 1)[0] + "/" if "/" in low else ""
+            out.add(d)
+    return tuple(sorted(out))
+
+
+def needed(rel: str, size: int, wincc_dirs: tuple[str, ...] = ()) -> bool:
+    """Bu dosyanın İÇERİĞİ analiz / envanter tarafından okunuyor mu? wincc_dirs: `wincc_roots` (wincproj dışı WinCC projeleri)."""
     low = rel.lower().replace(NESTED_SEP, "/")
     name = low.rsplit("/", 1)[-1]
-    in_wincc = "/wincproj/" in f"/{low}"
+    in_wincc = "/wincproj/" in f"/{low}" or any(low.startswith(d) for d in wincc_dirs)
     if name.endswith(_ALWAYS_EXT):
         return True
     if name in ("subblk.dbf", "subblk.dbt", "baustein.dbf", "symlist.dbf", "linkhrs.lnk"):
@@ -102,14 +114,16 @@ def collect(source: Path, out_zip: Path, log=print) -> dict:
         rows = []
         from .probes import PDL_PROBE_BYTES, pick_pdl_samples
         pdl_heads = {e.rel for e in pick_pdl_samples(src.entries)}   # yapı prob'u: ilk 3 custom PDL'nin ilk N KB'ı
+        wdirs = wincc_roots(e.rel for e in src.entries)
         with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
             for i, e in enumerate(src.entries, 1):
                 stats["bytes_total"] += e.size
                 head = e.rel in pdl_heads
-                inc = needed(e.rel, e.size) or head
+                full = needed(e.rel, e.size, wdirs)
+                inc = full or head
                 if inc:
                     try:
-                        _add(zf, src, e, PDL_PROBE_BYTES if head and not needed(e.rel, e.size) else None)
+                        _add(zf, src, e, PDL_PROBE_BYTES if head and not full else None)
                         stats["included"] += 1
                         stats["bytes_included"] += min(e.size, PDL_PROBE_BYTES) if head else e.size
                     except Exception as ex:  # noqa: BLE001 - okunamayan dosya paketi durdurmaz

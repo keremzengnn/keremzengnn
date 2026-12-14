@@ -63,6 +63,13 @@ Müşteriden gelen istekler standart bir Excel formuna işlenir; araç teklif ta
 5. Çıktı: teklif (lisans modu, lokasyon, OPC adedi, NTP, ekran revizyonu, müşteri sorumlulukları…), raporda "Müşteri isterleri" bölümü, ister ↔ backup farkları "Teyit edilecek noktalar"da. Kullanılan form çıktı klasörüne `musteri_isterleri_kullanilan.xlsx` olarak kopyalanır.
 Formda fiyat, FAT / SAT ve eğitim alanı yoktur; saat hesabı ekipte kalır.
 
+## 5d. Mock müşteri (programı denemek için sentetik backup)
+Gerçek müşteri verisi olmadan programı uçtan uca denemek için (repo klasöründen, Python 3.11+):
+1. Senaryo listesi: `python tools/mock_musteri.py --list` (18 senaryo: çok AS / H / tek CPU, redundant server + 20 client, PH / CAS, karışık library, F-System, AS-AS haberleşme, bozuk dosyalar, WinCC-only ...; tablo `docs/MOCK_SENARYOLAR.md`).
+2. Backup üret: `python tools/mock_musteri.py -o D:\mock M02 M13` (`--zip` ile müşterinin gönderdiği gibi .zip de yazılır); her senaryo için `<ad>_ground_truth.json` (beklenen station / client / PO / custom FB / paket adetleri).
+3. Programı bu klasör / zip ile normal kullanın (pencere veya `python -m pcs7_analyzer D:\mock\M02_red_srv_20_client`).
+4. Tam kontrol: `python tools/mock_musteri.py -o D:\mock --run` (paketleme, paket = orijinal, QA, ground truth; sapma varsa listeler, çıkış kodu 1).
+
 ## 6. Uyarı: müşteri verisi
 Müşteri backup'ı, rapor çıktıları ve destek paketleri müşteri verisi içerebilir. Bunları **repoya commit etmeyin,
 e-postayla göndermeyin**; yalnızca kurumun onaylı kanallarıyla paylaşın.

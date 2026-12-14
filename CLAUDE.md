@@ -415,6 +415,15 @@ ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadec
   harness'i kuralların kendi şartnamesiyle tutarlılığını ölçer; gerçek doğruluk ölçüsü yalnız gerçek çiftlerdir (`eslesme.csv` isteğe bağlı
   `isterler` sütunu). 'Yalnız upgrade' çifti gerilememeli (upgrade paketleri birebir, fazla 0).
 
+## Uçtan uca mock müşteri (2026-12-14)
+- `tests/mock_customer.py` (Spec / AsSpec / OsSpec -> gerçek STEP 7 V5 yapısı + GroundTruth, `check_outputs`), 18 senaryo
+  (`docs/MOCK_SENARYOLAR.md`); `tests/test_e2e_mock_customer.py`: paket = orijinal (`fark`), QA 0 hata, ground truth; `tools/mock_musteri.py`.
+- Genel kurallar (bu tur): HW Config export station tipi 'STATION S7400 / S7400H / S7300' (`readiness.station_type_token`);
+  .cfg station'ın projesi adla bulunamazsa HOBJECT1 station listesinden (tek eşleşme); blockmap CPU-station bağında station
+  listesindeki TUNITID önce; `analyze._project_dir` = proje klasörü; custom / SIS FB tekilliği (tür, numara, header adı);
+  symbol table F_ adı yalnız header'sız block'u F-System'e taşır; collect: wincproj dışı WinCC projesi (.mcp klasörü) içeriği pakete;
+  rolü belirsiz OS envanterde de client (rapor ile aynı); ES PC station'ı OS projesi yokken de ES sayılır.
+
 ## Sürümleme
 SemVer; tek kaynak `pcs7_analyzer/__init__.py` `__version__` (pyproject senkron). Her sürümde `CHANGELOG.md` (Keep a Changelog)
 ilk başlığı aynı sürüm olmalı (`tests/test_version.py`). Release: `v<sürüm>` tag'i -> `windows.yml` `PCS7Analyzer-<sürüm>.exe` yayınlar.

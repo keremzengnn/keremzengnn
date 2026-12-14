@@ -322,7 +322,11 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
         cpu_station = {}
         for r in rels:
             if _int(r.get("TOBJTYP")) in REL_CPU_IN_STATION and _int(r.get("SOBJID")) is not None:
-                cpu_station.setdefault(_int(r.get("SOBJID")), _int(r.get("TUNITID")))
+                cid_, unit = _int(r.get("SOBJID")), _int(r.get("TUNITID"))
+                # station listesindeki TUNITID önce gelir: CPU -> rack ilişkisi (TOBJTYP 1315656) TUNITID 0 / station dışı
+                # değer taşıyabilir; ilk satır sonraki geçerli station bağını kapatmasın
+                if cid_ not in cpu_station or (unit in stations and cpu_station[cid_] not in stations):
+                    cpu_station[cid_] = unit
         # Yedek bağ: CPU (SOBJID) -> station tipli nesne (TOBJTYP station tipi, TOBJID = station ID, station listesinde).
         # Gerçek projelerde H-system'in ikinci CPU'su (rack 1) yalnız bu ilişkiyle station'a bağlı (alan gözlemi).
         cpu_station_obj: dict = {}

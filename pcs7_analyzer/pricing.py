@@ -199,17 +199,25 @@ def fb_sets(an) -> tuple[list[str], list[str]]:
       (kullanıcı kararı 2026-12-14). Header'sız ve tanınmayan author'lu FB'ler bu sayıya girmez (block listesi / envanterde ayrı kategori).
     Mühendislik Description'ı (proje upgrade + block değişimi), custom block kontrol listesi ve Dayanak bu tek kaynaktan sayılır."""
     from .parsers.subblk import CAT_CUSTOM, CAT_FSYS, CAT_PROTECTED_NON_SIEMENS
-    sis: list[str] = []
-    pcs: list[str] = []
+    # Tekil block = (tür, numara, header adı): aynı block'un AS kopyaları bir kez; farklı AS'lerde AYNI numarayla farklı
+    # block (farklı ad) ayrı sayılır (yalnız numarayla tekilleştirmek iki farklı custom FB'yi bir sayıyordu).
+    sis_k: dict[tuple, None] = {}
+    pcs_k: dict[tuple, None] = {}
     for b in an.as_folders:
         for x in b.custom_blocks:
+            key = (x.kind, x.number, re.sub(r"\s*\(symbol\)$", "", x.name or "").strip().upper())
             if x.category == CAT_FSYS:
-                sis.append(f"{x.kind}{x.number}")
+                sis_k.setdefault(key)
             elif x.category in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS):
-                pcs.append(f"{x.kind}{x.number}")
-    sis = list(dict.fromkeys(sis))
-    pcs = [x for x in dict.fromkeys(pcs) if x not in sis]
-    return sis, pcs
+                pcs_k.setdefault(key)
+    pcs_k = {k: None for k in pcs_k if k not in sis_k}
+    nums: dict[tuple, int] = {}
+    for k in list(sis_k) + list(pcs_k):
+        nums[k[:2]] = nums.get(k[:2], 0) + 1
+
+    def label(k):          # numara tekse 'FB2001'; aynı numarada birden çok farklı block varsa adıyla
+        return f"{k[0]}{k[1]}" + (f" {k[2]}" if nums[k[:2]] > 1 and k[2] else "")
+    return [label(k) for k in sis_k], [label(k) for k in pcs_k]
 
 
 def _ister_facts(an, facts: dict, ist) -> None:
@@ -464,6 +472,12 @@ def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None =
                          ("os_client", "os_client", "OS Client")):
         if c.get(ck):
             add(key, c[ck], why)
+        elif ck == "os_client" and c.get(ck) is None and "client" in lic.roles:
+            # client projesi var, adet belirlenemedi (rolü addan kesinleşmeyen OS): upgrade modundaki gibi satır adetsiz
+            # yazılır + teyit (satır düşerse tam modda client lisansı hiç görünmüyordu)
+            add(key, None, why)
+            confirm.append(("Adet: OS Client (tam lisans)", "OS Client adedi belirlenemedi (rolü proje adından kesinleşmeyen "
+                                                            "OS projesi var); rol teyidi veya manuel giriş gerekli."))
     if c.get("os_server") or {"server", "standby"} & set(lic.roles):
         qty = c.get("os_server")                    # server + standby; rol belirsizse None
         n_stby = _tam_standby(an, ist)

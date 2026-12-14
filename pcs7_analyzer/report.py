@@ -607,8 +607,14 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
     nc = dict(an.not_checked)
     rows = []
     if fam:
-        note = (f"{fam} → {' → '.join(path)} (iç prosedür).\nDoğrudan geçiş manual'a göre mümkün [1, Bölüm 4.3]."
-                + (" V9.1 SP2 adımı için projenin V8.2 olması şart [4]." if "V9.1 SP2" in path else ""))
+        # V7.x: manual yalnız V7.1 SP4 ve üzerini kapsar (PROJ_MIN_VERSION); SP bilinmeden 'mümkün' denmez
+        direct = ("Manual doğrudan geçişi V7.1 SP4 ve üzeri projeler için tanımlar [1, Bölüm 4.3]; servis paketi SIMATIC "
+                  "Manager'dan kontrol edilir."
+                  if re.match(r"V[0-7]\.", fam) else "Doğrudan geçiş manual'a göre mümkün [1, Bölüm 4.3].")
+        note = (f"{fam} → {' → '.join(path)} (iç prosedür).\n{direct}"
+                # yalnız V8.x kaynakta anlamlı (V9.0 proje zaten ≥ V8.2: 'şart' cümlesi yanıltıcı)
+                + (" V9.1 SP2 adımı için projenin V8.2 olması şart [4]."
+                   if "V9.1 SP2" in path and re.match(r"V[0-8]\.", fam or "") else ""))
         note += "\n" + version_note(fam)
         low = an.pcs7_family_confidence != Confidence.HIGH.value
         rows.append(["Proje migration", STATUS_CONFIRM if low else STATUS_OK,
@@ -890,6 +896,13 @@ def _natkey(s: str):
     return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", s)]
 
 
+def _standby_of(stby: str, srv: str, servers) -> bool:
+    """Standby OS projesi bu server'ın eşi mi: adı server adıyla başlıyor ve daha uzun bir server adı da önek değil
+    (OS_SRV1_StBy -> OS_SRV1; OS_SRV10_StBy -> OS_SRV10, OS_SRV1 değil)."""
+    s, cands = stby.casefold(), [o.info.name.casefold() for o in servers if stby.casefold().startswith(o.info.name.casefold())]
+    return bool(cands) and max(cands, key=len) == srv.casefold() and s.startswith(srv.casefold())
+
+
 def _os_rows(an: Analysis) -> list[list[str]]:
     from types import SimpleNamespace as N
 
@@ -910,20 +923,34 @@ def _os_rows(an: Analysis) -> list[list[str]]:
         parts = []
         pcev = pc_station_evidence(N(pc_stations=[p for p in (getattr(getattr(an, "netpro", None), "pc_stations", None)
                                                               or []) if an.mp_of(p.project) == mp]))
+        n_single = sum(1 for s in servers if lic_role(s) == "single")
         for s in servers:
             if lic_role(s) == "single" and not (standby or clients):
                 pcs = pcev["os"]
+                if n_single > 1:            # birden çok single projesi: hangi PC'nin hangi projeyi çalıştırdığı bilinmez, PC'ler bir kez
+                    last = s is [x for x in servers if lic_role(x) == "single"][-1]
+                    parts.append(f"OS single station ({s.info.name})"
+                                 + (f"; OS PC: {_fmt_list(pcs, 6)}" if last and pcs else ""))
+                    continue
                 parts.append(f"OS single station ({s.info.name}" + (f"; {len(pcs)} OS PC: {_fmt_list(pcs, 4)}, "
                              "aynı proje WinCC Appl. Ref. ile)" if len(pcs) > 1 else ")"))
                 continue
             srv_pcs = pcev["master"] + pcev["standby"]
-            red = standby or pcev["standby"]
             multi = len(servers) > 1            # birden çok server projesi: PC listesi her satırda tekrarlanmaz, bir kez yazılır
+            # standby eşi: tek server'da hepsi; birden çok server'da adı server adıyla başlayan (OS_SRV1 -> OS_SRV1_StBy),
+            # eşi bulunamayanlar ilk server'a değil ayrı yazılır (her server'a tüm standby'lar yazılmaz)
+            mine = standby if not multi else [x for x in standby if _standby_of(x.info.name, s.info.name, servers)]
+            red = mine or (pcev["standby"] and not multi) or (multi and not standby and pcev["standby"])
             parts.append(("Redundant OS server" if red else "OS server") + f" ({s.info.name}"
-                         + (f" + {', '.join(x.info.name for x in standby)}" if standby else "")
+                         + (f" + {', '.join(x.info.name for x in mine)}" if mine else "")
                          + (f"; PC: {' + '.join(srv_pcs)}" if srv_pcs and not multi else "") + ")")
-            if multi and s is servers[-1] and srv_pcs:
-                parts.append(f"server PC'leri: {' + '.join(srv_pcs)}")
+            if multi and s is servers[-1]:
+                loose = [x.info.name for x in standby if not any(_standby_of(x.info.name, y.info.name, servers)
+                                                                  for y in servers)]
+                if loose:
+                    parts.append(f"standby: {', '.join(loose)}")
+                if srv_pcs:
+                    parts.append(f"server PC'leri: {' + '.join(srv_pcs)}")
         if clients:
             groups = len(an.client_groups)
             parts.append(f"{len(clients)} OS client projesi" + (f" ({groups} içerik grubu)" if groups > 1 else
@@ -1228,7 +1255,9 @@ def architecture_items(an: Analysis) -> list[str]:
         if n:
             items.append(f"**AS:** {n} dolu block klasörü (HW Config okunamadı, H / H olmayan ayrımı yok).")
     from .readiness import analysis_station_counts, station_counts_text
-    st_txt = station_counts_text(analysis_station_counts(an)) if an.os_projects else ""
+    from .readiness import pc_station_evidence
+    has_es_pc = bool(pc_station_evidence(getattr(an, "netpro", None))["es"])      # OS projesi yok, ES PC station var
+    st_txt = station_counts_text(analysis_station_counts(an)) if an.os_projects or has_es_pc else ""
     if st_txt:
         # rolü teyitte olan client: lisans tablosunda OS Client adedi '-' kalır; sayı burada kesin gibi durmasın
         es_any = any(getattr(o, "in_es", False) for o in an.os_projects)

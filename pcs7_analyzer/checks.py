@@ -588,7 +588,9 @@ def comm_as_as(c, an):
         if not hits:
             continue
         rows = [m for m in (getattr(an, "comm_matches", None) or []) if m.as_label == b.as_label]
-        if rows and (set(nrs) | comm71_nrs) <= {m.fb for m in rows} and (nrs or comm71_nrs):
+        # instance'ı olmayan block (ör. yalnız SEND_R kullanılan AS'te REC_R tipi) haberleşmez: eşleşme şartı aranmaz
+        used = {n for n in set(nrs) | comm71_nrs if _inst(b, n)}
+        if rows and used <= {m.fb for m in rows} and (nrs or comm71_nrs):
             continue                       # tüm AS-AS block'ları NetPro ile eşleşti: karşı taraf backup'tan doğrulandı
         out.append(_f(c, f"{b.as_label}: " + _short(hits, 6) + " -> karşı taraf (AS / multiproject / 3rd party)",
                       [b.info.dbf], Confidence.LOW, scope=b.as_label,

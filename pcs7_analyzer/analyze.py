@@ -530,6 +530,14 @@ def _analyze_stations(src: Source, d: DiscoveryResult, an: Analysis, log) -> Non
                 st.project = pd
                 projects_with_cfg.add(pd)
                 break
+        if st.project in ("", "-") and an.blockmap is not None:
+            # proje adı station adına uymuyor (bir projede birden çok station): HOBJECT1 station listesinde aynı adlı
+            # station TEK projedeyse o proje (birden çok projede aynı ad varsa atanmaz)
+            hits = {p for (p, _sid), (nm, _t) in (an.blockmap.stations or {}).items()
+                    if nm and nm.casefold() == st.name.casefold()}
+            if len(hits) == 1:
+                st.project = next(iter(hits))
+                projects_with_cfg.add(st.project)
         st.station_text = cfg["station"] + " " + " ".join(m.name for m in cfg["modules"])
         for mod in cfg["modules"]:
             if mod.is_internal:
@@ -924,9 +932,10 @@ def _dedupe_as_labels(an: Analysis) -> None:
 
 
 def _project_dir(info: BlockFolderInfo) -> str:
-    """Block klasörünün proje klasörü (rel): .s7p'nin klasörü; yoksa ombstx'in iki üstü."""
+    """Block klasörünün proje klasörü (rel): .s7p'nin klasörü (discovery `owner_project`: BlockFolderInfo.project zaten proje
+    KLASÖRÜdür; eski kod bir üst klasörü, multiproject'i döndürüyordu); .s7p yoksa ombstx'in üstü."""
     if info.project and info.project != "-":
-        return info.project.rsplit("/", 1)[0] if "/" in info.project else ""
+        return info.project[:-4].rsplit("/", 1)[0] if info.project.lower().endswith((".s7p", ".s7l")) else info.project
     low = info.path.lower().split("/")
     i = next((k for k, x in enumerate(low) if x == "ombstx"), None)
     return "/".join(info.path.split("/")[:i]) if i else ""
@@ -1056,7 +1065,9 @@ def _map_block_folders(an: Analysis, symtabs: list[tuple[str, dict]]) -> None:
             f_nrs = [n for n in fbs if is_f_block_name(sfb.get(n, ""))]
             if f_nrs:
                 bfr.f_blocks_from_symbols = [f"FB{n} {sfb[n]}" for n in sorted(f_nrs)]
-                bfr.custom_blocks = [c for c in bfr.custom_blocks if c.number not in f_nrs]
+                # yalnız header'sız F-block'lar (F library block'ları korumalı, header boş) symbol adıyla F-System'e taşınır;
+                # header'ında Siemens dışı author'u olan F_ block (SIS FB, kategori F-System) özel listede kalır
+                bfr.custom_blocks = [c for c in bfr.custom_blocks if c.number not in f_nrs or not c.headerless]
                 bfr.f_driver_instances += sum(bfr.fb_instances.get(n, 0) for n in f_nrs
                                               if sfb[n].upper().startswith("F_CH_"))
                 if "F-System" not in bfr.features:

@@ -1393,12 +1393,16 @@ def _station_counts_line(inv: Inventory, stale: set) -> str:
     """'ES 1 · Server 2 (redundant) · Standby 1 · Client 5' (analiz raporu 'Mevcut mimari' ile aynı
     biçim: readiness.station_counts_text). ES içindeki OS projeleri (yoksa hepsi); rolü belirlenemeyen sayılmaz."""
     from .readiness import is_h_cpu, station_counts, station_counts_text
-    rows = [(o, role, yer) for o, role, yer in inv.os_rows if o.project not in stale and role not in ("", "library", "reference")]
+    # rolü addan belirlenemeyen OS projesi (role '') analizle aynı kuralla client sayılır (analyze: '?' -> client + teyit);
+    # sayılmazsa rapor 'Mevcut mimari' ile envanter 'İstasyon sayıları' çelişir (QA CONTRA_STATION_COUNTS)
+    rows = [(o, role or "client", yer) for o, role, yer in inv.os_rows
+            if o.project not in stale and role not in ("library", "reference")]
     es_any = any(yer == "ES" for _o, _r, yer in rows)
     roles = Counter(role for _o, role, yer in rows if yer == "ES" or not es_any)
     h = any(k[0] == "CPU" and is_h_cpu(k[1], k[2]) for st in inv.hw_stations for k in st["items"]) or any(
         t.h_sync or any(is_h_cpu(o, n) for o, _fw, n in t.cpus) for t in inv.hw_tree_stations if t.project not in stale)
-    return station_counts_text(station_counts(roles, h, es_any, inv.pc_evidence)) if roles or es_any else ""
+    return (station_counts_text(station_counts(roles, h, es_any, inv.pc_evidence))
+            if roles or es_any or (inv.pc_evidence or {}).get("es") else "")
 
 
 def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:

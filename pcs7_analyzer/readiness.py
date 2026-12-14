@@ -119,7 +119,9 @@ def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = Fal
                 out["standby"] = max(out["standby"], n_stby_pc)
                 out["server"] = max(total - out["standby"], 0)
             out["client"] = max(out["client"], len(pcs.get("client") or []))
-        if pcs.get("es") and (es_present or out["es"]):
+        if pcs.get("es"):
+            # HW Config'teki ES PC station'ı OS projesi olmasa da ES'tir (yalnız AS engineering backup'ı); aksi halde
+            # istasyon satırı ES 0 derken teklif Engineering upgrade paketi 1 yazıyordu
             out["es"] = max(out["es"], len(pcs["es"]))
         out["ph"] = len(pcs.get("ph") or [])
     out["h_os_pc"] = (out["server"] + out["standby"] + out["single"]) if h_system else 0
@@ -142,13 +144,23 @@ def is_h_cpu(mlfb: str, name: str = "") -> bool:
     return any(re.search(r"-\dH", (x or "").replace(" ", "").upper()) for x in (mlfb, name))
 
 
+def station_type_token(text: str) -> str:
+    """station_text'in station tipi: HOBJECT1 / .s7h kaynağında ilk sözcük ('S7-400H'); HW Config export'unda satır
+    'STATION S7400H , "<ad>"' biçimindedir: 'STATION' atlanır, export yazımı (S7400H / S7400 / S7300) 'S7-400H' biçimine çevrilir."""
+    toks = (text or "").replace(",", " ").split()
+    if toks and toks[0].upper() == "STATION":
+        toks = toks[1:]
+    t = (toks[0] if toks else "").upper()
+    return {"S7400H": "S7-400H", "S7400": "S7-400", "S7300": "S7-300"}.get(t, t)
+
+
 def is_h_station(s) -> bool:
     """H-system station: H-Sync modülü var veya CPU'su H CPU (`is_h_cpu`). Rapor, readiness, checks, roadmap ve
     envanter H sayımının TEK kaynağı (aynı rapor içinde farklı H sayısı çıkmasın)."""
     if getattr(s, "h_sync", 0):
         return True
     # HW Config station tipi biliniyorsa esas: 'S7-400' (H değil) station'daki 410-5H tek CPU olarak çalışır
-    st = ((getattr(s, "station_text", "") or "").split() or [""])[0].upper()
+    st = station_type_token(getattr(s, "station_text", ""))
     if st in ("S7-400", "S7-300"):
         return False
     if st == "S7-400H" and getattr(s, "kind", "") == "hobject":
