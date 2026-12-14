@@ -213,8 +213,10 @@ def test_no_mlfb_for_option_without_catalog(an):
                                     "sanallastirma": True}))
     assert any("Web server" in x for x in d.technical.siemens) and any("Service Protect 3 yıl" in x for x in d.technical.siemens)
     kinds = {k for k, _v in d.ister_notes}
-    assert {"Web server", "SIDSI yedekleme", "Remote service", "Service Protect", "Sanallaştırma"} <= kinds
+    assert {"SIDSI yedekleme", "Remote service", "Service Protect", "Sanallaştırma"} <= kinds
     assert not any(p.mlfb == "" and "Web" in p.desc for p in d.products)
+    # Web Server Basic artık katalog verisinde anahtarlı (Katalog ST PCS 7 2024, s. 5/20): sunucu başına 1 satır
+    assert [(p.mlfb, p.qty) for p in d.products if "Web Server Basic" in p.desc] == [("6ES7658-2GX78-2YH0", 1)]
 
 
 def test_target_architecture_change(an):

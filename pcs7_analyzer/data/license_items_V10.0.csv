@@ -73,8 +73,8 @@ CPU 410 Expansion Pack 100 PO (upgrade option),AS RT PO,upgrade,,V10.0,goods,6ES
 CPU 410 Expansion Pack 100 PO (upgrade option),AS RT PO,upgrade,,V10.0,online,6ES7653-2CA00-0XK0,13/16,"Katalog ST PCS 7 (2024), s. 13/16",
 CPU 410 Expansion Pack 500 PO (upgrade option),AS RT PO,upgrade,,V10.0,goods,6ES7653-2CC00-0XE0,13/16,"Katalog ST PCS 7 (2024), s. 13/16",
 CPU 410 Expansion Pack 500 PO (upgrade option),AS RT PO,upgrade,,V10.0,online,6ES7653-2CC00-0XK0,13/16,"Katalog ST PCS 7 (2024), s. 13/16",
-PCS 7 Web Server Basic V10.0,Web Navigator / Web server,tam,,V10.0,goods,6ES7658-2GX78-2YB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
-PCS 7 Web Server Basic V10.0,Web Navigator / Web server,tam,,V10.0,online,6ES7658-2GX78-2YH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
+PCS 7 Web Server Basic V10.0,Web Navigator / Web server,tam,,V10.0,goods,6ES7658-2GX78-2YB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",web_server
+PCS 7 Web Server Basic V10.0,Web Navigator / Web server,tam,,V10.0,online,6ES7658-2GX78-2YH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",web_server
 PCS 7 Web Diagnostics Server V10.0,Web Navigator / Web server,tam,,V10.0,goods,6ES7658-2HX78-2YB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
 PCS 7 Web Diagnostics Server V10.0,Web Navigator / Web server,tam,,V10.0,online,6ES7658-2HX78-2YH0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
 PCS 7 Web Diagnostics Client V10.0,Web Navigator / Web server,tam,,V10.0,goods,6ES7658-2JX78-2YB0,5/20,"Katalog ST PCS 7 (2024), s. 5/20",
@@ -147,8 +147,8 @@ SIMATIC PDM Upgrade Package Basic V8.x/V9.x -> V9.3,PDM,upgrade,V8.x/V9.x,V9.3,g
 SIMATIC PDM Upgrade Package Complete V8.x/V9.x -> V9.3,PDM,upgrade,V8.x/V9.x,V9.3,goods,6ES7651-5FX88-0YE5,16/36,"Katalog ST PCS 7 (2024), s. 16/36",
 PCS 7 Process Historian and Information Server Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7AX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
 PCS 7 Process Historian and Information Server Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7AX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
-PCS 7 Process Historian Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7BX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
-PCS 7 Process Historian Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7BX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
+PCS 7 Process Historian Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7BX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",ph_basic
+PCS 7 Process Historian Basic Package V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7BX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",ph_basic
 PCS 7 Process Historian Server Redundancy V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7CX78-2YB0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
 PCS 7 Process Historian Server Redundancy V10.0,Process Historian / Information Server,tam,,V10.0,online,6ES7652-7CX78-2YH0,6/7,"Katalog ST PCS 7 (2024), s. 6/7",
 PCS 7 Process Historian Archive BATCH V10.0,Process Historian / Information Server,tam,,V10.0,goods,6ES7652-7DX78-2YB0,6/8,"Katalog ST PCS 7 (2024), s. 6/8",
@@ -171,8 +171,8 @@ PCS 7 Information Server Data Source Access 1 source,Process Historian / Informa
 PCS 7 Information Server Data Source Access 1 source,Process Historian / Information Server,runtime PO,,V10.0,online,6ES7652-7YE00-2YH0,6/9,"Katalog ST PCS 7 (2024), s. 6/9",
 PCS 7 Information Server Data Source Access 3 source,Process Historian / Information Server,runtime PO,,V10.0,goods,6ES7652-7YF00-2YB0,6/9,"Katalog ST PCS 7 (2024), s. 6/9",
 PCS 7 Information Server Data Source Access 3 source,Process Historian / Information Server,runtime PO,,V10.0,online,6ES7652-7YF00-2YH0,6/9,"Katalog ST PCS 7 (2024), s. 6/9",
-PCS 7 Maintenance Station Runtime Basic Package V10.0 (100 asset TAG),Maintenance Station,tam,,V10.0,goods,6ES7658-7GB78-0YB0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
-PCS 7 Maintenance Station Runtime Basic Package V10.0 (100 asset TAG),Maintenance Station,tam,,V10.0,online,6ES7658-7GB78-0YH0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
+PCS 7 Maintenance Station Runtime Basic Package V10.0 (100 asset TAG),Maintenance Station,tam,,V10.0,goods,6ES7658-7GB78-0YB0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",maintenance_station
+PCS 7 Maintenance Station Runtime Basic Package V10.0 (100 asset TAG),Maintenance Station,tam,,V10.0,online,6ES7658-7GB78-0YH0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",maintenance_station
 PCS 7 Maintenance Station Runtime Asset TAGs 100,Maintenance Station,runtime PO,,V10.0,goods,6ES7658-7GB00-2YB0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
 PCS 7 Maintenance Station Runtime Asset TAGs 100,Maintenance Station,runtime PO,,V10.0,online,6ES7658-7GB00-2YH0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",
 PCS 7 Maintenance Station Runtime Asset TAGs 1 000,Maintenance Station,runtime PO,,V10.0,goods,6ES7658-7GC00-2YB0,7/18,"Katalog ST PCS 7 (2024), s. 7/18",

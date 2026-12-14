@@ -20,7 +20,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-SECTIONS = ("Genel", "Mevcut durum", "Station", "OS", "Block klasörü", "Bulgu", "Teklif", "QA")
+SECTIONS = ("Genel", "Genel değerlendirme", "Mevcut durum", "Station", "OS", "Block klasörü", "Bulgu", "Teklif", "QA")
 # Çalıştırmaya bağlı değişen, karşılaştırılmayan anahtarlar (kaynak adı, dosya sayısı, tarih)
 _SKIP_STATE = {("Genel", "Kaynak")}
 
@@ -79,6 +79,7 @@ def summarize(folder: Path) -> dict[str, dict[str, str]]:
     for k in ("as_po_meldom", "os_po"):
         if po.get(k) is not None:
             g[k] = _num(po[k])
+    out["Genel değerlendirme"] = _table1(_json(folder / "report_ir.json"))
     for r in inv.get("current_state") or []:
         if len(r) >= 3 and (r[0], r[1]) not in _SKIP_STATE:
             key = f"{r[0]} / {r[1]}"
@@ -112,6 +113,33 @@ def summarize(folder: Path) -> dict[str, dict[str, str]]:
         if m:
             out["QA"]["Sonuç"] = f"{m.group(1).strip()} — {m.group(2).strip()}"
     return out
+
+
+def _table1(ir) -> dict[str, str]:
+    """report_ir.json -> rapor Tablo 1 'Genel değerlendirme' satırları {Konu: 'Durum: Not'} (F-I/O notu gibi metin değişimleri
+    fark'ta görünsün). report_ir yoksa / tablo yoksa boş."""
+    found: dict[str, str] = {}
+
+    def walk(x):
+        if found:
+            return
+        if isinstance(x, dict):
+            if "Genel değerlendirme" in str(x.get("caption", "")) and isinstance(x.get("rows"), list):
+                for r in x["rows"]:
+                    cells = [re.sub(r"\s+", " ", str(c.get("text", "") if isinstance(c, dict) else c)).strip()
+                             for c in (r.get("cells") if isinstance(r, dict) else r) or []]
+                    if cells and cells[0]:
+                        key = cells[0]
+                        val = ": ".join(x for x in (cells[1] if len(cells) > 1 else "", cells[2] if len(cells) > 2 else "") if x)
+                        found[key] = (found[key] + " | " + val) if key in found else val
+                return
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(ir or {})
+    return found
 
 
 def _offer(p: Path) -> dict[str, str]:

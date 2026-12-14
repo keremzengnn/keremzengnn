@@ -486,6 +486,9 @@ def counts_from_analysis(an) -> LicenseInputs:
         have = any(k in ex for k in keys)
         if label == "PH / IS" and not have and pcev["ph"]:
             flags.append((label, "var (Process Historian PC station: " + ", ".join(pcev["ph"]) + ")", "HW Config PC station"))
+            # Tek PH PC station: PH/IS upgrade paketi adedi 1 (katalog: PH/IS paketi PH sunucusu başına). Birden fazla PH
+            # (redundant PH olabilir: ayrı Server Redundancy lisansı) adedi belirlenmez -> satır 'belirlenmedi'.
+            counts["ph_is"] = 1 if len(pcev["ph"]) == 1 else None
             confirms.append(("Process Historian", "PC station " + ", ".join(pcev["ph"]) + ": PH sürümü, lisansı ve "
                              "update yolu müşteriden alınmalı (PH, OS server'lardan önce yükseltilir)."))
             continue
@@ -674,7 +677,8 @@ def build_view(an) -> LicenseView:
     # Rolü bilinmeyen OS 'client (teyit)' olarak client sayılır -> satırlar kalır; yalnız Single Station (+ ES) varsa Server
     # satırı, client yokken Client / SFC Visualization paketi yazılmaz.
     always = ({"es"} | ({"os_server"} if inp.roles - {"es", "single"} else set())
-              | ({"os_client"} if "client" in inp.roles else set()) | ({"os_single"} if "single" in inp.roles else set()))
+              | ({"os_client"} if "client" in inp.roles else set()) | ({"os_single"} if "single" in inp.roles else set())
+              | ({"ph_is"} if any(a == "PH / IS" and b.startswith("var (Process Historian") for a, b, _ in inp.flags) else set()))
     for ql in quote_lines(chain, qty):
         key = _key_for(ql.package, ql.station_type)
         e = ex.get(key)

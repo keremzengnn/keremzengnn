@@ -1708,6 +1708,10 @@ def os_language(c, an):
     alg = getattr(an, "wincc_alg", None) or {}
     pool = _os_pool(an)
     n_alg = 0
+    # Aynı dil bilgisi OS başına tekrarlanmaz: dil metni -> OS listesi (OS listesi sonda); tek bulgu
+    groups: dict[str, list[str]] = {}
+    srcs: list[str] = []
+    any_asian = False
     for o in pool:
         langs = (alg.get(o.info.name) or {}).get("languages") or {}
         if langs:                                   # OSAlg.mdf dil tabloları: metin dolu olan diller / yalnız sistem metni
@@ -1716,19 +1720,26 @@ def os_language(c, an):
             sysm = sorted(k for k, v in langs.items() if k not in full and v.get("filled", 0) > 0)
             empty = sorted(k for k, v in langs.items() if k not in full and k not in sysm)
             asian = sorted(k for k in langs if k.upper() in ASIAN_LANG_CODES)
-            txt = (f"{o.info.name}: OS alarm dilleri: {'/'.join(full) or '-'}"
+            txt = (f"OS alarm dilleri: {'/'.join(full) or '-'}"
                    + (f" (+ {'/'.join(sysm)} sistem metinleri)" if sysm else "")
                    + (f"; metni olmayan: {'/'.join(empty)}" if empty else ""))
+            txt += (f"; Asya dili var ({'/'.join(asian)}): Asian OS / USB hardlock gerekir" if asian else "; Asya dili yok")
+            any_asian = any_asian or bool(asian)
             src = (alg.get(o.info.name) or {}).get("source", "")
-            if asian:
-                out.append(_f(c, txt + f"; Asya dili var ({'/'.join(asian)}): Asian OS / USB hardlock gerekir.", [src], scope=o.info.name))
-            else:
-                out.append(_f(c, txt + "; Asya dili yok.", [src], scope=o.info.name, severity=L))
-            continue
-        n, srcf = _mdf_metric(an, o.info.name, "languages")
-        if n is not None:
-            out.append(_f(c, f"{o.info.name}: text library'de {n} dil (WinCC veritabanından okundu). Dil kolonlarının Asian "
-                             "olup olmadığı dosyadan okunamıyor.", [srcf], scope=o.info.name))
+        else:
+            n, src = _mdf_metric(an, o.info.name, "languages")
+            if n is None:
+                continue
+            txt = (f"text library'de {n} dil (WinCC veritabanından okundu); dil kolonlarının Asian olup olmadığı dosyadan "
+                   "okunamıyor")
+            any_asian = True                        # bilinmiyor: etki düşürülmez
+        groups.setdefault(txt, []).append(o.info.name)
+        if src and src not in srcs:
+            srcs.append(src)
+    if groups:
+        parts = [f"{t} (OS: {_short(names, 8)})" for t, names in groups.items()]
+        out.append(_f(c, "; ".join(parts) + ".", srcs[:4], scope=next(iter(groups.values()))[0] if len(pool) == 1 else "",
+                      severity=None if any_asian else L))
     if pool and n_alg == len(pool):
         return out + [_f(c, "PC işletim sistemi dili backup'ta yok. Update sonrası eklenen display dillerinde mesaj metinleri block "
                             "instance'larında İngilizce görünür.", [], Confidence.LOW,

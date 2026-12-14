@@ -521,8 +521,13 @@ def test_os_server_qty_is_server_plus_standby(demo_an):
     srv2 = [p for p in d2.products if "OS Server Upgrade" in p.desc]
     assert srv2 and all(p.qty == 2 for p in srv2)                                      # OS_SRV1 + OS_SRV1_StBy
     assert all(p.qty == 4 for p in d2.products if "OS Client/SFC" in p.desc)
-    red = [p for p in d2.products if "Redundancy" in p.desc]
-    assert red and red[0].qty == 1                                                      # standby sayısı
+    # Upgrade modu: redundant çift = 2 OS Server upgrade paketi; ayrı Server Redundancy lisansı yazılmaz (çift sayım; katalog s. 16/5)
+    assert not [p for p in d2.products if "Redundancy" in p.desc]
+    assert any(t == "OS Server Redundancy" for t, _a in d2.confirm)
+    assert any("Redundant OS server: 1 standby" in n for n in d2.info_notes)
+    d3 = pricing.build_draft(_certain_roles(demo_an), {"fiyatlama_lisans_modu": "tam"})
+    red = [p for p in d3.products if "Redundancy" in p.desc]
+    assert red and red[0].qty == 1                                                      # tam modda: standby (çift) sayısı
 
 
 def _no_standby(an):
@@ -558,10 +563,14 @@ def test_full_mode_redundant_pair_uses_server_redundancy(demo_an):
     assert any(t == "OS Server Redundancy: upgrade paketi yok" for t, _a in d.confirm)
 
 
-def test_upgrade_mode_redundancy_falls_back_to_full(demo_an):
-    """Katalogda V9.x -> V10.0 Redundancy upgrade paketi yok: upgrade modunda da tam Redundancy lisansı."""
+def test_upgrade_mode_redundancy_not_written_full_mode_writes_it(demo_an):
+    """Katalogda V9.x -> V10.0 Redundancy upgrade paketi yok. Upgrade modunda redundant çift server + standby adedinde OS Server
+    upgrade paketiyle karşılanır (katalog s. 16/5; gerçek 'yalnız upgrade' teklif kalıbı), ayrı Redundancy satırı yazılmaz.
+    Tam lisans modunda tam Server Redundancy lisansı yazılır."""
     assert not any("redundan" in r.package.lower() for r in licenses._rows())
     d = pricing.build_draft(_certain_roles(demo_an), {})
+    assert not [p for p in d.products if "Redundancy" in p.desc]
+    d = pricing.build_draft(_certain_roles(demo_an), {"fiyatlama_lisans_modu": "tam"})
     assert [p.mlfb for p in d.products if "Redundancy" in p.desc] == ["6ES7652-3BA78-2YH0"]
 
 

@@ -20,7 +20,7 @@ _PREFIX = [
     (r"^6ES7(647|650|660|661|670|672)|^6ES7730|^9LA1110", "IPC-server"),
     (r"^6GK[1-7]|^6XV1|^6XV8", "network"),
     (r"^6ES7833-1|^6ES7658-1JB|^6ES7652-0XD|^6ES7658-0|^6ES7658-3L|^6DL5410|^6ES7658-4", "opsiyon yazılım"),
-    (r"^6ES7653-2BA00|^6ES7658-2XA00|^6ES7658-2XB00", "PO paketi"),
+    (r"^6ES7653-2B[ABC]00|^6ES7658-2X[ABC]00", "PO paketi"),        # AS / OS Runtime PO 100 / 1 000 / 5 000-10 000
     (r"^6ES7(651|652|657|658)-[A-Z0-9]{5}-[A-Z0-9]{2}Y[KE]", "upgrade lisans paketi"),
     (r"^6ES7(651|652|653|657|658)-", "tam lisans"),
     (r"^6(ES7|DL1|ES5)", "HW değişimi"),
@@ -145,8 +145,9 @@ def read_set(folder: Path) -> list[dict]:
                 continue
             bk = (row.get("backup") or "").strip()
             sc = (row.get("kapsam") or "").strip()
+            ist = (row.get("isterler") or "").strip()      # opsiyonel: müşteri isterleri formu (hedef konfigürasyonu simüle eder)
             out.append({"teklif": folder / offer, "backup": (folder / bk) if bk else None,
-                        "kapsam": sc if sc in SCOPES else "bilinmiyor"})
+                        "kapsam": sc if sc in SCOPES else "bilinmiyor", "isterler": (folder / ist) if ist else None})
     return out
 
 
@@ -350,7 +351,8 @@ def render_set_md(s: dict, prev: dict | None = None) -> str:
 
 
 def run_set(folder: Path, analyze_fn=None) -> dict:
-    """Klasördeki çiftleri ölçer. analyze_fn(backup_path) -> [(mlfb, adet)] (test için enjekte edilir); backup başına bir kez."""
+    """Klasördeki çiftleri ölçer. analyze_fn(backup_path) -> [(mlfb, adet)] (test için enjekte edilir); backup başına bir kez.
+    Varsayılan yolda analiz backup başına bir kez yapılır, teklif kalemleri satırın ister formuyla (varsa) üretilir."""
     cache: dict = {}
     entries = []
     for row in read_set(folder):
@@ -363,24 +365,42 @@ def run_set(folder: Path, analyze_fn=None) -> dict:
             key = str(row["backup"])
             if key not in cache:
                 try:
-                    cache[key] = (analyze_fn or _analyze_backup)(row["backup"])
+                    cache[key] = (analyze_fn or _analyze)(row["backup"])
                 except Exception as ex:  # noqa: BLE001
                     cache[key] = ex
             r = cache[key]
             if isinstance(r, Exception):
                 e["error"] = f"analiz hatası: {type(r).__name__}"
-            else:
+            elif analyze_fn is not None:
                 e["tool"] = r
+            else:
+                try:
+                    e["tool"] = _items(r, row.get("isterler"))
+                except Exception as ex:  # noqa: BLE001
+                    e["error"] = f"teklif / ister hatası: {type(ex).__name__}"
         entries.append(e)
     return build_summary(entries)
 
 
-def _analyze_backup(path: Path) -> list[tuple[str, int | None]]:
+def _analyze(path: Path):
     from ..analyze import ManualInputs, analyze_source
-    from .. import settings
     from ..source import open_source
-    from .rules import build_draft
     with open_source(Path(path), lambda m: None) as src:
-        an = analyze_source(src, "V10.0SP2", None, lambda m: None, ManualInputs(), None)
-    d = build_draft(an, settings.load())
+        return analyze_source(src, "V10.0SP2", None, lambda m: None, ManualInputs(), None)
+
+
+def _items(an, isterler_path: Path | None = None) -> list[tuple[str, int | None]]:
+    import copy
+    from .. import settings
+    from ..isterler import merge_manual, read_form
+    from .rules import build_draft
+    ist = read_form(isterler_path) if isterler_path else None
+    if ist is not None and (ist.existing or ist.per_mp or ist.pc_stations):
+        an = copy.copy(an)                       # formun 'Mevcut lisanslar' sayfası (CLI'deki gibi manuel girişe)
+        an.manual = merge_manual(ist.to_manual(), an.manual)
+    d = build_draft(an, settings.load(), isterler=ist)
     return [(p.mlfb, p.qty) for p in d.products if p.mlfb]
+
+
+def _analyze_backup(path: Path) -> list[tuple[str, int | None]]:
+    return _items(_analyze(path))

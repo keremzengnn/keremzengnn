@@ -22,6 +22,7 @@ USED_NAME = "musteri_isterleri_kullanilan.xlsx"
 SHEET_FORM, SHEET_LIC, SHEET_HELP = "Isterler", "Mevcut lisanslar", "Nasil"
 YES, NO = "Evet", "Hayır"
 KEEP, CHANGE = "mevcut korunur", "değişecek"
+ES_SINGLE, ES_ASOS = "ES Single Station", "AS/OS Engineering"
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,9 @@ FIELDS: tuple[Field, ...] = (
        "Mevcut lisanslar geçersizse veya doğrulanamıyorsa 'tam' seçin."),
     _f("lisans_seri_no_var", _L, "Lisans seri no var", "Mevcut lisans seri numaraları var mı?", "evet_hayir", _YN[1]),
     _f("lisans_teslim", _L, "Lisans teslimi", "Lisans teslim şekli", "secim", ("online", "goods"), "online"),
+    _f("es_lisans_tipi", _L, "ES lisans tipi", "Tam lisansta / yeni ES için Engineering lisansı", "secim",
+       (ES_SINGLE, ES_ASOS), ES_SINGLE, "Yalnız tam lisans modunda ve yeni eklenen ES için kullanılır. ES Single Station: "
+       "250 AS/OS RT PO dahil; AS/OS Engineering: floating, PO içermez."),
     _f("pc_yenileme", _P, "PC yenileme", "PC'ler yenilenecek mi?", "evet_hayir", _YN[1],
        help="Evet ise PC adedi 'Hedef konfigürasyon' bölümündeki istasyon adetlerinden hesaplanır."),
     _f("sanallastirma", _P, "Sanallaştırma", "Sanallaştırma isteniyor mu?", "evet_hayir", _YN[1]),

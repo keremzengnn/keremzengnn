@@ -203,6 +203,7 @@ class BlockFolderResult:
     memo_issues: dict = field(default_factory=dict)          # {DBT anomali: n}
     bad_records: int = 0
     truncated_records: int = 0                            # kesik SUBBLK.DBF: header'a göre dosyada olmayan kayıt
+    dbt_missing_in_package: bool = False                  # paket manifestinde listeli SUBBLK.DBT'nin içeriği pakette yok
     sfb_instances: dict = field(default_factory=dict)     # {SFB no: instance DB sayısı}
     other_types: dict = field(default_factory=dict)       # {SUBBLKTYP kodu: kayıt sayısı} (bilinmeyen alt kayıt)
     standard_blocks: list = field(default_factory=list)  # header'sız, isimden Siemens standart block (ÇIKARIM)
@@ -764,6 +765,11 @@ def _symbol_tables(src: Source, d: DiscoveryResult, an: Analysis) -> list[tuple[
     return out
 
 
+def _not_in_package(e: BaseException) -> bool:
+    """`source.PackageSource`: dosya manifest'te listeli ama içeriği pakette yok (FileNotFoundError 'pakette içerik yok')."""
+    return isinstance(e, FileNotFoundError) and "pakette içerik yok" in str(e)
+
+
 def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolderResult:
     res = BlockFolderResult(info=info, as_label=info.label, mapping="-", mapping_confidence=Confidence.LOW.value)
     if info.is_empty:
@@ -774,6 +780,7 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
             src.materialize(info.dbt)
         except OSError as e:          # DBT okunamazsa block sayımı yine yapılır, sadece instance eşlemesi olmaz
             res.error = f"DBT okunamadı ({e}) -> instance eşlemesi yok"
+            res.dbt_missing_in_package = _not_in_package(e)
 
     def prog(n, total):
         log(f"  {info.path}: {n}/{total} kayıt")
@@ -1929,15 +1936,22 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
         except Exception as e:  # noqa: BLE001
             bfr = BlockFolderResult(info=info, as_label=info.label, mapping="-",
                                     mapping_confidence=Confidence.LOW.value, error=f"{e}")
-            _unk(an, "blocks", info.dbf, f"block klasörü okunamadı ({type(e).__name__}: {e})")
+            if _not_in_package(e):           # paket (--collect) manifestinde listeli, içerik pakette yok: hata değil, eksik veri
+                msg = "SUBBLK.DBF içeriği pakette yok (paket manifestinde listeli): bu klasörün block / instance sayıları yok"
+                _unk(an, "blocks", info.dbf, msg, where="paket manifesti")
+            else:
+                _unk(an, "blocks", info.dbf, f"block klasörü okunamadı ({type(e).__name__}: {e})")
             if not isinstance(e, (OSError, ValueError)):     # beklenen okuma hatalarında traceback gürültü
                 log(traceback.format_exc())
+        if bfr.dbt_missing_in_package:
+            msg = ("SUBBLK.DBT içeriği pakette yok (paket manifestinde listeli): instance eşlemesi yapılmadı; "
+                   "instance'sız block bulgusu üretilmez")
+            _unk(an, "blocks", info.dbt, msg, where="paket manifesti")
         if bfr.bad_records:
             _unk(an, "blocks", info.dbf, f"{bfr.bad_records} SUBBLK kaydı okunamadı (atlandı)", where="BLKNUMBER")
         if getattr(bfr, "truncated_records", 0):     # kesik dosya: sayılar eksik, sessiz geçilmez (uyarı + unknown.log)
             msg = (f"SUBBLK.DBF kesik, header'daki {bfr.truncated_records} kayıt dosyada yok; "
                    "bu klasörün block / instance sayıları eksik")
-            an.warnings.append(f"{info.dbf}: {msg}")
             _unk(an, "blocks", info.dbf, msg, where="SUBBLK.DBF")
         record_instance_issues(bfr, an.unknown, info.dbt or info.dbf)   # neden başına bir satır (+ DBT anomalileri)
         if bfr.other_types:
