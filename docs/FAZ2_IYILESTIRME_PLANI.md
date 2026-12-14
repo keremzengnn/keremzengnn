@@ -2,7 +2,8 @@
 
 Güncelleme: 2026-12-13. Önce `docs/HANDOFF.md`, `docs/ACIK_ISLER.md` ve CLAUDE.md "Teklif Excel'i" bölümünü oku.
 Kapsam kararları değişmez: fiyat/maliyet/kur/marj yok, halef tahmini yok ("halef belirlenemedi"), FAT/SAT/eğitim yok,
-mühendislik saatini ekip hesaplar (Hours boş), teklif Excel'ine yeni sayfa eklenmez, PO paket adedine çevrilmez,
+mühendislik saatini ekip hesaplar (Hours boş), teklif Excel'ine yeni sayfa eklenmez, PO yalnız yeni lisans yazılan durumda
+paket kalemlerine çevrilir (2026-12-14, rezerv parametreli),
 kullanıcı çıktısında belirsizlik dili yok (doğrulanmamış her şey "Teyit edilecek noktalar").
 
 ## Hedef
@@ -104,7 +105,12 @@ ister formuna `es_lisans_tipi` (boş = ES Single Station); tam modda SFC Visuali
 çiftlerinde fazla 17 → 18 (PH upgrade paketi: müşteri yeni PH almış). Eşleme dosyasına opsiyonel `isterler` sütunu eklendi
 (hedefi ister formuyla simüle eder): toplam kapsama %7 → %16, fazla 17 → 6, kural yok 36 → 24, adet tuttu %80 → %91.
 
-**Açık:** PO paketi (karar gereği yazılmaz), SFC Visualization tam adedi, Version Cross Manager / Software Update Service
+**Ek tur (2026-12-14):** custom FB = yalnız Custom + şifreli Siemens dışı; PO paketleri yalnız tam mod / hedefte yeni OS
+kurulumu (ihtiyaç × 1,2 − dahil PO, 100'e yukarı, 1000 + 100 paket). Harness'e PO senaryoları (4 şekil): önce 335 / 315 eşleşen,
+kural yok 20; sonra 335 / 335. Gerçek set (ister formlu): PO paketi kapsama %0 → %50, adet tuttu %50; Word teklifli tam lisans
+çiftinde 4 PO satırının 4'ü birebir. Yalnız upgrade çifti: değişmedi (fazla 0).
+
+**Açık:** PO rezerv / yuvarlama (büyük ihtiyaçta 1000'e yuvarlama görülen teklif var), SFC Visualization tam adedi, Version Cross Manager / Software Update Service
 (hedef konfig tekliflerinde), F Systems upgrade paketi (kaynak F Systems sürümü backup'tan okunmuyor).
 
 ## Kullanıcıdan beklenenler

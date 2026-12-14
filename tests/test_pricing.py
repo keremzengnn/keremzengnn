@@ -323,7 +323,7 @@ def test_effort_default_and_override(demo_an):
     assert "saat boş (ekip hesaplar)" in up.note and "adam-gün" not in up.note
     first = next(e for e in d.engineering if e.type == "Engineering")                  # PO sayıları ilk Engineering satırında
     assert re.search(r"AS RT PO (\d+|belirlenemedi|belirlenmedi) · OS PO", first.desc)
-    assert not re.search(r"paket|PO100|×", first.desc)                                  # paket adedi / dönüşüm yok
+    assert not re.search(r"paket|PO100|×", first.desc)                                  # Description'da yalnız sayılar
     assert any(t == "Yolculuk" for t, _ in d.confirm)
     assert up.tip.startswith("Ekip referansı") and "Kişi" not in up.tip
     off = pricing.build_draft(demo_an, {"teklif_oneri_notlari": False})
@@ -338,12 +338,17 @@ def test_full_license_mode_and_missing_po(demo_an, monkeypatch):
     assert not any("PO" in p.desc and "Runtime" in p.desc for p in d.products)          # PO bilinmiyor: satır yok
     assert any(p.group == "Lisans (tam)" for p in d.products) or any("Tam lisans" in t for t, _ in d.confirm)
     monkeypatch.setattr(pricing, "_po_needs", lambda an: {"as": [371], "os": [1000, 120]})
-    for mode in ("tam", "upgrade"):                       # PO paket satırı HİÇ yazılmaz (dönüşüm reddedildi); yalnız sayılar
-        d = pricing.build_draft(demo_an, {"fiyatlama_lisans_modu": mode})
-        assert not any("Runtime" in p.desc or p.kind == "PO paketi" for p in d.products)
-        assert d.po_notes == ["AS RT PO: 371", "OS PO: 1000", "OS PO: 120"]
+    # Kullanıcı kararı 2026-12-14: PO paket kalemlerine çevrilir; yalnız yeni lisans yazılan durumda (upgrade modunda yok)
+    d = pricing.build_draft(demo_an, {"fiyatlama_lisans_modu": "upgrade"})
+    assert not any(p.kind == "PO paketi" for p in d.products)
+    assert d.po_notes == ["AS RT PO: 371", "OS PO: 1000", "OS PO: 120"]
     first = next(e for e in d.engineering if e.type == "Engineering")
     assert "AS RT PO 371 · OS PO 1120" in first.desc
+    d = pricing.build_draft(demo_an, {"fiyatlama_lisans_modu": "tam"})
+    po = {p.mlfb: p.qty for p in d.products if p.kind == "PO paketi"}
+    assert po and all(q for q in po.values())
+    assert any(t == "PO paketi rezervi" for t, _a in d.confirm)
+    assert any(k == "PO paketleri" and "Rezerv %20" in v for k, v in d.ister_notes)
 
 
 def test_outputs_and_cli(demo_an, tmp_path):

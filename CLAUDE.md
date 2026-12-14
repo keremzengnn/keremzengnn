@@ -357,7 +357,10 @@ Acik_Konular_Kaynak); Word'e Tablo 4 WinCC yapısı; HTML'e upgrade hazırlık l
 Çıktı `teklif_taslak.xlsx` + `teklif_dayanak.xlsx` (eski ad `fiyatlama_taslak` kullanılmaz). Kullanıcı kararları:
 - Teklif Excel'ine **yeni sayfa eklenmez**; veri Proje sayfasına (Ürün Listesi B/C formülle bağlıysa) veya formülsüzse doğrudan Ürün Listesi'ne yazılır.
 - Mühendislik **saatini ekip hesaplar**: Hours boş; Description'a parametreler (AS/OS sayısı, sürüm farkı, proje sınıfı, custom/SIS FB, AS RT PO · OS PO); E sütununa anketten "Ekip referansı" öneri notu.
-- PO paket adedine **dönüştürülmez** (reddedildi). Lisans modu `upgrade` (varsayılan) / `tam`. Diğer Maliyetler'e yalnız teyitsiz add-on lisansı satırı.
+- PO paketleri (kullanıcı kararı 2026-12-14; eski 'PO paket adedine dönüştürülmez' kuralı KALKTI): yalnız yeni lisans yazılırken (tam mod /
+  hedefte yeni OS kurulumu); ihtiyaç = PO × (1 + rezerv, varsayılan %20, ayar `teklif_po_rezerv`) − pakete dahil PO (ES Single Station 250,
+  OS kurulum başına 100), 100'e yukarı, 1000'lik + 100'lük paket; OS PO kurulum başına; upgrade modunda PO satırı yok (`pricing._po_rows`).
+  Lisans modu `upgrade` (varsayılan) / `tam`. Diğer Maliyetler'e yalnız teyitsiz add-on lisansı satırı.
 - v11 şablon düzeni (Teknik Açıklamalar F = Kapsam Dışı; Riskler sayfasında yüzde yazılmaz). Fiyat yok, halef tahmini yok (yalnız kaynaklı halef: bkz. "HW kesin / halef"), FAT/SAT yok.
 - Rapor hizalaması: lisans bölümü = teklif Ürün listesi satırları (`OfferInputs`), envanter Mevcut durum'a istasyon sayıları satırı, tek opsiyon/add-on tablosu.
 - Ekip anketi kuralları: `COMM_HIDDEN`, `PROJ_STANDARD` (`an.project_class`), `data/required_setups.json` (Excel `Setup_Addon`); Safety Matrix yalnız Installed Software'den; Drive ES block kalıbı yok.
@@ -399,8 +402,9 @@ ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadec
   V7.1 mi, kaynaklı halefin (ör. saha arayüzü) ürün listesine adetli girmesi, ES'in NetPro'da PC station'ı yokken ES 1 sayılması.
 
 ## FAZ 2 teklif kuralları (2026-12-14, senaryo turu; kullanıcı kararları)
-- SIS FB = yalnız F-System kategorili custom FB (`pricing.fb_sets`); F-System'li AS'teki diğer custom FB'ler 'custom FB'dir. Mühendislik
-  satırları ve block listesi aynı kümeden sayılır (SIS + custom çakışmaz).
+- SIS FB = yalnız F-System kategorili custom FB (`pricing.fb_sets`). 'Custom FB' = yalnız integratör (Custom) + 'Şifreli, tanınmayan author';
+  header'sız ve tanınmayan-author'lu FB'ler custom FB sayısına girmez (kullanıcı kararı 2026-12-14). Mühendislik satırları ve block listesi aynı
+  kümeden sayılır (SIS + custom çakışmaz).
 - Halef: saha arayüzü (CFU PA vb.) / ağ bileşeni halefi Ürün listesine girmez; Dayanak 'Halef (<tür>): MLFB' + teyit ('ekip seçer').
   AS-yan donanım (CPU / CP / IM / I/O) halefi MLFB'li satır kalır.
 - Upgrade modunda redundant OS server çifti = 2 OS Server upgrade paketi, ayrı Server Redundancy satırı yok (Dayanak bilgi + teyit);

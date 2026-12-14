@@ -92,7 +92,7 @@ class PricingDraft:
     risk_inputs: list[tuple[str, str, str, str, str]] = field(default_factory=list)
     # 'Diğer Maliyetler': (Type, Provider, Text, Qty|None, neden). Maliyet / fiyat yok.
     other_costs: list[tuple[str, str, str, int | None, str]] = field(default_factory=list)
-    po_notes: list[str] = field(default_factory=list)       # Dayanak: PO sayıları (bilgi; paket adedi hesaplanmaz)
+    po_notes: list[str] = field(default_factory=list)       # Dayanak: backup PO sayıları (paket satırları: _po_rows)
     info_notes: list[str] = field(default_factory=list)     # Dayanak: yalnız bilgi satırları (ör. H-AS'e bağlı OS PC / REDCONNECT)
     ister_notes: list[tuple[str, str]] = field(default_factory=list)   # Dayanak: müşteri isteri (ister formu) satırları (kalem, açıklama)
 
@@ -195,14 +195,18 @@ def _facts(an, has_pkgs: bool, ist=None) -> dict:
 def fb_sets(an) -> tuple[list[str], list[str]]:
     """(SIS FB, custom FB): AS'ler arası tekil block adları ('FB2001'). Tanım (kullanıcı kararı 2026-12-13), çakışmasız:
     - SIS FB  = Siemens dışı (custom) FB'lerden kategorisi F-System olanlar (F-library author'ı / F block adı);
-    - custom FB = diğer tüm Siemens dışı FB'ler (Custom / şifreli / tanınmayan author / header'sız ...), F-System'li AS'te olsa da.
-    Mühendislik Description'ı (proje upgrade + block değişimi) ve custom block kontrol listesi bu tek kaynaktan sayılır."""
-    from .parsers.subblk import CAT_FSYS
+    - custom FB = yalnız integratör (Custom) ve şifreli Siemens dışı (Şifreli, tanınmayan author) FB'ler, F-System'li AS'te olsa da
+      (kullanıcı kararı 2026-12-14). Header'sız ve tanınmayan author'lu FB'ler bu sayıya girmez (block listesi / envanterde ayrı kategori).
+    Mühendislik Description'ı (proje upgrade + block değişimi), custom block kontrol listesi ve Dayanak bu tek kaynaktan sayılır."""
+    from .parsers.subblk import CAT_CUSTOM, CAT_FSYS, CAT_PROTECTED_NON_SIEMENS
     sis: list[str] = []
     pcs: list[str] = []
     for b in an.as_folders:
         for x in b.custom_blocks:
-            (sis if x.category == CAT_FSYS else pcs).append(f"{x.kind}{x.number}")
+            if x.category == CAT_FSYS:
+                sis.append(f"{x.kind}{x.number}")
+            elif x.category in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS):
+                pcs.append(f"{x.kind}{x.number}")
     sis = list(dict.fromkeys(sis))
     pcs = [x for x in dict.fromkeys(pcs) if x not in sis]
     return sis, pcs
@@ -434,7 +438,7 @@ def _tam_standby(an, ist) -> int:
 
 def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None = None, ist=None) -> list[Product]:
     """Tam lisans alternatifi (ayar fiyatlama_lisans_modu = 'tam'): ES / OS Single / OS Server / OS Client satırları
-    `data/license_items_V10.0.csv` (Katalog ST PCS 7 2024) MLFB'leriyle; PO paketleri satır olarak yazılmaz.
+    `data/license_items_V10.0.csv` (Katalog ST PCS 7 2024) MLFB'leriyle; PO paketleri `_po_rows`'ta.
     Redundant çiftler (standby sayısı n) `_extra_items` içinde n adet Server Redundancy (2 kurulumluk) olarak yazılır; burada
     OS Server adedi 2n azaltılır (çift sayım olmasın)."""
     rows: list[Product] = []
@@ -475,10 +479,92 @@ def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None =
         add("ph_basic", 1 if n_ph == 1 else None, f"Process Historian ({n_ph} PC station)")
     if rows:
         confirm.append(("Tam lisans modu", FULL_CONFIRM))
-    if po:        # PO paket adedi hesaplanmaz: PO satırı yazılmaz, sayılar yalnız Dayanak'ta
-        confirm.append(("Tam lisans: PO paketleri", "PO paket satırları yazılmadı; AS RT PO / OS PO sayıları Dayanak dosyasında, "
-                                                    "paket seçimini ve adedini ekip yapar."))
     return rows
+
+
+# ---------------------------------------------------------------------------
+# PO paketleri (kullanıcı kararı 2026-12-14: ihtiyaç paket kalemlerine çevrilir)
+# ---------------------------------------------------------------------------
+PO_RESERVE = 0.20             # varsayılan rezerv (ayar 'teklif_po_rezerv'); gerçek tekliflerden: bkz. docs/DECISIONS.md 2026-12-14
+PO_INCLUDED_OS = 100          # OS Server / Single Station / Server Redundancy lisansı kurulum başına 100 OS RT PO içerir (katalog)
+PO_INCLUDED_ES_SINGLE = 250   # ES Single Station 250 AS/OS RT PO içerir (katalog s. 3/13)
+
+
+def _po_reserve(st: dict | None) -> float:
+    raw = str((st or {}).get("teklif_po_rezerv") or "").strip().replace(",", ".").strip("%").strip()
+    try:
+        v = float(raw)
+    except ValueError:
+        return PO_RESERVE
+    v = v / 100 if v > 1 else v
+    return v if 0 <= v <= 1 else PO_RESERVE
+
+
+def po_packs(need: int) -> tuple[int, int]:
+    """İhtiyaç (PO) -> (1000'lik paket, 100'lük paket): 100'e yukarı yuvarla, 1000'likler tam bölüm, kalan 100'lük."""
+    if need <= 0:
+        return 0, 0
+    n100 = -(-need // 100)
+    return n100 // 10, n100 % 10
+
+
+def po_need(count: int, reserve: float, included: int) -> int:
+    """count × (1 + rezerv) − pakete dahil PO, 100'e yukarı; negatifse 0."""
+    import math
+    v = count * (1 + reserve) - included
+    return max(0, int(math.ceil(v / 100.0 - 1e-9)) * 100)
+
+
+def _po_rows(an, st: dict, ist, mode: str, confirm: list, inotes: list, lic_fids: list[str]) -> list[Product]:
+    """PO paketi satırları. Yalnız yeni lisans yazılan durumda: tam lisans modu (AS + OS) veya hedef konfigürasyonda yeni OS
+    kurulumu (server / single; yalnız yeni kurulumların OS PO'su). Upgrade modunda mevcut kurulumlar için PO satırı yazılmaz
+    (PO lisansları sürümsüzdür — MLFB'de sürüm yok; 'yalnız upgrade' tekliflerinde PO satırı yok).
+    Kural: ihtiyaç = backup PO × (1 + rezerv) − pakete dahil PO, 100'e yukarı; 1000'lik + 100'lük paketler.
+    OS PO kurulum başınadır (server, standby ve single PC'lerinin her biri); AS RT PO floating (toplam)."""
+    po = _po_needs(an)
+    if not po:
+        return []
+    want = _want(st)
+    r = _po_reserve(st)
+    out: list[Product] = []
+    lines: list[str] = []
+    tam = mode == "tam"
+    c = licenses.counts_from_analysis(an).counts
+    tgt = ist.target_counts() if ist is not None else {}
+    if tam:
+        n_inst = sum((tgt.get(k, c.get(k)) or 0) for k in ("os_server", "os_single"))
+    else:
+        n_inst = sum(max((tgt[k] - (c.get(k) or 0)), 0) for k in ("os_server", "os_single") if k in tgt and c.get(k) is not None)
+
+    def add(key, n, why):
+        row = item(key, want)
+        if row and n:
+            out.append(Product(row["mlfb"].strip(), n, row["urun"], f"{why}; MLFB: {_item_source(row)}", lic_fids,
+                               "Lisans (PO)", "PO paketi"))
+    if tam and "as" in po:
+        es = (tgt.get("es", c.get("es")) or 0)
+        inc = PO_INCLUDED_ES_SINGLE * es if _es_key(ist) == "es_single" else 0
+        need = po_need(po["as"][0], r, inc)
+        k1000, k100 = po_packs(need)
+        why = (f"AS RT PO {po['as'][0]} × {1 + r:.2f}" + (f" − {inc} (ES Single Station dahil)" if inc else "")
+               + f" → {need}")
+        add("rt_as_po1000", k1000, why)
+        add("rt_as_po100", k100, why)
+        lines.append(f"{why} → {k1000} × 1000 + {k100} × 100 PO")
+    if n_inst and po.get("os"):
+        per = max(po["os"])
+        need = po_need(per, r, PO_INCLUDED_OS)
+        k1000, k100 = po_packs(need)
+        why = (f"OS PO {per} (OS projesi başına en büyük) × {1 + r:.2f} − {PO_INCLUDED_OS} (lisansa dahil) → {need} / kurulum; "
+               f"{n_inst} {'OS kurulumu (server + standby + single)' if tam else 'yeni OS kurulumu (hedef)'}")
+        add("rt_os_po1000", k1000 * n_inst, why)
+        add("rt_os_po100", k100 * n_inst, why)
+        lines.append(f"{why} → kurulum başına {k1000} × 1000 + {k100} × 100 PO")
+    if lines:
+        inotes.append(("PO paketleri", "; ".join(lines) + f". Rezerv %{r * 100:.0f} varsayımı (ayar teklif_po_rezerv)"))
+        confirm.append(("PO paketi rezervi", f"PO paketleri backup PO sayısı + %{r * 100:.0f} rezerv varsayımıyla yazıldı; "
+                                             "PCS 7 License Information ve beklenen büyümeyle teyit et."))
+    return out
 
 
 def _target_full_rows(an, ist, st, confirm: list, inotes: list, lic_fids: list[str]) -> list[Product]:
@@ -623,6 +709,7 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
         if not mlfb:
             confirm.append((f"MLFB: {r[1]}", "Katalog verisinde bu paket için MLFB yok; elle seç."))
     out.extend(_target_full_rows(an, ist, st, confirm, inotes, lic_fids) if mode == "upgrade" else [])
+    out.extend(_po_rows(an, st, ist, mode, confirm, inotes, lic_fids))
     facts = _facts(an, bool(out), ist)
     opts = [("OpenPCS 7", "has_opc", ("OS_OPC", "OPC_3RD_PARTY"), "OS projesinde OPC konfigürasyonu var"),
             ("SFC Visualization", "has_sfc_visu", ("SFC_VISU",), "OS projesinde SFC görselleştirme verisi var")]
@@ -853,9 +940,9 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
         po_notes.append(f"AS RT PO: {po['as'][0]}")
     for n in po.get("os", []):
         po_notes.append(f"OS PO: {n}")
-    if po_notes:
-        confirm.append(("PO paketleri", "PO sayıları Dayanak'ta (bilgi); PO paket satırı yazılmadı, paket seçimi ve adedi ekip "
-                                        "tarafından yapılır. Paket içi dahil PO (ör. ES Single Station) ayrıca değerlendirilmeli."))
+    if po_notes and not any(p.kind == "PO paketi" for p in products):
+        confirm.append(("PO paketleri", "PO sayıları Dayanak'ta (bilgi). Upgrade modunda mevcut PO lisansları sürümsüzdür, PO paketi "
+                                        "satırı yazılmadı; PO artışı / ek kurulum varsa paket seçimini ekip yapar."))
     eng = _engineering(an, facts, st, confirm, ist)
     tech = _technical(an, facts, cust)
     if not ist.is_empty:
@@ -904,7 +991,9 @@ def _basis_rows(d: PricingDraft) -> list[list]:
     rows += [["Mühendislik", f"{e.type}: {e.desc}", "; ".join(x for x in (e.basis, e.note) if x) or "-",
               ", ".join(e.finding_ids)] for e in d.engineering]
     rows += [["Diğer Maliyetler", f"{t} / {p}: {x}", why, ""] for t, p, x, _q, why in d.other_costs]
-    rows += [["PO sayısı", n, "backup'tan okunan sayı (bilgi; PO paket adedi hesaplanmadı)", ""] for n in d.po_notes]
+    has_po = any(p.kind == "PO paketi" for p in d.products)
+    rows += [["PO sayısı", n, "backup'tan okunan sayı; PO paketi satırları bu sayıdan (bkz. 'PO paketleri')" if has_po
+              else "backup'tan okunan sayı (bilgi; upgrade modunda PO paketi yazılmaz)", ""] for n in d.po_notes]
     rows += [["Bilgi", n, "ürün listesine eklenmedi; ekip IPC spec'ine göre doldurur" if "IPC spec" in n
               else "ürün listesine eklenmedi (bilgi)", ""] for n in d.info_notes]
     rows += [["Müşteri isteri", k, v, ""] for k, v in d.ister_notes]

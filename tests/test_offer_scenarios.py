@@ -81,6 +81,10 @@ def test_sis_fb_only_f_category_custom_blocks(analyses):
     assert not set(re.findall(r"FB\d+", sis_part)) & {f"FB{2000 + k}" for k in range(s.custom)}
     sis, pcs = pricing.fb_sets(analyses[s.name])
     assert len(sis) == s.sis and len(pcs) == s.custom and not set(sis) & set(pcs)
+    # Header'sız ve tanınmayan author'lu FB'ler custom FB sayısına / listesine girmez (kullanıcı kararı 2026-12-14)
+    assert s.others and not {f"FB{4000 + k}" for k in range(2 * s.others)} & set(re.findall(r"FB\d+", ck + rows["custom_kontrol"].note))
+    cats = {x.category for b in analyses[s.name].as_folders for x in b.custom_blocks}
+    assert {"Header'sız", "Tanınmayan author"} <= cats                    # analizde ayrı kategori olarak duruyor
 
 
 def test_custom_fb_in_f_system_as_is_not_sis(analyses):
@@ -144,6 +148,31 @@ def test_web_server_basic_one_and_client_packs_left_to_team(analyses):
     assert [(p.mlfb, p.qty) for p in d.products if "Web Server" in p.desc] == [("6ES7658-2GX78-2YH0", 1)]
     assert any(t == "Ürün seçimi: Web client lisansı" for t, _a in d.confirm)
     assert any(k == "Web client" and "7 Web client" in v for k, v in d.ister_notes)
+
+
+def test_po_pack_rule():
+    """İhtiyaç = PO × (1 + rezerv) − pakete dahil PO, 100'e yukarı; 1000'lik + 100'lük (gerçek tekliflerden; bkz. DECISIONS)."""
+    assert pricing.po_need(932, 0.2, 0) == 1200 and pricing.po_packs(1200) == (1, 2)        # AS
+    assert pricing.po_need(931, 0.2, 100) == 1100 and pricing.po_packs(1100) == (1, 1)      # OS kurulum başına
+    assert pricing.po_need(3358, 0.2, 100) == 4000 and pricing.po_packs(4000) == (4, 0)
+    assert pricing.po_need(541, 0.2, 250) == 400 and pricing.po_packs(400) == (0, 4)        # ES Single Station 250 dahil
+    assert pricing.po_need(50, 0.2, 100) == 0 and pricing.po_packs(0) == (0, 0)
+    assert pricing._po_reserve({}) == 0.2 and pricing._po_reserve({"teklif_po_rezerv": "%10"}) == 0.1
+    assert pricing._po_reserve({"teklif_po_rezerv": "0,3"}) == 0.3 and pricing._po_reserve({"teklif_po_rezerv": "x"}) == 0.2
+
+
+def test_po_lines_only_when_new_licenses(analyses):
+    from pcs7_analyzer.isterler import Isterler
+    an = analyses["S03_red_srv_client_v91"]
+    up = pricing.build_draft(an, {})
+    assert not [p for p in up.products if p.kind == "PO paketi"]                 # yalnız upgrade: PO satırı yok
+    assert any(t == "PO paketleri" for t, _a in up.confirm)
+    tam = pricing.build_draft(an, {}, isterler=Isterler(values={"lisans_modu": "tam", "es_lisans_tipi": "AS/OS Engineering"}))
+    po = {p.mlfb: p.qty for p in tam.products if p.kind == "PO paketi"}
+    assert po == {"6ES7653-2BB00-0XH5": 1, "6ES7653-2BA00-0XH5": 2, "6ES7658-2XB00-0XH0": 2, "6ES7658-2XA00-0XH0": 2}
+    assert any(r[0] == "Müşteri isteri" and r[1] == "PO paketleri" and "Rezerv %20" in r[2] for r in pricing._basis_rows(tam))
+    tam10 = pricing.build_draft(an, {"teklif_po_rezerv": "10"}, isterler=Isterler(values={"lisans_modu": "tam"}))
+    assert {p.mlfb: p.qty for p in tam10.products if p.kind == "PO paketi"}.get("6ES7653-2BB00-0XH5") is None   # 932×1.1−250=776
 
 
 def test_es_license_type_from_form(analyses):

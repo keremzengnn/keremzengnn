@@ -24,8 +24,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pcs7_analyzer._dbfwriter import (NP_OBJ_PCSTATION, SUBBLK_FIELDS, block, fb_instance, write_dbf,
+from pcs7_analyzer._dbfwriter import (NP_OBJ_PCSTATION, SUBBLK_FIELDS, block, fb_instance, write_dbf, write_meldom,
                                       write_netpro_project)
+
+MELDOM_INST, MELDOM_MSG = 17960961, 17960962       # MELDOM.DBF OBJTYPE: instance / mesaj
 
 FB, FC = "00004", "00005"
 T0 = time.mktime((2024, 3, 1, 12, 0, 0, 0, 0, -1))
@@ -55,6 +57,9 @@ class Shape:
     custom: int = 0                 # integratör (BM) FB sayısı
     sis: int = 0                    # Siemens dışı F-System FB sayısı (SIS FB)
     cfu: bool = False               # saha arayüzü (CFU PA) listede yok, halefi Released'ta aynı ürün
+    others: int = 0                 # header'sız + tanınmayan author'lu FB çifti sayısı (custom FB sayısına GİRMEZ)
+    as_po: int = 0                  # AS RT PO (MELDOM mesajlı instance; AS01 projesinde)
+    os_po: int = 0                  # OS PO (Info.LicCount; her server / single OS projesinde)
 
 
 @dataclass
@@ -70,17 +75,18 @@ class Variant:
 SHAPES: tuple[Shape, ...] = (
     Shape("S01_tek_as_single_v81", "V8.1", singles=1),
     Shape("S02_tek_as_2single_v82_sis", "V8.2", singles=2, f_system=True, sis=2, custom=1),
-    Shape("S03_red_srv_client_v91", "V9.1", n_as=2, servers=1, redundant=True, clients=4),
-    Shape("S04_red_srv_client_ph_v81", "V8.1", n_as=3, servers=1, redundant=True, clients=8, ph=True),
+    Shape("S03_red_srv_client_v91", "V9.1", n_as=2, servers=1, redundant=True, clients=4, as_po=932, os_po=931),
+    Shape("S04_red_srv_client_ph_v81", "V8.1", n_as=3, servers=1, redundant=True, clients=8, ph=True, as_po=2150, os_po=1900),
     Shape("S05_srv_client_tekcpu_v90", "V9.0", n_as=1, h=False, servers=1, clients=2),
     Shape("S06_v71_single", "V7.1", singles=1, h=False),
     Shape("S07_v80_srv_client", "V8.0", servers=1, clients=3, custom=4),
     Shape("S08_cok_as_cok_es_v91", "V9.1", n_as=4, servers=2, redundant=True, clients=10, es=2),
-    Shape("S09_single_ph_v90", "V9.0", singles=1, ph=True),
-    Shape("S10_f_system_custom_v81", "V8.1", n_as=2, servers=1, redundant=True, clients=2, f_system=True, sis=3, custom=5),
+    Shape("S09_single_ph_v90", "V9.0", singles=1, ph=True, as_po=541, os_po=541),
+    Shape("S10_f_system_custom_v81", "V8.1", n_as=2, servers=1, redundant=True, clients=2, f_system=True, sis=3, custom=5,
+          others=1),
     Shape("S11_cfu_halef_v91", "V9.1", servers=1, clients=1, cfu=True),
     Shape("S12_buyuk_h_v82", "V8.2", n_as=5, servers=1, redundant=True, clients=14),
-    Shape("S13_iki_es_single_v81", "V8.1", singles=3, es=2),
+    Shape("S13_iki_es_single_v81", "V8.1", singles=3, es=2, as_po=380, os_po=60),
     Shape("S14_srv_tek_v91_tekcpu", "V9.1", h=False, servers=1),
 )
 
@@ -133,6 +139,8 @@ def _as(root: Path, mp: str, i: int, s: Shape) -> None:
     recs += [block(FB, 3000 + k, "SAFE", f"F_USR{k}", 0x10, "ZZSAFE") for k in range(s.sis)]
     if s.f_system:
         recs.append(block(FC, 300, "F_LIB", "F_CTRL", 0x13, "F_SAFE13"))
+    for k in range(s.others):     # header'sız + tanınmayan author'lu (şifresiz): custom FB sayısına girmez
+        recs += [block(FB, 4000 + 2 * k, "", "", None, ""), block(FB, 4001 + 2 * k, "XCTL", f"XCTRL{k}", 0x10, "ZZOTHER")]
     dbn = 100
     for fb in [1800, 1801, 1802] + [2000 + k for k in range(s.custom)]:
         for _ in range(2):
@@ -142,11 +150,19 @@ def _as(root: Path, mp: str, i: int, s: Shape) -> None:
     write_dbf(_file(root, f"{d}/SUBBLK.DBF"), SUBBLK_FIELDS, recs, memo="db4")
     _file(root, f"{mp}/AS{i:02d}/AS{i:02d}.s7p", b"s7p")
     _file(root, f"exports/AS{i:02d}.cfg", _cfg(f"AS{i:02d}", s.h, s.cfu and i == 1))
+    if s.as_po and i == 1:           # AS RT PO: MELDOM mesajlı (driver olmayan) instance sayısı
+        recs_m = []
+        for k in range(1, s.as_po + 1):
+            recs_m += [{"OBJTYPE": MELDOM_INST, "OBJID": k, "PARTYPN": "FB1800"},
+                       {"OBJTYPE": MELDOM_MSG, "OBJID": 100000 + k, "PAROI": k, "ATYPE": "alarm_8p"}]
+        write_meldom(root / mp / f"AS{i:02d}" / "meldeom", records=recs_m)
 
 
-def _os(root: Path, rel: str, name: str, single: bool = False) -> None:
+def _os(root: Path, rel: str, name: str, single: bool = False, po: int = 0) -> None:
     _file(root, f"{rel}/{name}.mcp", b"\x00WinCC\x00V08.00.00.00\x00")
     _file(root, f"{rel}/GraCS/Overview.pdl", b"pdl")
+    if po:                           # OS PO: WinCC Info.LicCount (OS projesi başına)
+        _file(root, f"{rel}/Info.LicCount", f"ProcessObjects: {po}\r\n".encode())
     if single:
         _file(root, f"{rel}/winccom/SETTINGS.OM", b"[Properties]\r\nProjectType=1\r\n[SymbolicName]\r\nName=OS\r\n")
 
@@ -161,13 +177,13 @@ def build(root: Path, s: Shape) -> Path:
     _file(bk, f"{mp}/OS/OS.s7p", b"s7p")
     wp = f"{mp}/OS/wincproj"
     for k in range(1, s.servers + 1):
-        _os(bk, f"{wp}/OS_SRV{k}", f"OS_SRV{k}")
+        _os(bk, f"{wp}/OS_SRV{k}", f"OS_SRV{k}", po=s.os_po)
         if s.redundant:
             _os(bk, f"{wp}/OS_SRV{k}_StBy", f"OS_SRV{k}_StBy")
     for k in range(1, s.clients + 1):            # client başına bir OS projesi (rol addan: OSCnn)
         _os(bk, f"{wp}/OSC{k:02d}", f"OSC{k:02d}")
     for k in range(1, s.singles + 1):
-        _os(bk, f"{wp}/OS_SS{k}", f"OS_SS{k}", single=True)
+        _os(bk, f"{wp}/OS_SS{k}", f"OS_SS{k}", single=True, po=s.os_po)
     pcs = [{"name": f"ES{k:02d}", "type": NP_OBJ_PCSTATION, "apps": [17895435]} for k in range(1, s.es + 1)]
     if s.ph:
         pcs.append({"name": "PH01", "type": NP_OBJ_PCSTATION, "apps": [17895449]})
@@ -258,7 +274,31 @@ def expected(s: Shape, v: Variant) -> dict[str, int | None]:
         add(FULL["ph"], 1)                     # yeni Process Historian (backup'ta PH varsa mevcut PH'nin satırı yeter)
     if a.get("maintenance_station"):
         out[FULL["ms_rt"]] = None              # Maintenance Station Runtime Basic: adet (asset) backup'tan bilinmez
+    # PO paketleri: yalnız yeni lisans yazılan durumda (tam mod: AS + tüm OS kurulumları; upgrade + hedef: yeni OS kurulumları).
+    # ihtiyaç = PO × 1.2 − pakete dahil (ES Single Station 250 AS; OS kurulum başına 100), 100'e yukarı; 1000'lik + 100'lük.
+    tam = a.get("lisans_modu") == "tam"
+    if tam and s.as_po:
+        inc = 250 * tgt["es"] if a.get("es_lisans_tipi") != "AS/OS Engineering" else 0
+        k1000, k100 = _packs(s.as_po * 1.2 - inc)
+        add(PO["as1000"], k1000)
+        add(PO["as100"], k100)
+    n_inst = (tgt["os_server"] + tgt["os_single"]) if tam else sum(
+        max(tgt[k] - cur[k], 0) for k in ("os_server", "os_single"))
+    if s.os_po and n_inst:
+        k1000, k100 = _packs(s.os_po * 1.2 - 100)
+        add(PO["os1000"], k1000 * n_inst)
+        add(PO["os100"], k100 * n_inst)
     return out
+
+
+PO = {"as1000": "6ES7653-2BB00-0XH5", "as100": "6ES7653-2BA00-0XH5", "os1000": "6ES7658-2XB00-0XH0",
+      "os100": "6ES7658-2XA00-0XH0"}
+
+
+def _packs(need: float) -> tuple[int, int]:
+    import math
+    n100 = max(0, math.ceil(need / 100 - 1e-9))
+    return n100 // 10, n100 % 10
 
 
 # ---------------------------------------------------------------------------------------------------------------------

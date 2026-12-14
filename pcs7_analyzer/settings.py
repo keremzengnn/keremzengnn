@@ -15,7 +15,8 @@ from pathlib import Path
 
 KEYS = ("author", "department", "template", "released", "out_root", "target", "kb_db", "last_source_dir",
         "customer", "fiyatlama_teslim", "fiyatlama_sablon", "fiyatlama_lisans_modu",
-        "teklif_oneri_notlari")
+        "teklif_oneri_notlari", "teklif_po_rezerv")
+# teklif_po_rezerv: PO paketi hesabında ihtiyaç üzerine rezerv oranı (0.20 = %20; boş = varsayılan, pricing.PO_RESERVE)
 BOOL_KEYS = ("teklif_oneri_notlari",)     # true / false (varsayılan true: Mühendislik E sütununa kısa öneri notu)
 DICT_KEYS: tuple = ()     # değeri nesne olan ayarlar (şu an yok; mühendislik saati ekip tarafından girilir, hesaplanmaz)
 TEAM_FILE = "pcs7_analyzer_ayarlar.json"

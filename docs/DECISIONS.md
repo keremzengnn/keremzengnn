@@ -139,7 +139,7 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 ## 2026-12-06 — FAZ 2 teklif Excel'i: kullanıcı kararları
 - **Yeni sayfa yok:** teklif Excel'ine sayfa eklenmez. Veri Proje sayfasına (Ürün Listesi B/C formülle bağlıysa) veya formülsüzse doğrudan Ürün Listesi'ne yazılır. Gerekçe: ekip şablonu olduğu gibi kullanıyor, formüller bozulmasın.
 - **Saat ekipte:** mühendislik saatini ekip hesaplar. Hours boş kalır; Description'a parametreler (AS/OS sayısı, sürüm farkı, proje sınıfı, custom/SIS FB, AS RT PO · OS PO) yazılır; E sütununa anketten "Ekip referansı" öneri notu. Araç saat/adam-gün tahmini üretmez.
-- **PO → paket adedi reddedildi:** PO sayısı lisans paketi adedine dönüştürülmez; PO değerleri olduğu gibi gösterilir. Gerekçe: dönüşüm kuralı dokümanda yok, yanlış kalem riski.
+- ~~**PO → paket adedi reddedildi**~~ (2026-12-14'te kaldırıldı, bkz. "2026-12-14 — PO paketleri"): eski karar: PO sayısı lisans paketi adedine dönüştürülmez.
 - **Lisans modu:** `upgrade` (varsayılan) / `tam`. Diğer Maliyetler'e yalnız teyitsiz add-on lisansı satırı. v11 şablon düzeni (Teknik Açıklamalar F = Kapsam Dışı; Riskler sayfasında yüzde yazılmaz).
 - **Rapor hizalaması (onaylandı):** lisans bölümü = teklif Ürün listesi satırları (tek kaynak `OfferInputs`); envanter Mevcut durum'a istasyon sayıları satırı; tek opsiyon/add-on tablosu.
 - Değişmeyenler: fiyat yok, halef tahmini yok, FAT/SAT yok.
@@ -171,4 +171,25 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 - **SFC Visualization (tam):** adet yazılmaz (gerçek tekliflerde dağılım kuralı tutarsız); teyit maddesi.
 - **Veri:** `license_items_V10.0.csv`'de mevcut 6 katalog satırına anahtar verildi (web_server, ph_basic, maintenance_station);
   yeni MLFB eklenmedi.
+- **Ölçüm (2026-12-14 ek):** custom FB tanımı daraltıldı (aşağı), PO paketleri (aşağı).
+
+## 2026-12-14 — Custom FB tanımı (kullanıcı kararı)
+- 'custom FB' = yalnız integratör (Custom) + şifreli Siemens dışı (Şifreli, tanınmayan author) FB'ler. Header'sız ve tanınmayan
+  author'lu FB'ler bu sayıya ve teklif custom block listesine girmez (analiz / envanterde kendi kategorisinde kalır). SIS FB
+  (F-System kategorisi) ayrı, çakışmasız. Tek kaynak `pricing.fb_sets`.
+
+## 2026-12-14 — PO paketleri (kullanıcı kararı; eski 'PO → paket adedi reddedildi' kararının yerine)
+- **Karar:** AS RT PO / OS PO ihtiyacı teklifte PO paketi kalemleri olarak yazılır (`pricing._po_rows`; MLFB'ler
+  `license_items_V10.0.csv` rt_as_po100/1000, rt_os_po100/1000; yeni MLFB eklenmedi).
+- **Ne zaman:** yalnız yeni lisans yazılan durumda: tam lisans modu (AS + tüm OS kurulumları) veya hedef konfigürasyonda yeni OS
+  kurulumu (yalnız yeni server / single kurulumlarının OS PO'su). Upgrade modunda mevcut kurulum için PO satırı yok: PO lisans
+  MLFB'leri sürüm içermez ve 'yalnız upgrade' teklifinde PO satırı yok.
+- **Kural:** ihtiyaç = backup PO × (1 + rezerv) − pakete dahil PO (ES Single Station 250 AS; OS Server / Single / Redundancy
+  kurulum başına 100 OS), 100'e yukarı; 1000'lik paketler tam bölüm, kalan 100'lük. OS PO kurulum başına (server, standby,
+  single her biri; değer = OS projesi başına en büyük OS PO); AS RT PO floating (toplam). Rezerv varsayılan %20 (ayar
+  `teklif_po_rezerv`); Dayanak'ta hesap satırı + 'PO paketi rezervi' teyit maddesi.
+- **Kanıt (anonim, 4 gerçek çift):** tam lisanslı bir teklifte AS 1000×1 + 100×2 ve OS (redundant çift) kurulum başına
+  1000 + 100 birebir; bir hedef teklifinde OS 4 kurulum × 4×1000 birebir, AS toplamı 4100'e karşı 5000 (1000'e yuvarlanmış);
+  bir başka hedef teklifinde AS (ES Single Station 250 dahil) 4×100 birebir, OS 6×100'e karşı 9×100. Yalnız upgrade teklifinde
+  PO satırı yok (araç da yazmıyor). Rezerv / yuvarlama ekipte değişebiliyor: parametre + teyit.
 - **Ölçüm:** `eslesme.csv` opsiyonel `isterler` sütunu (ister formu; 'Mevcut lisanslar' sayfası manuel girişe uygulanır).
