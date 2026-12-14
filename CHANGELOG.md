@@ -6,6 +6,7 @@ Sürüm tek kaynağı `pcs7_analyzer/__init__.py` (`__version__`).
 ## [1.1.0] - 2026-12-10
 
 ### Eklendi
+- `--collect` küçük keşif dosyalarını da paketler (s7extref, S7PPLOMX, ENV/DOTS*, AMDBase.dbn, XDBs, ES_LOC GEN logları; PH / chart keşfi için).
 - OS proje veritabanı (.mdf) sayıları: WinCC tag, alarm, text library dili, bağlantı, User Administrator kaydı (silinmiş kayıtlar hariç).
 - Paket sınırı ana OS .mdf için 512 MB.
 

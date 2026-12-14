@@ -478,7 +478,11 @@ def hw_probe(src) -> list[str]:
         out = _hw_probe(src)
     except Exception as ex:  # noqa: BLE001
         out = [f"- hw_probe: okunamadı ({type(ex).__name__})"]
-    return out + ["", "## NetPro bağlantıları (CONN)"] + netpro_probe(src)
+    out += ["", "## NetPro bağlantıları (CONN)"] + netpro_probe(src)
+    for title, fn in (("CPU parametre memo", cpu_param_probe), ("chart (DOTS / GEN)", chart_probe),
+                      ("Plant Hierarchy adayları", ph_probe)):
+        out += ["", f"## {title}"] + fn(src)
+    return out
 
 
 def netpro_probe(src) -> list[str]:
@@ -717,7 +721,7 @@ def _hw_label(lab, keys, data, station_ids, project_of) -> list[str]:
             continue
         rs = [r for _, rr in got for r in rr]
         mf = sorted({n for fl, _ in got for n, t in fl if t in ("M", "B", "G")})
-        idf = "ATTRIIDM" if fn.startswith("HATTRME") else "ATTRIIDY"
+        idf = "ATTRIIDM" if fn.startswith("HATTRME") else "IDY"
         line = f"  - {fn[:-4]} {len(rs)} kayıt; memo alanları={mf}"
         if rs and idf in rs[0]:
             line += f"; {idf} ilk 40: " + _hist(Counter(r.get(idf) for r in rs))
@@ -771,7 +775,7 @@ def _x_umf(src, entries, data) -> list[str]:
 
 def _x_memo(data) -> list[str]:
     out = []
-    for fn, idf in (("HATTRME1.DBF", "ATTRIIDM"), ("HATTARY1.DBF", "ATTRIIDY")):
+    for fn, idf in (("HATTRME1.DBF", "ATTRIIDM"), ("HATTARY1.DBF", "IDY")):
         got = [v for files in data.values() for f2, v in files.items() if f2 == fn]
         if not got:
             continue
@@ -1015,3 +1019,248 @@ def _scan_smc(dbf_path, limit: int = 5000):
         if rm is not None:
             rm.close()
     return min(n_if, limit), n_mc, where
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Boşluk kapatma S3 (docs/ACIK_KAPATMA_PLANI.md): CPU parametre memo, chart (DOTS / GEN), Plant Hierarchy adayları.
+# Gizlilik: ad / NAME / GUID / müşteri metni yok; yalnız sayı, boyut, hex başlık. 111142 ham değer ASLA yazılmaz.
+# ---------------------------------------------------------------------------------------------------------------
+_CPU_PARAM_HDR = {110717: b"\x0a\x02", 111139: b"\x16\x13"}   # ham baytları yazılabilen memo'lar (başlık eşleşirse)
+_CPU_PARAM_HEAD = 24                                           # yazılan ilk bayt sayısı (izinli liste)
+_CPU_PARAM_PROTECT = {111142}                                  # koruma / parola adayı: yalnız uzunluk + ilk 2 bayt
+_PRINTABLE_RUN = re.compile(rb"[\x20-\x7e]{4,}")
+
+
+def _memo_bytes(v) -> bytes | None:
+    if v is None:
+        return None
+    return bytes(v) if isinstance(v, (bytes, bytearray)) else str(v).encode("latin1", "replace")
+
+
+def cpu_param_probe(src) -> list[str]:
+    """HATTRME1 memo 110717 / 111139 (uzunluk + ilk baytlar), 111142 (uzunluk + ilk 2 bayt), HATTARY1 sayısal özet."""
+    try:
+        return _cpu_param_probe(src)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- cpu_param_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _cpu_param_probe(src) -> list[str]:
+    entries = list(src.entries)
+    dirs, _ = _hw_dirs(entries)
+    per_id: dict[int, list[bytes]] = {}
+    ary_hist = {"IDY": Counter(), "VERSION": Counter(), "COUNT": Counter(), "LISTLEN": Counter(),
+                "memo uzunluk": Counter(), "memo başlık (4 bayt hex)": Counter(), "ilk giriş ilk u32": Counter()}
+    n_me = n_ary = 0
+    for key in sorted(dirs):
+        files = dirs[key]
+        if "HATTRME1.DBF" in files:
+            try:
+                fl, rs = _hw_rows(src, files["HATTRME1.DBF"])
+            except Exception:  # noqa: BLE001
+                fl, rs = [], []
+            mf = [n for n, t in fl if t in ("M", "B", "G")]
+            for r in rs:
+                aid = _int(r.get("ATTRIIDM"))
+                if aid is None or not (aid in _CPU_PARAM_HDR or aid in _CPU_PARAM_PROTECT):
+                    continue
+                for f in mf:
+                    b = _memo_bytes(r.get(f))
+                    if b is not None:
+                        per_id.setdefault(aid, []).append(b)
+                        n_me += 1
+        if "HATTARY1.DBF" in files:
+            try:
+                fl, rs = _hw_rows(src, files["HATTARY1.DBF"])
+            except Exception:  # noqa: BLE001
+                fl, rs = [], []
+            mf = [n for n, t in fl if t in ("M", "B", "G")]
+            for r in rs:
+                n_ary += 1
+                for k in ("IDY", "VERSION", "COUNT", "LISTLEN"):
+                    ary_hist[k][r.get(k)] += 1
+                for f in mf:
+                    b = _memo_bytes(r.get(f))
+                    if not b:
+                        continue
+                    ary_hist["memo uzunluk"][len(b)] += 1
+                    ary_hist["memo başlık (4 bayt hex)"][b[:4].hex()] += 1
+                    if len(b) >= 8:
+                        ary_hist["ilk giriş ilk u32"][int.from_bytes(b[4:8], "little")] += 1
+    out = ["- Not: yalnız sayı / hex başlık; NAME, GUID, ham 111142 değeri yok."]
+    if not n_me and not n_ary:
+        return out + ["- HATTRME1 / HATTARY1 CPU parametre kaydı yok"]
+    for aid in sorted(per_id):
+        vals = per_id[aid]
+        lens = Counter(len(b) for b in vals)
+        if aid in _CPU_PARAM_PROTECT:
+            heads = Counter(b[:2].hex() for b in vals)
+            out.append(f"- ATTRIIDM {aid} (n={len(vals)}, koruma adayı): uzunluk {_hist(lens, 10)}; ilk 2 bayt (hex) {_hist(heads, 10)}")
+            continue
+        hdr = _CPU_PARAM_HDR[aid]
+        ok = [b for b in vals if b[:2] == hdr and not _PRINTABLE_RUN.search(b[:_CPU_PARAM_HEAD])]
+        heads = Counter(b[:_CPU_PARAM_HEAD].hex() for b in ok)
+        out.append(f"- ATTRIIDM {aid} (n={len(vals)}): uzunluk {_hist(lens, 10)}; başlık {hdr.hex()} eşleşen {len(ok)}; "
+                   f"ilk {_CPU_PARAM_HEAD} bayt (hex) ilk 12: {_hist(heads, 12)}")
+        rest = Counter(b[:2].hex() for b in vals if b not in ok)
+        if rest:
+            out.append(f"  - eşleşmeyen {sum(rest.values())}: yalnız ilk 2 bayt (hex) {_hist(rest, 10)}")
+    if n_ary:
+        out.append(f"- HATTARY1 {n_ary} kayıt")
+        for k, c in ary_hist.items():
+            out.append(f"  - {k}: {_hist(c, 20)}")
+    return out
+
+
+_CHART_DIR = {"es_loc", "es_glob"}
+_GEN_NAME = re.compile(r"^[A-Z0-9_]{3,12}\.(OUT|LOG|INI|RET)$")
+_GEN_PATTERNS = (("IM_DRV", re.compile(rb"IM_DRV", re.I)), ("@ chart yolu", re.compile(rb"@[A-Za-z0-9_]")),
+                 ("F_CYC_CO", re.compile(rb"F_CYC_CO", re.I)), ("SFC", re.compile(rb"SFC", re.I)),
+                 ("ERROR", re.compile(rb"ERROR", re.I)), ("WARNING", re.compile(rb"WARNING", re.I)))
+_GEN_MAX = 5 * 1024 * 1024
+_GEN_BUDGET = 60 * 1024 * 1024
+
+
+def _chart_parts(rel: str):
+    """('es_loc'|'es_glob', <n klasörü>, alt klasör (küçük), dosya adı) veya None."""
+    parts = rel.replace("\\", "/").split("/")
+    for i, p in enumerate(parts[:-1]):
+        if p.lower() in _CHART_DIR:
+            rest = parts[i + 1:]
+            return p.lower(), (rest[0] if len(rest) > 2 else ""), (rest[-2].lower() if len(rest) > 1 else ""), rest[-1]
+    return None
+
+
+def chart_probe(src) -> list[str]:
+    """ES_LOC / ES_GLOB: DOTS dosyalarının varlığı, boyutu, ilk 32 bayt (hex); GEN loglarında sabit kalıp SAYILARI."""
+    try:
+        return _chart_probe(src)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- chart_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _chart_probe(src) -> list[str]:
+    entries = list(src.entries)
+    dots: dict[tuple, list] = {}
+    gen: list = []
+    other: Counter = Counter()
+    for e in entries:
+        cp = _chart_parts(e.rel)
+        if not cp:
+            continue
+        kind, _n, sub, fn = cp
+        up = fn.upper()
+        if up.startswith("DOTS"):
+            dots.setdefault((kind, sub), []).append(e)
+        elif sub == "gen":
+            gen.append((e, up))
+        else:
+            other[(kind, sub)] += 1
+    if not dots and not gen:
+        return ["- ES_LOC / ES_GLOB altında DOTS / GEN dosyası yok"]
+    out = ["- Not: klasör / dosya adı yazılmaz (yalnız standart DOTS adları); GEN'de yalnız kalıp SAYISI."]
+    for (kind, sub), es in sorted(dots.items()):
+        ext = Counter(Path(e.name).suffix.upper() or "(uzantısız)" for e in es)
+        sizes = [e.size for e in es]
+        out.append(f"- {kind}/*/{sub or '(kök)'}/DOTS*: {len(es)} dosya, uzantılar {_hist(ext, 12)}; "
+                   f"boyut {_minmax(sizes)} bayt, toplam {sum(sizes)}")
+        dat = sorted((e for e in es if e.name.upper().endswith(".DAT")), key=lambda e: (e.name.upper(), e.size))
+        seen = set()
+        for e in dat:
+            nm = e.name.upper()
+            if not re.fullmatch(r"DOTS\d{2}\.DAT", nm) or nm in seen:
+                continue
+            seen.add(nm)
+            try:
+                head = src.read_head(e.rel, 32)
+            except Exception as ex:  # noqa: BLE001
+                out.append(f"  - {nm} {e.size} bayt: ilk 32 bayt okunamadı ({type(ex).__name__})")
+                continue
+            out.append(f"  - {nm} {e.size} bayt: ilk 32 bayt (hex) {bytes(head[:32]).hex()}")
+    if other:
+        out.append("- DOTS dışı dosya sayısı (kind/alt klasör): " + ", ".join(
+            f"{k[0]}/{k[1] or '(kök)'}={n}" for k, n in sorted(other.items())[:10]))
+    agg: dict[str, dict] = {}
+    budget = _GEN_BUDGET
+    for e, up in gen:
+        name = up if _GEN_NAME.match(up) else "(diğer)"
+        a = agg.setdefault(name, {"files": 0, "lines": 0, "bytes": 0, "skipped": 0, **{k: 0 for k, _ in _GEN_PATTERNS}})
+        a["files"] += 1
+        a["bytes"] += e.size
+        if e.size > _GEN_MAX or budget < e.size:
+            a["skipped"] += 1
+            continue
+        try:
+            data = src.read_bytes(e.rel)
+        except Exception:  # noqa: BLE001
+            a["skipped"] += 1
+            continue
+        budget -= len(data)
+        a["lines"] += data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+        for k, rx in _GEN_PATTERNS:
+            a[k] += len(rx.findall(data))
+    if agg:
+        out.append(f"- GEN dosyaları: {sum(a['files'] for a in agg.values())} dosya")
+    for name, a in sorted(agg.items()):
+        pats = ", ".join(f"{k}={a[k]}" for k, _ in _GEN_PATTERNS)
+        out.append(f"  - {name}: {a['files']} dosya, {a['bytes']} bayt, {a['lines']} satır; {pats}"
+                   + (f"; okunmayan {a['skipped']}" if a["skipped"] else ""))
+    return out
+
+
+_PH_TAG = re.compile(rb"<\s*([A-Za-z_][\w.:-]*)")
+_PH_XML_MAX = 1024 * 1024
+
+
+def ph_probe(src) -> list[str]:
+    """Plant Hierarchy aday dosyaları: AMObjs/AMDBase.db(n), s7extref/*.xml, S7PPLOMX/layout, XDBs. Adlar / içerik yok."""
+    try:
+        return _ph_probe(src)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- ph_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _ph_probe(src) -> list[str]:
+    entries = list(src.entries)
+    groups: dict[str, list] = {"AMObjs/AMDBase.db": [], "AMObjs/AMDBase.dbn": [], "s7extref/*.xml": [],
+                               "S7PPLOMX/layout": [], "XDBs/*": []}
+    for e in entries:
+        parts = [p.lower() for p in e.rel.replace("\\", "/").split("/")]
+        if len(parts) < 2:
+            continue
+        d, f = parts[-2], parts[-1]
+        if d == "amobjs" and f == "amdbase.db":
+            groups["AMObjs/AMDBase.db"].append(e)
+        elif d == "amobjs" and f == "amdbase.dbn":
+            groups["AMObjs/AMDBase.dbn"].append(e)
+        elif d == "s7extref" and f.endswith(".xml"):
+            groups["s7extref/*.xml"].append(e)
+        elif d == "s7pplomx" and f == "layout":
+            groups["S7PPLOMX/layout"].append(e)
+        elif d == "xdbs":
+            groups["XDBs/*"].append(e)
+    out = ["- Not: dosya adı / içerik yazılmaz; XML için yalnız etiket sayısı."]
+    for label, es in groups.items():
+        if not es:
+            out.append(f"- {label}: yok")
+            continue
+        sizes = [e.size for e in es]
+        line = f"- {label}: {len(es)} dosya, boyut {_minmax(sizes)} bayt, toplam {sum(sizes)}"
+        if label == "s7extref/*.xml":
+            tags = distinct = unread = 0
+            names: set = set()
+            for e in es:
+                if e.size > _PH_XML_MAX:
+                    unread += 1
+                    continue
+                try:
+                    found = _PH_TAG.findall(src.read_bytes(e.rel))
+                except Exception:  # noqa: BLE001
+                    unread += 1
+                    continue
+                tags += len(found)
+                names.update(found)
+            distinct = len(names)
+            line += f"; etiket sayısı {tags}, farklı etiket adı sayısı {distinct}" + (f"; okunmayan {unread}" if unread else "")
+        out.append(line)
+    return out

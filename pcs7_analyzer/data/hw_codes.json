@@ -28,7 +28,11 @@
     {"code": 1315830, "name": "CPU -> submodule (H-Sync dahil); UNITID zinciri çözülmeyince yedek üst", "confirmed": true},
     {"code": 1315831, "name": "submodule -> CPU", "confirmed": true},
     {"code": 1315834, "name": "DP master system -> CPU DP arayüzü submodule'ü", "confirmed": false},
-    {"code": 1315839, "name": "CPU/CP -> station", "confirmed": false}
+    {"code": 1315839, "name": "CPU/CP -> station", "confirmed": false},
+    {"code": 1315838, "name": "station -> CPU / PC uygulaması (s7hstatx/HRELATI1; SOBJID = station, TOBJID = CPU)", "confirmed": false, "evidence": "açık kaynak STEP 7 V5 okuyucusu + 7 gerçek backup'ta var (docs/gap_hw_findings.md); .cfg ile teyit yok; blockmap ikinci yol olarak yalnız eksik bağı doldurur"}
+  ],
+  "station_memos": [
+    {"code": 111853, "name": "station STEP 7 sürüm listesi (s7hstatx/HATTRME1; '5.5.4.5_6.1.0.1|...' = cfg USED_S7_VERSIONS benzeri)", "confirmed": false, "evidence": "7 backup'ta gözlendi, .cfg referansı yok; yalnız .cfg yoksa düşük öncelikli sürüm kaynağı"}
   ],
   "slave_objtypes": [
     {"code": 1314988, "name": "GSD DP slave head (CEXTTYPE = GSD dosyası)", "confirmed": true, "evidence": "gerçek proje A + B: GSD dosya adı + slot/modül adı cfg ile birebir"},

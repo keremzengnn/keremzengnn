@@ -101,6 +101,24 @@ def needed(rel: str, size: int, wincc_dirs: tuple[str, ...] = ()) -> bool:
         return size <= 5_000_000                      # VBS / C script'ler (OPC, 3rd party referansları için)
     if in_wincc and name.endswith((".fct", ".h")) and "/library/" in f"/{low}":
         return size <= 2_000_000                      # C library kaynakları (parsers.wincc_scripts, analiz ≤ 2 MB okur)
+    return _discovery_needed(low, name, size)
+
+
+def _discovery_needed(low: str, name: str, size: int) -> bool:
+    """Küçük KEŞİF dosyaları (PH / chart prob'u okur; analiz içeriklerini kullanmaz). AMDBase.db ve UNIT/DOTS*.DAT alınmaz."""
+    p = f"/{low}"
+    if "/s7extref/" in p and name.endswith(".xml"):
+        return size <= 16 * 1024
+    if name == "layout" and "/s7pplomx/" in p:
+        return size <= 16 * 1024
+    if name == "amdbase.dbn":
+        return size <= 1024
+    if name.endswith(".xdb") and "/xdbs/" in p:
+        return size <= 8 * 1024
+    if name.startswith("dots") and "/env/" in p and ("/es_glob/" in p or "/es_loc/" in p):
+        return size <= 256 * 1024                     # UNIT altındaki büyük DOTS depoları bu kurala girmez
+    if "/es_loc/" in p and "/gen/" in p and name.endswith((".log", ".out", ".ini", ".ret")):
+        return size <= 1_000_000
     return False
 
 

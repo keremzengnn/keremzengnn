@@ -25,7 +25,12 @@ Bu bölüm 1-11'den yenidir; çelişirse bu geçerlidir. Çalışma branch'i: `c
   tam pytest + demo QA + yedi paketin çıktısını (`fark`) bağımsız doğrular, temiz bir `git worktree`'de testi koşup push'lar.
 - **Veri güvenliği:** repo public. Müşteri adı / proje / PC / station adı, IP, fiyat, teklif içeriği repoya, teste, docs'a girmez
   (`tests/test_private_guard.py`). Testler sentetik fixture ile (`_dbfwriter`).
-- **Bilinen sınırlar:** hOmSave7 modül ağacı (rack / slot / adres) çözülmedi (HW yalnız .cfg / .s7h'den); archive tag / tag iç-dış
+- **Boşluk kapatma turu (2026-12-14):** araştırma raporları `docs/gap_hw_findings.md`, `gap_ph_findings.md`, `gap_cfc_findings.md`;
+  plan `docs/ACIK_KAPATMA_PLANI.md`. Paketler: S1 (CFC/SFC sayaçları, `subblk` + envanter), S2 (IM_DRV bulgusu instance'a bağlı),
+  S3 (`probes.chart_probe`, `cpu_param_probe`), P-B (`blockmap` station→CPU ikinci yol, sürüm memo'su), C1 (`collect` keşif dosyaları:
+  PH / chart; DOTS içeriği hâlâ okunmuyor, yalnız paketleniyor), D1 (bu doküman güncellemesi). Chart içeriği (DOTS) ve PH ağacı
+  için PH'li küçük örnek bekleniyor.
+- **Bilinen sınırlar:** hOmSave7 modül ağacı `hwtree.py` ile okunuyor (PN IO system 1316787 / PN device number açık); archive tag / tag iç-dış
   ayrımı yok; AS-AS bağlantı ID'si bir PC station'a gidiyorsa bulgu Yüksek (AS ↔ OS haberleşmesi olabilir, backup'tan ayrılamıyor).
 
 ---

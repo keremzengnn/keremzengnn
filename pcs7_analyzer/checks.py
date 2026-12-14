@@ -763,10 +763,24 @@ def lib_interface(c, an):
 def im_drv(c, an):
     out = []
     for b in an.as_folders:
-        if any(n.upper().startswith("IM_DRV") for n in b.block_names):
-            out.append(_f(c, f"{b.as_label}: IM_DRV block'u var (high-precision time stamping). Update öncesi system "
-                             "chart'lardaki IM_DRV block'ları geçici CFC chart'lara taşınmalı; taşındıktan sonra AS programı "
-                             "generate edilmemeli.", [b.info.dbf], scope=b.as_label))
+        names = [n for n in b.block_names if n.upper().startswith("IM_DRV")]
+        if not names:
+            continue
+        fbs = {n: nr for n, nr in b.fb_by_name.items() if n.upper().startswith("IM_DRV")}
+        others = [n for n in names if n not in fbs]          # FB olmayan IM_DRV* adı: instance ölçütü uygulanamaz
+        used = {n: _inst(b, nr) for n, nr in fbs.items()}
+        # Instance 0 -> yalnız library'den kopyalanmış, kullanılmıyor (bulgu yok). Memo (DBT) okunamadıysa instance
+        # sayısı bilinmez: bulgu korunur.
+        unread = bool(fbs) and not getattr(b, "memo_available", True)
+        if not others and not unread and not any(used.values()):
+            continue
+        n_inst = sum(used.values())
+        out.append(_f(c, f"{b.as_label}: IM_DRV block'u kullanılıyor"
+                         + (f" ({n_inst} instance)" if n_inst else "") + " (high-precision time stamping). Update öncesi "
+                         "system chart'lardaki IM_DRV block'ları geçici CFC chart'lara taşınmalı; taşındıktan sonra AS "
+                         "programı generate edilmemeli.", [b.info.dbf], scope=b.as_label,
+                      confirm=f"{b.as_label}: IM_DRV block'larının system chart'ta mı normal chart'ta mı olduğunu "
+                              "SIMATIC Manager'da CFC'den kontrol et."))
     return out
 
 
@@ -1913,7 +1927,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "LIB_MODBUS_TCP": ("Modbus TCP add-on'un V10 sürümünü ve lisansını teyit et.", "Siemens"),
     "LIB_MASTERDATA_DELETE": ("Library update öncesi master data'dan OB_DIAG / OR_M_16 / OR_M_32'yi sil.", "Siemens"),
     "LIB_INTERFACE": ("Interface'i değişen tipler için pin bağlantılarını dry-run'da kontrol et.", "Siemens"),
-    "IM_DRV": ("IM_DRV block'larını update öncesi system chart'tan taşı.", "Siemens"),
+    "IM_DRV": ("IM_DRV instance'ları system chart'taysa update öncesi geçici CFC chart'lara taşı.", "Siemens"),
     "HW_BOX_RTX": ("BOX RTX için yeni donanım / çözüm teklif et.", "Siemens + Müşteri"),
     "HW_AS_RTX": ("RTX tipini (BOX RTX / AS RTX) ve WinLC RTX sürümünü müşteriden teyit et; AS RTX ise [1] 9.3.4 adımlarını planla, "
                   "BOX RTX ise donanım değişimi.", "Siemens + Müşteri"),

@@ -186,8 +186,9 @@ listede yok -> `ACCESSORIES` notu, Düşük etki.
 **Kullanıcının 1. önceliği: mevcut durum** (hardware, yazılım versiyonları, library'ler); analiz 2. aşama. Analiz modu da
 aynı açık kaynaktan envanteri üretir (`--no-inventory` kapatır). İlk sayfa "Mevcut durum" (`_current_state`): diğer
 sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni dosya tarihi). Değerlendirme yok; backup'taki her şey Excel'e (`xlsx.py`, bağımlılıksız yazıcı). Symbol table backup içinden
-(`read_symlist_all`), HW backup içinden ham tarama (`.s7h` + `hOmSave7/*.DBF` içindeki MLFB/FW). hOmSave7 DBF formatı
-(rack/slot/adres) henüz çözülmedi: kullanıcıdan `yapi_tanisi.txt` (sadece şema, `mask_path` ile müşteri adı maskeli) istenir.
+(`read_symlist_all`), HW backup içinden ham tarama (`.s7h` + `hOmSave7/*.DBF` içindeki MLFB/FW). hOmSave7 modül ağacı (rack/slot/modül/MLFB/FW)
+`parsers/hwtree.py` ile okunur (HOBJECT1 + HRELATI1 + Global/S7hMetaData.umf; .cfg export ile doğrulandı). Açık: PN IO system kodu 1316787 ve
+PN device number eşlemesi; CPU parametreleri (clock / OB85 / OB1 PIP) eşlenmedi. Yeni yapı için `yapi_tanisi.txt` (sadece şema, `mask_path` ile maskeli) istenir.
 - **Kompakt envanter (kullanıcı isteği, 2026-10-24):** sayfalar `SHEET_ORDER`: Mevcut durum (≤ ~30 satır, station başına tek
   HW satırı; OS satırları rol bazlı gruplu, client'lar dosya isim seti imzasıyla), Hardware (export + .s7h taraması tek tablo;
   Kaynak / Dosya sütunu yok, .s7h adedi güvenilmezse boş), Block klasörleri (Proje | AS | Block sayısı "FB 45 · FC 32 · DB 3" |
@@ -298,7 +299,7 @@ sayfalardan özet, aynı isimli projenin eski kopyaları özet dışı (en yeni 
 - Gerçek müşteri backup'ı geliştirmede OKUNMAZ; sadece sentetik fixture (`_dbfwriter.write_project_links` vb.).
 
 ## Paketle (`collect.py`, `--collect`)
-`needed(rel, size)` içeriği okunan dosyaları seçer; diğerleri `_pcs7_manifest.csv` (rel, size, mtime .3f, included).
+`needed(rel, size)` içeriği okunan dosyaları seçer (+ küçük keşif dosyaları, `_discovery_needed`: s7extref/*.xml, S7PPLOMX/layout, ES_GLOB|ES_LOC ENV/DOTS* ≤256 KB, AMDBase.dbn, XDBs/*.xdb, ES_LOC GEN logları; `AMDBase.db` ve UNIT/DOTS alınmaz; probe okur); diğerleri `_pcs7_manifest.csv` (rel, size, mtime .3f, included).
 Zip'te manifest varsa `open_source` -> `source.PackageSource` (entries manifest'ten) -> analiz/envanter orijinalle aynı
 (`tests/test_collect.py`). Analiz yeni bir dosyanın İÇERİĞİNİ okumaya başlarsa `needed`'e eklenmeli, yoksa pakette eksik kalır.
 

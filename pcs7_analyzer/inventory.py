@@ -591,6 +591,20 @@ def _size_cell(bf) -> str:
     return f"kod {fmt_mb(code)} · veri {fmt_mb(data)}" if code or data else "-"
 
 
+def _chart_cell(bf) -> str:
+    """'CFC 882 runtime group · 4438 instance · SFC 66 (SFC type 0)'; ES_MAP kaydı yoksa ''."""
+    c = subblk.chart_counters(bf)
+    if not c:
+        return ""
+    parts = []
+    if c["runtime_groups"] or c["cfc_instances"]:
+        parts.append(f"CFC {c['runtime_groups']} runtime group · {c['cfc_instances']} instance")
+    if c["sfc_charts"] or c["sfc_actions"] or c["chain_db"]:
+        parts.append(f"SFC {c['sfc_charts']} (ACTION {c['sfc_actions']} · TRANS {c['sfc_trans']} · CHAIN_DB {c['chain_db']}"
+                     f"; SFC type {c['sfc_types']})")
+    return " · ".join(parts)
+
+
 def _modbus_detail(src: Source, info, proj: str, label: str, detail: list, cat: str) -> None:
     """Modbus TCON_PAR (IP:port) -> 'Blok detayı' (Modbus kategorisi). Okunamazsa sessizce atlanır (opsiyonel bilgi)."""
     from .parsers.comm_params import find_tcon_par
@@ -756,6 +770,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     folders = Sheet("Block klasörleri", ["Proje", "AS / S7 program", "Block sayısı", "Program boyutu", "Library'ler",
                                          "Dikkat edilecek block"])
     folder_paths: list[str] = []
+    chart_cells: list[str] = []                      # folders.rows ile paralel; hiç ES_MAP kaydı yoksa sütun eklenmez
     unknown_auth: set = set()
     special = Sheet("Bloklar", ["Proje", "Klasör / AS", "Kategori", "Tür", "No", "İsim", "Author", "Dil",
                                      "Instance sayısı"],
@@ -792,6 +807,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         except Exception as e:  # noqa: BLE001
             inv.warnings.append(f"{info.path}: okunamadı ({e})")
             folders.rows.append([proj, as_lab, "", "", f"HATA: {e}", ""])
+            chart_cells.append("")
             folder_paths.append(info.path)
             continue
         if _is_h_spare_program(info, bf, d, bm):
@@ -810,6 +826,9 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         inv.special_spans.append((info.project, info.path, len(special.rows), len(special.rows) + len(rows)))
         folders.rows.append([proj, as_lab, _count_cell(bf.counts), _size_cell(bf), _library_cell(bf, unv_authors),
                              _attention_cell(cats)])
+        chart_cells.append(_chart_cell(bf))
+        for n in subblk.chart_counters(bf).get("notes", ()):
+            inv.warnings.append(f"{info.path}: {n}")
         mb_cat = subblk.CAT_MODBUS if cats.get(subblk.CAT_MODBUS) else subblk.CAT_ADDON if cats.get(subblk.CAT_ADDON) else ""
         if mb_cat and info.dbt:
             _modbus_detail(src, info, proj, label, detail, mb_cat)
@@ -842,6 +861,10 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
                     note=special.note + (" Adet: aynı projenin eski kopyaları hariç (en yeni kopya sayılır)." if stale else ""))
     det = Sheet("Blok detayı", list(SPECIAL_DETAIL_HEADERS), _special_detail_rows(detail),
                 widths=[22, 22, 20, 18, 8, 100], wrap_cols=[5])
+    if any(chart_cells):
+        folders.headers = list(folders.headers) + ["CFC / SFC"]
+        for r, cell in zip(folders.rows, chart_cells):
+            r.append(cell)
     inv.sheets += [folders, summary, det]
     return fb_sets
 

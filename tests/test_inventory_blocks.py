@@ -40,7 +40,8 @@ def test_only_block_sheets(inv):
 
 def test_folders_compact(inv):
     sh = inv.sheet("Block klasörleri")
-    assert sh.headers == ["Proje", "AS / S7 program", "Block sayısı", "Program boyutu", "Library'ler", "Dikkat edilecek block"]
+    assert sh.headers == ["Proje", "AS / S7 program", "Block sayısı", "Program boyutu", "Library'ler", "Dikkat edilecek block",
+                          "CFC / SFC"]                                  # demo'da ES_MAP kayıtları var -> sütun eklenir
     assert sh.note == ""                                                 # sheet notu yok, sadece tablo
     assert not any("00000002" in str(r) for r in sh.rows)                # boş klasör satırı yok
     as01 = next(r for r in sh.rows if r[0] == "DEMO_MP/AS01")

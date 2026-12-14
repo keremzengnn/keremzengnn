@@ -11,6 +11,9 @@ bkz. docs/blockmap_findings.md):
                                  TOBJTYP 1314972 / 1315656 (H yedek CPU): SOBJID = CPU, TUNITID = station ID
                                  yedek: RELID 1315839, TOBJTYP station tipi (1314969/70, 1315650/51): SOBJID = CPU,
                                  TOBJID = station ID (H-system ikinci CPU, rack 1)
+                                 ikinci bağımsız yol: hOmSave7/s7hstatx/HRELATI1.DBF RELID 1315838, SOBJID = station ID,
+                                 TOBJID = CPU (TOBJTYP = CPU / WinCC Appl. OBJTYP). Yalnız eksik bağı doldurur; mevcut
+                                 yollarla çelişirse mevcut yol kazanır ve `unknown`'a uyarı yazılır (data/hw_codes.json: confirmed=false)
   4. aynı klasörde HOBJECT1.DBF  ID = CPU -> NAME, SUBSTATN (rack), MODULN (slot)
   5. hOmSave7/s7hstatx/HOBJECT1.DBF  station: ID, NAME, OBJTYP (1314969 S7-300, 1314970 S7-400, 1315650 S7-400H,
                                  1315651 RTX); station HW dosyası hOmSave7/s7hstatx/<station ID hex>.s7h
@@ -22,6 +25,7 @@ zincir tam ama çapraz kontrol yoksa ÇIKARIM.
 """
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass, field
 
@@ -38,12 +42,44 @@ class _TolerantParser(FieldParser):
         except ValueError:
             return None
 
+class _RawMemoParser(_TolerantParser):
+    """Memo alanı HAM byte döner (decode yok); bozuk indeks / okunamayan memo -> None."""
+
+    def parseM(self, field, data):
+        try:
+            memo = self.get_memo(self._parse_memo_index(data))
+        except (ValueError, OSError):
+            return None
+        return bytes(memo) if memo else None
+
+
+class _RawMemoDBF(dbfread.DBF):
+    """dbfread.DBF; memo dosyası `parsers.subblk.RawMemoFile` (DB3 / DB4 ham, akış)."""
+
+    def _open_memofile(self):
+        if self.memofilename and not self.raw:
+            from .parsers.subblk import RawMemoFile          # yerel import: parsers -> blockmap döngüsü olmasın
+            return RawMemoFile(self.memofilename)
+        return super()._open_memofile()
+
+
+@dataclass
+class Step7Info:
+    """Station başına STEP 7 sürümü (s7hstatx memo 111853). Dahili model; kullanıcı çıktısına girmez, .cfg yoksa düşük öncelikli kaynak."""
+    versions: list = field(default_factory=list)       # 'major.minor.sp.build' dizgileri, yeniden eskiye
+    source: str = ""
+    confidence: str = "low"
+
+
 STATION_TYPES = {1314969: "S7-300", 1314970: "S7-400", 1315650: "S7-400H", 1315651: "RTX"}
 CPU_DIRS = ("s7hk41ax", "s7hk31ax", "s7hkcomx")
 REL_PROGRAM = 16
 REL_CPU_IN_STATION = (1314972, 1315656)
 REL_CPU_TO_STATION_OBJ = 1315839                   # CPU -> station nesnesi (TOBJID = station ID); H-system ikinci CPU (rack 1) bu bağla gelir
 STATION_OBJTYPS = tuple(STATION_TYPES)             # 1314969 / 1314970 / 1315650 / 1315651
+REL_STATION_TO_CPU = 1315838                       # s7hstatx/HRELATI1: SOBJID = station, TOBJID = CPU / PC uygulaması (ikinci yol, confirmed=false)
+ATTR_STATION_S7_VERSIONS = 111853                  # s7hstatx/HATTRME1 station memo'su: "5.5.4.5_6.1.0.1|..." (USED_S7_VERSIONS benzeri, confirmed=false)
+_S7_VERSION_TOKEN = re.compile(r"(\d+\.\d+\.\d+\.\d+)_\d+(?:\.\d+){3}")
 LINK_RECORD = 0x200
 SIG_BLOCKFOLDER = b"\x01\x60\x11\x00"
 
@@ -79,6 +115,7 @@ class BlockMap:
     stats: dict = field(default_factory=dict)              # {proje: {sayısal tanı}} (isim yok)
     stations: dict = field(default_factory=dict)           # {(proje, station ID): (ad, tip)} (s7hstatx/HOBJECT1)
     station_ids: dict = field(default_factory=dict)        # {proje: {OBJLEVEL 5 nesne ID'leri, her tip}} (s7hstatx/HOBJECT1)
+    station_step7: dict = field(default_factory=dict)      # {(proje, station ID): Step7Info} (s7hstatx/HATTRME1 memo 111853, low)
 
     def station_for_s7h(self, project: str, s7h_rel: str) -> tuple[str, str] | None:
         """hOmSave7/s7hstatx/<ID hex>.s7h -> (station adı, tip); bulunamazsa None."""
@@ -103,6 +140,25 @@ class BlockMap:
     def for_folder(self, path: str) -> ProgramLink | None:
         low = path.lower()
         return next((x for x in self.links if x.block_folder and x.block_folder.lower() == low), None)
+
+
+def parse_step7_versions(memo: bytes | None) -> list[str]:
+    """Station memo 111853 ('5.5.4.5_6.1.0.1|5.5.4.7_...') -> STEP 7 sürümleri ('5.5.4.5'), tekrarsız, yeniden eskiye.
+    Sürüm deseni dışındaki her şey (ASCII olmayan byte, yarım kayıt) yok sayılır."""
+    if not memo:
+        return []
+    txt = bytes(memo).decode("latin1", errors="replace")
+    seen = {m.group(1) for m in _S7_VERSION_TOKEN.finditer(txt)}
+    return sorted(seen, key=lambda v: tuple(int(x) for x in v.split(".")), reverse=True)
+
+
+def step7_fallback_versions(bm: "BlockMap", have_cfg: bool = False) -> list[str]:
+    """.cfg (USED_S7_VERSIONS) yoksa düşük öncelikli STEP 7 sürüm kaynağı: station memo'larındaki en yüksek sürümlerin
+    'major.minor.sp' kümesi (STEP7_TO_PCS7 anahtarı biçimi), yeniden eskiye. .cfg varsa boş (öncelik .cfg'de)."""
+    if have_cfg or bm is None:
+        return []
+    out = {".".join(info.versions[0].split(".")[:3]) for info in bm.station_step7.values() if info.versions}
+    return sorted(out, key=lambda v: tuple(int(x) for x in v.split(".")), reverse=True)
 
 
 def mapped_stations(bm: "BlockMap", library_projects=()) -> list[tuple[str, int, str, str]]:
@@ -225,7 +281,9 @@ def resolve(src, project_dirs: list[str]) -> BlockMap:
 def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
     files = {"hrs/S7RESOFF.DBF": find("hrs/S7RESOFF.DBF"), "hrs/linkhrs.lnk": find("hrs/linkhrs.lnk"),
              "hOmSave7/s7hstatx/HOBJECT1.DBF": find("hOmSave7/s7hstatx/HOBJECT1.DBF"),
-             "YDBs/YLNKLIST.DBF": find("YDBs/YLNKLIST.DBF"), "YDBs/SYMLISTS.DBF": find("YDBs/SYMLISTS.DBF")}
+             "YDBs/YLNKLIST.DBF": find("YDBs/YLNKLIST.DBF"), "YDBs/SYMLISTS.DBF": find("YDBs/SYMLISTS.DBF"),
+             "hOmSave7/s7hstatx/HRELATI1.DBF": find("hOmSave7/s7hstatx/HRELATI1.DBF"),
+             "hOmSave7/s7hstatx/HATTRME1.DBF": find("hOmSave7/s7hstatx/HATTRME1.DBF")}
     for d in CPU_DIRS:
         files[f"hOmSave7/{d}/HRELATI1.DBF"] = find(f"hOmSave7/{d}/HRELATI1.DBF")
         files[f"hOmSave7/{d}/HOBJECT1.DBF"] = find(f"hOmSave7/{d}/HOBJECT1.DBF")
@@ -300,6 +358,20 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
     st["program"] = len(progs)
     st["program_with_block_folder"] = sum(1 for p in progs.values() if p.block_folder)
     st["station_in_s7hstatx"] = len(stations)
+    # ikinci bağımsız yol (RELID 1315838) + station STEP 7 sürüm memo'su: hata bu ikisini atlatır, ana zinciri bozmaz
+    station_cpu_second: dict = {}
+    try:
+        station_cpu_second = _station_cpu_second(src, files["hOmSave7/s7hstatx/HRELATI1.DBF"], stations)
+    except Exception as e:  # noqa: BLE001
+        bm.unknown.append(f"blockmap | {files['hOmSave7/s7hstatx/HRELATI1.DBF']} | station -> CPU ikinci yolu okunamadı: "
+                          f"{type(e).__name__}: {e}")
+    st[f"station -> CPU ikinci yol (RELID {REL_STATION_TO_CPU}) çözülen CPU"] = len(station_cpu_second)
+    try:
+        _station_step7(src, pd, files["hOmSave7/s7hstatx/HATTRME1.DBF"], index, stations, bm)
+    except Exception as e:  # noqa: BLE001
+        bm.unknown.append(f"blockmap | {files['hOmSave7/s7hstatx/HATTRME1.DBF']} | station STEP 7 sürüm memo'su okunamadı: "
+                          f"{type(e).__name__}: {e}")
+    second_warned: set = set()
     for d in CPU_DIRS:
         rel_f, obj_f = files[f"hOmSave7/{d}/HRELATI1.DBF"], files[f"hOmSave7/{d}/HOBJECT1.DBF"]
         if not rel_f:
@@ -354,6 +426,16 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
             if sid is None and cid in cpu_station_obj:             # H-system ikinci CPU: RELID 1315839 -> station
                 sid = cpu_station_obj[cid]
                 p.evidence.append(f"{rel_f}: CPU {cid} -> station {sid} (RELID {REL_CPU_TO_STATION_OBJ}, yedek bağ)")
+            second = station_cpu_second.get(cid)
+            if second is not None:                                  # ikinci yol: eksik bağı doldurur, çelişirse mevcut yol kazanır
+                s_rel = files["hOmSave7/s7hstatx/HRELATI1.DBF"]
+                if sid is None:
+                    sid = second
+                    p.evidence.append(f"{s_rel}: station {sid} -> CPU {cid} (RELID {REL_STATION_TO_CPU}, ikinci yol)")
+                elif sid != second and (pd, cid) not in second_warned:
+                    second_warned.add((pd, cid))
+                    bm.unknown.append(f"blockmap | {s_rel} | CPU {cid}: ikinci yol (RELID {REL_STATION_TO_CPU}) station {second} "
+                                      f"diyor, mevcut yol station {sid}; mevcut yol esas alındı")
             if sid is not None:
                 p.station_id = sid
                 if sid in stations:
@@ -364,7 +446,8 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
         # station'sız CPU tanısı (yalnız sayısal ID / rack / slot; ad yok), histogram CPU ID'sine göre
         orphans = []
         for cid in sorted(prog_cpu_ids):
-            if cpu_station.get(cid) is not None or cpu_unit.get(cid) in stations or cid in cpu_station_obj:
+            if (cpu_station.get(cid) is not None or cpu_unit.get(cid) in stations or cid in cpu_station_obj
+                    or cid in station_cpu_second):
                 continue
             name_rack_slot = cpus.get(cid, (None, None, None))
             hist: dict = {}
@@ -392,6 +475,37 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
     except Exception as e:  # noqa: BLE001
         bm.unknown.append(f"blockmap | {pd or '.'}/YDBs | symbol table bağı okunamadı: {type(e).__name__}: {e}")
     bm.links += sorted(progs.values(), key=lambda x: (x.block_folder or "~", x.program_id))
+
+
+def _station_cpu_second(src, rel: str | None, stations: dict) -> dict:
+    """s7hstatx/HRELATI1: RELID 1315838, SOBJID = station (station listesinde), TOBJID = CPU / PC uygulaması.
+    TOBJTYP station tipi olan satır CPU değildir (atlanır). {CPU ID: station ID}; ilk satır kazanır."""
+    out: dict = {}
+    if not rel:
+        return out
+    for r in _rows(src, rel):
+        sid, cid = _int(r.get("SOBJID")), _int(r.get("TOBJID"))
+        if (_int(r.get("RELID")) == REL_STATION_TO_CPU and sid in stations and cid is not None
+                and _int(r.get("TOBJTYP")) not in STATION_OBJTYPS):
+            out.setdefault(cid, sid)
+    return out
+
+
+def _station_step7(src, pd: str, rel: str | None, index: dict, stations: dict, bm: BlockMap) -> None:
+    """s7hstatx/HATTRME1: ATTRIIDM 111853 memo'su (IDM = station ID) -> `bm.station_step7` (confidence low)."""
+    if not rel:
+        return
+    t = _RawMemoDBF(str(src.materialize(rel)), encoding="latin1", char_decode_errors="replace",
+                    ignore_missing_memofile=True, parserclass=_RawMemoParser)
+    for r in t:
+        if _int(r.get("ATTRIIDM")) != ATTR_STATION_S7_VERSIONS:
+            continue
+        sid = _int(r.get("IDM"))
+        if sid not in stations:
+            continue
+        vers = parse_step7_versions(r.get("MEMOARRAYM"))
+        if vers:
+            bm.station_step7.setdefault((pd, sid), Step7Info(vers, f"{rel}: ATTRIIDM {ATTR_STATION_S7_VERSIONS}"))
 
 
 def _symbol_links(src, pd: str, files: dict, index: dict, progs: dict) -> None:
@@ -494,4 +608,4 @@ def diagnostics(bm: BlockMap) -> str:
     return "\n".join(out) + "\n"
 
 
-__all__ = ["BlockMap", "ProgramLink", "mapped_stations", "resolve", "cross_check", "symbol_cross_check", "diagnostics"]
+__all__ = ["BlockMap", "ProgramLink", "Step7Info", "parse_step7_versions", "step7_fallback_versions", "mapped_stations", "resolve", "cross_check", "symbol_cross_check", "diagnostics"]

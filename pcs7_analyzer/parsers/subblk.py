@@ -283,10 +283,52 @@ class BlockFolder:
     comm_ifaces: dict = field(default_factory=dict)
     # Klasördeki en yeni block zamanı (ana kayıtların TIMESTAMP1'i, OB/FB/FC/DB); None = okunamadı
     newest_block_ts: datetime.datetime | None = None
+    # CFC / SFC'nin ürettiği (author ES_MAP) ana FC / DB kayıtları, BLOCKNAME tür adına göre: {'GROUP': n, 'ACTION': n, ...};
+    # bilinmeyen ad 'diğer'. Ayrıntı: chart_counters().
+    cfc_counts: collections.Counter = field(default_factory=collections.Counter)
 
     @property
     def is_empty(self) -> bool:
         return self.n_records == 0
+
+
+ES_MAP_AUTHOR = "ES_MAP"
+# CFC / SFC'nin ürettiği block'ların BLOCKNAME'indeki sabit tür adları (Siemens): FC ve DB.
+CFC_FC_TYPES = ("GROUP", "TASK", "ACTION", "TRANS")
+CFC_DB_TYPES = ("INSTANCE", "CHAIN_DB", "POOL")
+CFC_OTHER = "diğer"
+
+
+def _cfc_type(kind: str, blockname) -> str:
+    n = str(blockname or "").strip().upper()
+    return n if n in (CFC_FC_TYPES if kind == "FC" else CFC_DB_TYPES) else CFC_OTHER
+
+
+SFC_RTS_FB = 300       # SFC runtime system block'u (FB300 = SFC_RTS); instance sayısı = SFC chart sayısı
+
+
+def chart_counters(bf: "BlockFolder") -> dict:
+    """CFC / SFC sayaçları (ES_MAP kayıtları + FB300 instance). Chart içeriği okunmaz: yalnız adetler.
+    runtime_groups = GROUP FC; sfc_charts = FB300 instance (memo yoksa ACTION FC); sfc_types = CHAIN_DB - FB300 instance
+    (SFC type instance'ları da CHAIN_DB'dir; yalnız FB300 instance biliniyorsa). Kayıt yoksa boş dict."""
+    c = bf.cfc_counts
+    if not any(c.values()):
+        return {}
+    fb300 = bf.instances_per_fb.get(("FB", SFC_RTS_FB), 0) if bf.memo_available else None
+    out = {"runtime_groups": c.get("GROUP", 0), "tasks": c.get("TASK", 0), "cfc_instances": c.get("INSTANCE", 0),
+           "pools": c.get("POOL", 0), "sfc_actions": c.get("ACTION", 0), "sfc_trans": c.get("TRANS", 0),
+           "chain_db": c.get("CHAIN_DB", 0), "fb300": fb300}
+    out["sfc_charts"] = fb300 if fb300 is not None else out["sfc_actions"]
+    out["sfc_types"] = max(0, out["chain_db"] - fb300) if fb300 is not None and out["chain_db"] else 0
+    notes = []
+    if out["sfc_actions"] != out["sfc_trans"]:
+        notes.append(f"SFC ACTION FC ({out['sfc_actions']}) ≠ TRANS FC ({out['sfc_trans']})")
+    if fb300 is not None and (out["sfc_actions"] or fb300) and fb300 != out["sfc_actions"]:
+        notes.append(f"FB300 instance ({fb300}) ≠ SFC ACTION FC ({out['sfc_actions']})")
+    if fb300 is not None and out["chain_db"] and out["chain_db"] < fb300:
+        notes.append(f"CHAIN_DB ({out['chain_db']}) < FB300 instance ({fb300})")
+    out["notes"] = notes
+    return out
 
 
 _KIND = {SUBBLK_FB: "FB", SUBBLK_FC: "FC", SUBBLK_OB: "OB", SUBBLK_DB: "DB"}
@@ -567,6 +609,8 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
                 t = _ts_key(rec.get("TIMESTAMP1"))
                 if t is not None and (newest_ts is None or t > newest_ts):
                     newest_ts = t
+            if kind in ("FC", "DB") and str(rec.get("USERNAME") or "").strip().upper().startswith(ES_MAP_AUTHOR):
+                bf.cfc_counts[_cfc_type(kind, rec.get("BLOCKNAME"))] += 1
             if kind in ("FB", "FC"):
                 main_headers.setdefault((kind, nr), rec)
         elif ty not in _KIND and str(ty).strip() not in KNOWN_SUBRECORDS:

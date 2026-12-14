@@ -127,3 +127,21 @@ def test_needed_settings_om():
     assert needed("MP/OS/wincproj/SRV1/winccom/SETTINGS.OM", 300)
     assert not needed("MP/OS/wincproj/SRV1/winccom/SETTINGS.OM", 200_000)
     assert not needed("MP/OS/wincproj/SRV1/other/SETTINGS.OM", 300)
+
+
+def test_needed_discovery_files():
+    assert needed("MP/P1/s7extref/s7pltref.xml", 300)
+    assert not needed("MP/P1/s7extref/s7pltref.xml", 20_000)
+    assert needed("MP/P1/S7PPLOMX/layout", 130)
+    assert needed("MP/P1/AMOBJS/AMDBase.dbn", 44)
+    assert not needed("MP/P1/AMOBJS/AMDBase.db", 900)
+    assert needed("MP/P1/XDBs/pcst_1.xdb", 500)
+    assert not needed("MP/P1/XDBs/pcst_1.xdb", 9_000)
+    assert needed("MP/P1/ES_GLOB/1/ENV/DOTS00.DAT", 20_000)
+    assert needed("MP/P1/ES_LOC/2/ENV/DOTS01.IDX", 30_000)
+    assert not needed("MP/P1/ES_GLOB/1/ENV/DOTS00.DAT", 300_000)
+    assert not needed("MP/P1/ES_LOC/2/UNIT/DOTS00.DAT", 20_000)
+    assert needed("MP/P1/ES_LOC/2/GEN/LOADPROT.LOG", 500_000)
+    assert needed("MP/P1/ES_LOC/2/GEN/S7MODLOG.OUT", 1000)
+    assert not needed("MP/P1/ES_LOC/2/GEN/LOADPROT.LOG", 2_000_000)
+    assert not needed("MP/P1/ES_LOC/2/GEN/FB100.XML", 1000)
