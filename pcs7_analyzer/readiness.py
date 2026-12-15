@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from dataclasses import dataclass
 
 from .fmt import fmt_num
 from .mlfb_info import describe
@@ -245,8 +246,19 @@ def _ex(items, n=2) -> str:
     return ", ".join(items[:n]) + (f" (+{len(items) - n})" if len(items) > n else "")
 
 
+# Alt sistem yoksa analize etkisi: `backup_coverage` (Analize etkisi sütunu) ve `coverage_table` (Eksik ve etkisi) aynı cümleyi kullanır.
+IMPACT = {
+    "projects": "Retrieve edilebilir STEP 7 projesi yok: proje yapısı ve AS listesi çıkarılamaz",
+    "blocks": "Block / library / instance analizi yapılamaz",
+    "hw": "AS hardware'i çıkarılamaz: HW Config export'u gerekli",
+    "symbol": "Block klasörü ↔ AS eşlemesi ve header'sız F-block isimleri doğrulanamaz",
+    "os": "OS analizi yapılamaz (picture, script, OPC, SFC visualization)",
+    "mdf": "SQL boyutu değerlendirilemez",
+}
+
+
 def backup_coverage(an) -> list[list[str]]:
-    """[kontrol, durum, kanıt (adet / örnek path), analize etkisi]."""
+    """[kontrol, durum, kanıt (adet / örnek path), analize etkisi]. Alt sistem bazlı 6 sütunlu tablo: `coverage_table`."""
     d = an.discovery
     mk = d.markers or {}
     rows = []
@@ -257,30 +269,30 @@ def backup_coverage(an) -> list[list[str]]:
 
     row("Multiproject / proje (.s7f / .s7p)", bool(d.projects),
         f"{len(d.multiprojects)} multiproject, {len(d.projects)} proje: {_ex(d.projects)}",
-        "Retrieve edilebilir STEP 7 projesi yok: proje yapısı ve AS listesi çıkarılamaz")
+        IMPACT["projects"])
     row("Library projesi (.s7l, master data)", bool(d.libraries), f"{len(d.libraries)}: {_ex(d.libraries)}",
         "Master data library backup'ta değil: OB_DIAG / OR_M_16 / OR_M_32 kontrolü sadece AS block klasörlerinde yapıldı")
     full = [b for b in d.block_folders if not b.is_empty]
     no_dbt = [b for b in full if not b.dbt]
     row("Block klasörleri (ombstx/offline)", bool(full),
         f"{len(full)} dolu, {len(d.block_folders) - len(full)} boş",
-        "Block / library / instance analizi yapılamaz",
+        IMPACT["blocks"],
         partial=bool(no_dbt), impact_partial=f"{len(no_dbt)} klasörde SUBBLK.DBT yok: instance sayıları eksik")
     hw_read = bool(an.stations or getattr(an, "hw_tree", None) or d.cfg_exports or d.s7h_files)
     if not hw_read:      # HW backup'tan hiç okunamadıysa tek teyit maddesi; hOmSave7 / .s7h / export okunduysa madde yok
-        row("Hardware (HW Config export / .s7h / hOmSave7)", False, "-", "AS hardware'i çıkarılamaz: HW Config export'u gerekli")
+        row("Hardware (HW Config export / .s7h / hOmSave7)", False, "-", IMPACT["hw"])
     row("Symbol table (SYMLIST.DBF / .asc)", bool(d.symbol_tables or d.symbol_exports),
         f"{len(d.symbol_tables)} SYMLIST, {len(d.symbol_exports)} export",
-        "Block klasörü ↔ AS eşlemesi ve header'sız F-block isimleri doğrulanamaz")
+        IMPACT["symbol"])
     src_n = mk.get("s7asrcom", 0) + mk.get("awl", 0) + mk.get("scl", 0)
     row("Block source'ları (s7asrcom / AWL / SCL)", bool(src_n), f"{fmt_num(src_n)} dosya",
         "Custom block source'u backup'ta yok: recompile edilebilirlik kontrol edilemedi")
     row("OS projeleri (wincproj / .mcp)", bool(d.os_projects), f"{len(d.os_projects)}: {_ex(o.name for o in d.os_projects)}",
-        "OS analizi yapılamaz (picture, script, OPC, SFC visualization)")
+        IMPACT["os"])
     row("OS picture'ları (.pdl)", bool(mk.get("pdl")), f"{fmt_num(mk.get('pdl', 0))} dosya",
         "Picture analizi yapılamaz")
     row("OS veritabanı (.mdf)", bool(mk.get("mdf")), f"{mk.get('mdf', 0)} .mdf, {mk.get('ldf', 0)} .ldf",
-        "SQL boyutu değerlendirilemez")
+        IMPACT["mdf"])
     row("Configuration Studio export (tag / alarm)", bool(d.wincc_exports), f"{len(d.wincc_exports)}",
         "Tag / alarm / connection sayıları ve 3rd party OPC VERİ YOK (.mdf export'suz okunamıyor)")
     from pathlib import Path
@@ -338,6 +350,277 @@ def _extra_coverage(an) -> list[list[str]]:
     rows.append(["ES compile log'u (son compile / download zaman damgaları)", VERI_YOK, "-",
                  "ES ile AS'deki program aynı mı (Last compilation vs loaded program) teyit edilemez [1, 6.1.3 - 6.1.8]"])
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Backup kapsamı: alt sistem bazında (Analysis veya Inventory ile çalışır, yeni okuma yapmaz)
+# ---------------------------------------------------------------------------
+# DAHİLİ neden sınıfı (yalnız modelde / findings.json / forensic_coverage JSON; kullanıcı çıktısında harf kodu yok).
+REASON_CLASSES = {
+    "A": "beklenen konumda bulunamadı", "B": "bulundu, okuyucu anlamıyor", "C": "kısmen okundu",
+    "D": "normalde proje backup'ında saklanmaz", "E": "online PLC gerekir", "F": "çalışan OS server / PC gerekir",
+    "G": "ES / PC yazılım envanteri gerekir", "H": "ALM lisans verisi gerekir", "I": "müşteri dokümanı gerekir",
+    "J": "3. parti üretici verisi gerekir",
+}
+# Kullanıcıya düz Türkçe neden (harf kodu yok)
+REASON_PLAIN = {
+    "A": "backup'ta beklenen yerde yok", "B": "backup'ta var ama okunamadı", "C": "yalnız bir kısmı okunabildi",
+    "D": "proje backup'ında normalde bulunmaz", "E": "online CPU'dan alınır", "F": "çalışan OS server / PC'den alınır",
+    "G": "ES / PC'lerdeki kurulu yazılım listesinden alınır", "H": "ALM'den alınır", "I": "müşteri dokümanından alınır",
+    "J": "3. parti üreticiden alınır",
+}
+# Dahili güven: high = dosyada birebir, medium = iki dolaylı kaynak uyumlu / gözlenmiş ama belgesiz kural, low = tek dolaylı kaynak.
+INTERNAL_CONF = ("high", "medium", "low")
+
+_REASON_RULES = (        # (regex, sınıf): ilk eşleşen kazanır; NotChecked / VERİ YOK metninden
+    (r"online|PLC'den|Last compilation|compile log", "E"),
+    (r"Installed Software|kurulu yazılım|Version View|Compatibility Tool", "G"),
+    (r"ALM|lisans|License", "H"),
+    (r"müşteri(den|nin)|doküman|F program şifre|F-monitoring", "I"),
+    (r"Configuration Studio|\.mdf|ERRORLOG|arşiv|archive|time sync|lifebeat", "D"),
+    (r"yok|bulunamadı|okunamadı|bulunamıyor|bilinmiyor", "A"),
+    (r"tespit edilemedi|anlaşılmadı|çözülemedi|MC5LEN", "B"),
+)
+
+
+def classify_reason(text: str) -> str:
+    """NotChecked / VERİ YOK metninden DAHİLİ neden sınıfı (A–J). Eşleşme yoksa 'B' (okundu, anlaşılmadı)."""
+    for pat, cls in _REASON_RULES:
+        if re.search(pat, str(text or ""), re.I):
+            return cls
+    return "B"
+
+
+COVERAGE_COLUMNS = ["Alt sistem", "Beklenen konum", "Bulundu", "Okundu", "Eksik ve etkisi", "Dış girdi gerekir mi"]
+
+
+@dataclass
+class CoverageRow:
+    key: str             # kararlı anahtar (confirm.data_requests / QA bu anahtarla eşler)
+    subsystem: str
+    expected: str
+    found: str           # 'Evet · …' / 'Kısmen · …' / 'Hayır'
+    read: str            # 'Evet' / 'Kısmen · …' / 'Hayır'
+    missing: str         # eksik + analize etkisi ('-' = yok)
+    external: str        # 'Hayır' / 'Evet: …'
+    status: str = VAR    # Var / Kısmen / Yok / VERİ YOK (sayfa rengi; sütun değil)
+    reason: str = ""     # DAHİLİ neden sınıfı A–J (yalnız status != Var)
+    internal_conf: str = "high"     # DAHİLİ güven (high / medium / low)
+
+    def user_row(self) -> list[str]:
+        return [self.subsystem, self.expected, self.found, self.read, self.missing, self.external]
+
+    def internal(self) -> dict:
+        return {"key": self.key, "subsystem": self.subsystem, "found": self.found, "read": self.read, "status": self.status,
+                "reason_class": self.reason, "reason": REASON_CLASSES.get(self.reason, ""), "confidence": self.internal_conf}
+
+
+def cov_facts(o) -> dict:
+    """Alt sistem durumları için olgular (Analysis ya da Inventory; ikisinde de aynı alan adı yoksa getattr ile)."""
+    d = o.discovery
+    mk = d.markers or {}
+    g = lambda *names: next((getattr(o, n) for n in names if getattr(o, n, None)), None)       # noqa: E731
+    folders = list(d.block_folders)
+    full = [b for b in folders if not b.is_empty]
+    an_folders = getattr(o, "block_folders", None)
+    if an_folders:
+        read_n = sum(1 for b in an_folders if getattr(b, "counts", None) and not getattr(b.info, "is_library", False)) \
+            or sum(1 for b in an_folders if getattr(b, "counts", None))
+        sym_read = any(getattr(b, "symbol_source", "") for b in an_folders)
+    else:
+        read_n = len(getattr(o, "block_data", None) or [])
+        sym_read = bool(getattr(o, "symbol_sheets", None))
+    stations = getattr(o, "stations", None) or []
+    unread = [s for s in stations if getattr(s, "hw_unread", False)]
+    hw_read = bool([s for s in stations if not getattr(s, "hw_unread", False)] or g("hw_tree", "hw_stations", "hw_tree_stations", "hw_scan"))
+    netpro = getattr(o, "netpro", None)
+    ph_pcs = pc_station_evidence(netpro)["ph"] if netpro else []
+    phs = g("plant_hierarchies", "plant_hier")
+    os_n = sum(1 for p in d.os_projects if not getattr(p, "is_library", False))
+    os_read = bool(g("os_projects", "os_rows"))
+    mdf_read = bool(g("wincc_mdf") or any(getattr(v, "archive", None) or getattr(v, "alarm", None)
+                                          for v in (getattr(o, "os_details", None) or {}).values()))
+    return {
+        "projects": len(d.projects), "mps": len(d.multiprojects), "libs": len(d.libraries),
+        "cfg": len(d.cfg_exports), "s7h": len(d.s7h_files), "homsave": int(mk.get("homsave7", 0)),
+        "hw_read": hw_read, "hw_unread": len(unread),
+        "s7netze": int(mk.get("s7netze", 0)), "netpro": netpro is not None and bool(
+            getattr(netpro, "connections", None) or getattr(netpro, "pc_stations", None) or getattr(netpro, "subnets", None)),
+        "folders": len(folders), "folders_full": len(full), "folders_read": read_n,
+        "no_dbt": sum(1 for b in full if not b.dbt),
+        "symbols": len(d.symbol_tables) + len(d.symbol_exports), "sym_read": sym_read,
+        "s7cfc": int(mk.get("s7cfc", 0)), "charts": bool(g("chart_counts", "chart_rows")),
+        "ph_tree": bool(phs), "ph_libs": bool(getattr(o, "plant_hier_libraries", None)),
+        "os_n": os_n, "os_read": os_read, "pdl": int(mk.get("pdl", 0)),
+        "mdf": int(mk.get("mdf", 0)), "mdf_read": mdf_read, "wincc_exports": len(d.wincc_exports),
+        "ph_pcs": ph_pcs,
+        "sw": bool(g("installed_software", "sw_installed")), "alm": bool(g("alm_licenses", "alm_keys")),
+        "po": bool(getattr(o, "po", None)),
+        "diag_files": sum(int(mk.get(k, 0)) for k in ("sql_errorlog", "evtx", "diagnose")),
+        "diag_read": getattr(o, "diag", None) is not None,
+        "f_system": any("F-System" in getattr(b, "features", []) for b in getattr(o, "as_folders", None) or []),
+        "as_n": len(stations) or len(getattr(o, "folder_rows", None) or []) or len(g("hw_stations", "hw_tree_stations") or []),
+        "has_manual_lic": bool(getattr(o, "manual", None) and (o.manual.as_rt_po or o.manual.os_po or o.manual.archive_tags)),
+    }
+
+
+def _n(n: int, unit: str) -> str:
+    return f"{fmt_num(n)} {unit}"
+
+
+def coverage_table(o) -> list[CoverageRow]:
+    """Backup kapsamı: 12 alt sistem x (beklenen konum, bulundu, okundu, eksik ve etkisi, dış girdi). Tek kaynak: `cov_facts`
+    (+ `IMPACT` cümleleri, `backup_coverage` ile ortak). Analysis ve Inventory aynı satırları üretir (aynı olgulardan)."""
+    f = cov_facts(o)
+    rows: list[CoverageRow] = []
+
+    def add(key, sub, exp, found, read, missing, ext, status, reason="", conf="high"):
+        rows.append(CoverageRow(key, sub, exp, found, read, missing or "-", ext, status, reason if status != VAR else "", conf))
+
+    # 1 STEP 7 projesi
+    if f["projects"]:
+        add("project", "STEP 7 projesi", "*.s7f / *.s7p (multiproject, proje klasörü)",
+            f"Evet · {_n(f['mps'], 'multiproject')}, {_n(f['projects'], 'proje')}", "Evet", "-", "Hayır", VAR)
+    else:
+        add("project", "STEP 7 projesi", "*.s7f / *.s7p (multiproject, proje klasörü)", "Hayır", "Hayır", IMPACT["projects"],
+            "Evet: retrieve edilmiş STEP 7 projesi", YOK, "A")
+    # 2 HW Config
+    hw_found = f["cfg"] or f["s7h"] or f["homsave"] or f["hw_read"]
+    parts = [t for t in (f"{f['cfg']} .cfg export" if f["cfg"] else "", f"{f['s7h']} .s7h" if f["s7h"] else "",
+                         "hOmSave7" if f["homsave"] else "") if t]
+    if f["hw_read"] and not f["hw_unread"]:
+        miss = "-" if f["cfg"] else ("HW Config export'u (.cfg) yok: modül / firmware backup içi taramadan okundu; "
+                                     "F-I/O modülleri görünmeyebilir")
+        add("hw", "HW Config", ".cfg export, hOmSave7/, hOmSave7/s7hstatx/*.s7h", "Evet · " + ", ".join(parts), "Evet", miss,
+            "Hayır" if f["cfg"] else "Evet: HW Config export'u (.cfg)", VAR if f["cfg"] else KISMEN, "" if f["cfg"] else "A",
+            "high" if f["cfg"] else "medium")
+    elif f["hw_read"]:
+        add("hw", "HW Config", ".cfg export, hOmSave7/, hOmSave7/s7hstatx/*.s7h", "Evet · " + ", ".join(parts),
+            f"Kısmen · {f['hw_unread']} station'ın HW'si okunamadı",
+            f"{f['hw_unread']} station'ın hardware'i çıkarılamadı: o station'lar için HW Config export'u gerekli",
+            "Evet: HW Config export'u (.cfg)", KISMEN, "A", "medium")
+    else:
+        add("hw", "HW Config", ".cfg export, hOmSave7/, hOmSave7/s7hstatx/*.s7h", "Evet · " + ", ".join(parts) if hw_found else "Hayır",
+            "Hayır", IMPACT["hw"], "Evet: HW Config export'u (.cfg)", YOK, "A" if not hw_found else "B")
+    # 3 NetPro
+    if f["netpro"]:
+        add("netpro", "NetPro", "S7Netze/, bağlantı tabloları (CONN / VERBTAB)", f"Evet · {_n(f['s7netze'], 'dosya')}" if f["s7netze"] else "Evet",
+            "Evet", "-", "Hayır", VAR)
+    elif f["s7netze"]:
+        add("netpro", "NetPro", "S7Netze/, bağlantı tabloları (CONN / VERBTAB)", f"Evet · {_n(f['s7netze'], 'dosya')}", "Hayır",
+            "NetPro bağlantıları okunamadı: bağlantı ve PC station listesi NetPro'dan alınmalı", "Evet: NetPro bağlantı listesi", KISMEN, "B")
+    else:
+        add("netpro", "NetPro", "S7Netze/, bağlantı tabloları (CONN / VERBTAB)", "Hayır", "Hayır",
+            "Bağlantı tabloları backup'ta yok: bağlantı ve PC station listesi çıkarılamaz", "Evet: NetPro bağlantı listesi", YOK, "A")
+    # 4 Block klasörleri
+    exp_b = "ombstx/offline/<ID>/SUBBLK.DBF + SUBBLK.DBT"
+    if f["folders_full"] and f["folders_read"]:
+        if f["no_dbt"]:
+            add("blocks", "Block klasörleri", exp_b, f"Evet · {f['folders_full']} dolu / {f['folders'] - f['folders_full']} boş klasör",
+                f"Kısmen · {f['no_dbt']} klasörde SUBBLK.DBT yok", f"{f['no_dbt']} klasörde SUBBLK.DBT yok: instance sayıları eksik",
+                "Evet: eksik SUBBLK.DBT dosyaları", KISMEN, "C")
+        else:
+            add("blocks", "Block klasörleri", exp_b, f"Evet · {f['folders_full']} dolu / {f['folders'] - f['folders_full']} boş klasör",
+                "Evet", "-", "Hayır", VAR)
+    elif f["folders_full"]:
+        add("blocks", "Block klasörleri", exp_b, f"Evet · {f['folders_full']} dolu klasör", "Hayır",
+            "Block klasörleri okunamadı: " + IMPACT["blocks"], "Hayır", YOK, "B")
+    else:
+        add("blocks", "Block klasörleri", exp_b, "Hayır" if not f["folders"] else f"Evet · {f['folders']} klasör, hepsi boş", "Hayır",
+            IMPACT["blocks"], "Evet: block klasörlerini içeren STEP 7 backup'ı", YOK, "A")
+    # 5 Symbol
+    exp_s = "YDBs/SYMLIST*.DBF veya .asc / .sdf export"
+    if f["symbols"] and f["sym_read"]:
+        add("symbol", "Symbol table", exp_s, f"Evet · {_n(f['symbols'], 'dosya')}", "Evet", "-", "Hayır", VAR)
+    elif f["symbols"]:
+        add("symbol", "Symbol table", exp_s, f"Evet · {_n(f['symbols'], 'dosya')}", "Hayır",
+            "Symbol table okunamadı: " + IMPACT["symbol"], "Evet: symbol table export'u (.asc / .sdf)", KISMEN, "B")
+    else:
+        add("symbol", "Symbol table", exp_s, "Hayır", "Hayır", IMPACT["symbol"], "Evet: symbol table export'u (.asc / .sdf)", YOK, "A")
+    # 6 CFC / SFC chart
+    exp_c = "s7cfc/, ES_MAP, LOADREFS.LOG"
+    if f["s7cfc"] and f["charts"]:
+        add("chart", "CFC / SFC chart", exp_c, f"Evet · {_n(f['s7cfc'], 'dosya')}", "Kısmen · yalnız chart sayısı",
+            "Chart içeriği (bağlantılar, parametreler) okunmaz: yalnız chart sayısı ve SFC instance sayısı var", "Hayır", KISMEN, "C")
+    elif f["s7cfc"]:
+        add("chart", "CFC / SFC chart", exp_c, f"Evet · {_n(f['s7cfc'], 'dosya')}", "Hayır",
+            "Chart dosyaları var ama chart sayımı okunamadı", "Hayır", KISMEN, "B")
+    else:
+        add("chart", "CFC / SFC chart", exp_c, "Hayır", "Hayır",
+            "CFC chart dosyaları backup'ta yok: chart sayıları okunamaz; SFC yalnız block instance'larından sayılır", "Hayır", YOK, "A", "medium")
+    # 7 Plant Hierarchy
+    exp_p = "AMObjs/AMDBase.db"
+    if f["ph_tree"]:
+        add("plant", "Plant Hierarchy", exp_p, "Evet", "Evet", "-", "Hayır", VAR, "", "medium")
+    elif f["ph_libs"]:
+        add("plant", "Plant Hierarchy", exp_p, "Evet · yalnız library projesinde", "Hayır",
+            "AS projesinde Plant Hierarchy veritabanı yok: hiyerarşi okunamadı", "Hayır", KISMEN, "A", "medium")
+    else:
+        add("plant", "Plant Hierarchy", exp_p, "Hayır", "Hayır", "Plant Hierarchy veritabanı (AMDBase.db) backup'ta yok: hiyerarşi okunamadı",
+            "Hayır", YOK, "A", "medium")
+    # 8 OS (WinCC)
+    exp_o = "<OS adı>/wincproj/<OS proje>/*.mcp, GraCS/, ScriptLib/, ScriptAct/"
+    if f["os_n"] and f["os_read"]:
+        add("os", "OS (WinCC)", exp_o, f"Evet · {_n(f['os_n'], 'OS projesi')}, {_n(f['pdl'], 'picture')}", "Evet", "-", "Hayır", VAR)
+    elif f["os_n"]:
+        add("os", "OS (WinCC)", exp_o, f"Evet · {_n(f['os_n'], 'OS projesi')}", "Hayır", "OS projeleri okunamadı: " + IMPACT["os"],
+            "Hayır", KISMEN, "B")
+    else:
+        add("os", "OS (WinCC)", exp_o, "Hayır", "Hayır", IMPACT["os"], "Evet: OS (wincproj) klasörleri", YOK, "A")
+    # 9 OS .mdf
+    exp_m = "<OS>/<OS proje>.mdf, Alg.mdf, Tlg.mdf; Configuration Studio export"
+    if f["mdf"] and f["mdf_read"]:
+        add("mdf", "OS .mdf", exp_m, f"Evet · {_n(f['mdf'], '.mdf')}", "Evet", "-", "Hayır", VAR)
+    elif f["mdf"]:
+        add("mdf", "OS .mdf", exp_m, f"Evet · {_n(f['mdf'], '.mdf')}", "Hayır",
+            ".mdf tabloları okunamadı: tag / alarm sayıları export'tan alınmalı", "Evet: Configuration Studio export'u (tag / alarm)", KISMEN, "B")
+    elif f["wincc_exports"]:
+        add("mdf", "OS .mdf", exp_m, f"Evet · {_n(f['wincc_exports'], 'Configuration Studio export')} (.mdf yok)", "Evet", "-", "Hayır", VAR, "", "medium")
+    else:
+        add("mdf", "OS .mdf", exp_m, "Hayır", "Hayır", IMPACT["mdf"] + "; tag / alarm / connection sayıları okunamaz",
+            "Evet: Configuration Studio export'u (tag / alarm)", YOK, "D")
+    # 10 Process Historian
+    exp_h = "NetPro'daki PH PC station (Process Historian uygulaması)"
+    if f["ph_pcs"]:
+        add("ph", "Process Historian", exp_h, f"Evet · PH PC station: {', '.join(f['ph_pcs'][:3])}", "Kısmen · yalnız PC station rolü",
+            "PH sürümü ve update seviyesi backup'ta yok: desteklenen yol sürüme bağlı", "Evet: PH PC'sinin Installed Software listesi", KISMEN, "F")
+    else:
+        add("ph", "Process Historian", exp_h, "Hayır", "Hayır",
+            "PH PC station backup'ta görünmüyor: PH / Information Server kullanımı ve sürümü bilinmiyor", "Evet: müşteriden PH / IS bilgisi",
+            VERI_YOK, "F", "medium")
+    # 11 Lisans / Installed Software
+    exp_l = "Installed Software export (.csv), ALM 'License keys' export (.csv), PCS 7 License Information"
+    got = [t for t, ok in (("Installed Software", f["sw"]), ("ALM license keys", f["alm"]), ("PO sayıları", f["po"] or f["has_manual_lic"])) if ok]
+    lack = [t for t, ok in (("Installed Software", f["sw"]), ("ALM license keys", f["alm"]), ("PO sayıları", f["po"] or f["has_manual_lic"])) if not ok]
+    if not lack:
+        add("license", "Lisans / Installed Software", exp_l, "Evet · " + ", ".join(got), "Evet", "-", "Hayır", VAR)
+    else:
+        add("license", "Lisans / Installed Software", exp_l, ("Kısmen · " + ", ".join(got)) if got else "Hayır",
+            "Kısmen · " + ", ".join(got) if got else "Hayır",
+            "Eksik: " + ", ".join(lack) + ". Kurulu yazılım sürümleri ve mevcut lisanslar backup'tan okunamaz",
+            "Evet: " + ", ".join(lack), KISMEN if got else VERI_YOK, "G" if "Installed Software" in lack else "H")
+    # 12 Diagnostics
+    exp_d = "DIAGNOSTICS/ (SQL ERRORLOG, WinCC diagnose, event log)"
+    if f["diag_files"] and f["diag_read"]:
+        add("diag", "Diagnostics", exp_d, f"Evet · {_n(f['diag_files'], 'dosya')}", "Evet", "-", "Hayır", VAR)
+    elif f["diag_files"]:
+        add("diag", "Diagnostics", exp_d, f"Evet · {_n(f['diag_files'], 'dosya')}", "Hayır",
+            "Diagnostics dosyaları bu çıktıda okunmadı (analiz modunda okunur)", "Hayır", KISMEN, "B")
+    else:
+        add("diag", "Diagnostics", exp_d, "Hayır", "Hayır",
+            "Server arızası analizi yapılamaz (normal proje backup'ında bulunmaz; yalnız arıza incelemesinde gerekir)",
+            "Hayır (yalnız server arızasında: ERRORLOG / event log)", YOK, "D")
+    return rows
+
+
+def coverage_user_rows(o) -> list[list[str]]:
+    """Kullanıcı çıktısı (rapor / Excel / envanter): COVERAGE_COLUMNS sırasıyla satırlar, güven etiketi / sınıf harfi yok."""
+    return [r.user_row() for r in coverage_table(o)]
+
+
+def coverage_json(o) -> list[dict]:
+    """Dahili makine çıktısı: satır + neden sınıfı (A–J) + güven (high / medium / low)."""
+    return [r.internal() for r in coverage_table(o)]
 
 
 def folder_read_gaps(an) -> tuple[int, int]:
@@ -502,11 +785,15 @@ def findings_json(an) -> list[dict]:
         from .checks import action_for
         d["action"], d["owner"] = action_for(f.check_id)
         out.append(d)
-    out += [{"check_id": i, "status": VERI_YOK, "detail": why} for i, why in an.not_checked]
+    for i, why in an.not_checked:      # DAHİLİ neden sınıfı (A–J) + güven; kullanıcı çıktısında yok
+        cls = classify_reason(why)
+        out.append({"check_id": i, "status": VERI_YOK, "detail": why, "reason_class": cls,
+                    "reason": REASON_CLASSES[cls], "confidence": "low"})
     return out
 
 
-__all__ = ["backup_coverage", "quote_inputs", "findings_rows", "findings_json", "finding_status", "conf_label",
+__all__ = ["backup_coverage", "coverage_table", "coverage_user_rows", "coverage_json", "cov_facts", "classify_reason",
+           "CoverageRow", "COVERAGE_COLUMNS", "REASON_CLASSES", "REASON_PLAIN", "IMPACT", "quote_inputs", "findings_rows", "findings_json", "finding_status", "conf_label",
            "status_counts", "FINDING_STATUSES", "ST_BLOCKER", "ST_RISK", "ST_INFO",
            "verified_findings", "unverified_findings", "VAR", "KISMEN", "YOK", "VERI_YOK",
            "KANIT", "CIKARIM", "VARSAYIM"]

@@ -1815,6 +1815,10 @@ def _readiness_section(an: Analysis, doc: list) -> None:
     gaps = [r for r in cov if r[1] != "Var" or str(r[3]).strip() not in ("", "-")]
     ok = [r[0] for r in cov if r not in gaps]
     doc.append(Heading(1, "Backup içeriği ve yeterlilik", fold=True))
+    from .readiness import COVERAGE_COLUMNS, coverage_user_rows
+    doc.append(Heading(2, "Backup kapsamı (alt sistem bazında)"))
+    doc.append(Table(list(COVERAGE_COLUMNS), coverage_user_rows(an), widths=[11, 16, 14, 12, 33, 14]))
+    doc.append(Heading(2, "Analize etkisi (kontrol bazında)"))
     doc.append(Para(f"**Var ({len(ok)}/{len(cov)}):** {', '.join(ok) or '-'}. Eksik / kısmi olanlar ve analize etkisi "
                     "aşağıda; ayrıntılı liste Excel 'Backup_Yeterlilik'."))
     if gaps:
@@ -1823,6 +1827,15 @@ def _readiness_section(an: Analysis, doc: list) -> None:
     doc.append(Heading(1, "Teklif için girdiler", fold=True))
     doc.append(Para("Sayılar backup'tan; süre / fiyat üretilmez. Backup'tan okunamayan satırlar müşteriden istenmeli."))
     doc.append(Table(["Girdi", "Değer", "Kaynak"], quote_rows(an)[0], widths=[28, 46, 26]))
+    reqs, site = confirm.data_requests(an), confirm.site_checks(an)
+    if reqs:
+        doc.append(Heading(1, confirm.DATA_HEADING, fold=True))
+        doc.append(Para("Backup'ta olmayan ya da okunamayan veri; her madde için nedeni ve nereden alınacağı yazılı."))
+        doc.append(Table(list(confirm.DATA_COLUMNS), [r.row() for r in reqs], widths=[28, 34, 28, 10]))
+    if site:
+        doc.append(Heading(1, confirm.SITE_HEADING, fold=True))
+        doc.append(Para("Backup online durumu göstermez; aşağıdakiler sahada (ES, OS, AS) kontrol edilir."))
+        doc.append(Table(list(confirm.SITE_COLUMNS), [r.row() for r in site], widths=[32, 20, 38, 10]))
 
 
 def _diag_section(an: Analysis, doc: list) -> None:

@@ -10,8 +10,8 @@ Ajan kuralları: dosya sahipliği ayrı; yalnız Edit / Write; ortak ağaçta gi
 | 3 | Envanter 'Mevcut durum': AS RT PO, OS RT PO, archive tag sayıları | YAPILDI |
 | 4 | Envanter OS tarafı: okuyucu `parsers/os_detail.py` YAPILDI (9f7cfad); envantere bağlama (OS projeleri sütunları + 'OS detayı' sayfası), wincc_conn 11 / 13 sütun düzeltmesi | YAPILDI |
 | 5 | Siemens iç AI promptu kapsam matrisi `docs/PROMPT_KAPSAM.md` YAPILDI; doğruluk düzeltmeleri 1–4 (FW bilinmeyen modül, 'yok' kapsamı, BLK_UNUSED, PDM / LM) YAPILDI (9f7cfad) | eksikler sırada (6–10) |
-| 6 | 'BACKUP FORENSIC COVERAGE' tablosu (alt sistem / beklenen konum / bulundu / parse / güven / eksik / dış girdi) + her 'VERİ YOK' için neden sınıfı A–J | 5'ten sonra |
-| 7 | Müşteriden istenecek veri listesi (66) ve saha doğrulama planı (68) çıktıları | 6'dan sonra |
+| 6 | 'BACKUP FORENSIC COVERAGE' tablosu (alt sistem / beklenen konum / bulundu / parse / güven / eksik / dış girdi) + her 'VERİ YOK' için neden sınıfı A–J | YAPILDI (tablo + istenecek veri + saha planı; neden sınıfı metinden türetiliyor) |
+| 7 | Müşteriden istenecek veri listesi (66) ve saha doğrulama planı (68) çıktıları | YAPILDI |
 | 8 | Yeni exe / derin paket CI kontrolü (kullanıcı) | kullanıcıda |
 
 Kaynak: `siemens_prompt_ozet.md` (scratchpad), kullanıcının verdiği iç AI promptu.

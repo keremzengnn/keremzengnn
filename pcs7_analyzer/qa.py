@@ -780,6 +780,59 @@ def qa_contra_station_counts(q):
                     + "; ".join(" · ".join(f"{k} {n}" for k, n in key) + f" ({w})" for key, w in sorted(seen.items())))
 
 
+_COV_HEAD = ("Alt sistem", "Beklenen konum", "Bulundu", "Okundu", "Eksik ve etkisi", "Dış girdi gerekir mi")
+_COV_YN = ("Evet", "Kısmen", "Hayır")
+
+
+def _cov_block(rows) -> list[list[str]]:
+    """Sayfadaki 'Alt sistem' başlıklı tablo satırları (başlıktan sonra ilk boş satıra kadar)."""
+    out, on = [], False
+    for r in rows:
+        cells = [str(c).strip() for c in r]
+        if not on:
+            on = tuple(cells[:6]) == _COV_HEAD
+            continue
+        if not any(cells):
+            break
+        out.append(cells)
+    return out
+
+
+def qa_coverage_table(q):
+    """Backup kapsamı tablosu veriyle tutarlı: sütun değerleri Evet / Kısmen / Hayır ile başlar; Okundu 'Evet' iken Bulundu 'Hayır'
+    olamaz; Bulundu / Okundu eksikse 'Eksik ve etkisi' dolu; Dış girdi 'Evet' ise Eksik dolu; rapor.xlsx ile envanter.xlsx aynı alt
+    sistem için aynı Bulundu değerini yazar; dahili neden harfi / güven etiketi sayfada yok."""
+    seen: dict[str, dict[str, list[str]]] = {}
+    books = [("rapor.xlsx", (q.xlsx or {}).get("Backup_Yeterlilik")), ("envanter.xlsx", (q.xlsx_other.get("envanter.xlsx") or {}).get("Backup kapsamı"))]
+    for name, rows in books:
+        if rows is None:
+            continue
+        block = _cov_block(rows)
+        if not block:
+            yield Issue(HATA, "COVERAGE_TABLE", "Backup kapsamı tablosu (Alt sistem başlıklı) bulunamadı", name)
+            continue
+        names = [r[0] for r in block]
+        if len(set(names)) != len(names):
+            yield Issue(HATA, "COVERAGE_TABLE", "Alt sistem satırı tekrarlanıyor", name)
+        for r in block:
+            r = r + [""] * (6 - len(r))
+            sub, _exp, found, read, miss, ext = r[:6]
+            seen.setdefault(sub, {})[name] = [found, read]
+            if not found.startswith(_COV_YN) or not read.startswith(_COV_YN):
+                yield Issue(HATA, "COVERAGE_TABLE", f"{sub}: Bulundu / Okundu 'Evet', 'Kısmen' veya 'Hayır' ile başlamalı", name)
+            if read.startswith("Evet") and found.startswith("Hayır"):
+                yield Issue(HATA, "COVERAGE_TABLE", f"{sub}: Okundu 'Evet' iken Bulundu 'Hayır'", name)
+            if (found.startswith(("Hayır", "Kısmen")) or read.startswith(("Hayır", "Kısmen"))) and miss in ("", "-"):
+                yield Issue(HATA, "COVERAGE_TABLE", f"{sub}: bulunamayan / okunamayan alt sistemin eksik ve etkisi boş", name)
+            if ext.startswith("Evet") and miss in ("", "-"):
+                yield Issue(HATA, "COVERAGE_TABLE", f"{sub}: dış girdi gerekiyor ama eksik yazılmamış", name)
+            if re.search(r"\b(HIGH|MEDIUM|LOW)\b|neden sınıfı|reason", " ".join(r), re.I):
+                yield Issue(HATA, "COVERAGE_TABLE", f"{sub}: dahili güven / neden etiketi kullanıcı sayfasında", name)
+    for sub, by in seen.items():
+        if len(by) == 2 and by["rapor.xlsx"][0].split(" · ")[0] != by["envanter.xlsx"][0].split(" · ")[0]:
+            yield Issue(HATA, "COVERAGE_TABLE", f"{sub}: Bulundu rapor.xlsx '{by['rapor.xlsx'][0]}' ↔ envanter.xlsx '{by['envanter.xlsx'][0]}'")
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
              qa_forbidden_words, qa_source_paths,
@@ -788,7 +841,7 @@ QA_CHECKS = [qa_unreadable,
              # çelişki kontrolleri
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
              qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
-             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total]
+             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total, qa_coverage_table]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

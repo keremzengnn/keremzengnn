@@ -2205,6 +2205,25 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
         inv.add_confirm(topic, action, where)
 
 
+def _coverage_sheets(inv: Inventory, analysis=None) -> None:
+    """'Backup kapsamı', 'İstenecek veri', 'Saha doğrulama' sayfaları. Analiz varsa onun olguları (rapor.xlsx ile aynı satırlar)."""
+    from .readiness import COVERAGE_COLUMNS, coverage_user_rows
+    o = analysis if analysis is not None else inv
+    inv.sheets.append(Sheet("Backup kapsamı", list(COVERAGE_COLUMNS), coverage_user_rows(o),
+                            note="Alt sistem bazında: beklenen konumda bulundu mu, okundu mu, eksik ne, dışarıdan veri gerekir mi.",
+                            widths=[26, 44, 36, 28, 80, 40], wrap_cols=[1, 2, 4, 5]))
+    reqs = confirm_mod.data_requests(o)
+    if reqs:
+        inv.sheets.append(Sheet(confirm_mod.SHEET_DATA_INV, list(confirm_mod.DATA_COLUMNS), [r.row() for r in reqs],
+                                note="Backup'ta olmayan ya da okunamayan veri: neden gerekli ve nereden alınır.",
+                                widths=[48, 62, 56, 12], wrap_cols=[0, 1, 2]))
+    site = confirm_mod.site_checks(o)
+    if site:
+        inv.sheets.append(Sheet(confirm_mod.SHEET_SITE_INV, list(confirm_mod.SITE_COLUMNS), [r.row() for r in site],
+                                note="Backup online durumu göstermez; bu kontroller sahada yapılır.",
+                                widths=[56, 36, 70, 12], wrap_cols=[0, 1, 2]))
+
+
 def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
     """analysis: aynı kaynaktan üretilmiş `analyze.Analysis` (varsa OS detayı ve PO tekrar okunmaz: tek kaynak)."""
     log = log or (lambda m: None)
@@ -2244,6 +2263,7 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
     stage("NetPro bağlantıları", _netpro, src, d, inv)
     stage("OS rol kanıtı", _os_role_evidence, inv)
     stage("Hardware", _hardware, inv)
+    stage("Backup kapsamı", _coverage_sheets, inv, analysis)
     log("Yapı tanısı...")
     inv.diagnostics = stage("Yapı tanısı", diagnostics, src, log) or ""
     _clean_warnings(inv)
@@ -2281,7 +2301,7 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
 # Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
 SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus", "Plant hierarchy", None, "OS projeleri", OS_DETAIL_SHEET, "WinCC bağlantıları", "Bağlantılar", "Arayüzler",
-               "Projeler", "Uyarılar",
+               "Projeler", "Backup kapsamı", confirm_mod.SHEET_DATA_INV, confirm_mod.SHEET_SITE_INV, "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 
 

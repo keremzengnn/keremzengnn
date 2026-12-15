@@ -33,7 +33,8 @@ from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
 SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "HW_Ozet", "Custom_Blocklar", "Instance_Sayilari", "Setup_Addon", "OS_WinCC",
-          "Baglantilar", "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular"]
+          "Baglantilar", "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular",
+          "Istenecek_Veri", "Saha_Dogrulama"]
 # DIAGNOSTICS arşivi varsa ayrıca "Diagnostics" sayfası eklenir.
 DIFF_CATEGORIES = ["Picture / script", "Connection", "Tag", "Tag adres", "Alarm", "Alarm metni", "Alarm class"]
 
@@ -450,10 +451,19 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     # ---------------- 9-11 Readiness ----------------
     from .readiness import findings_rows
     sty = {"Var": "green", "Kısmen": "yellow", "Yok": "yellow", "VERİ YOK": "red"}
-    rows = [["Kontrol", "Durum", "Kaynak", "Analize etkisi"]]
-    rows += [[Cell(r[0]), Cell(r[1], sty.get(r[1], "")), Cell(r[2]), Cell(r[3])] for r in coverage_rows(an)[0]]
+    from .readiness import COVERAGE_COLUMNS, coverage_table
+    rows = [list(COVERAGE_COLUMNS)]                  # 1. blok: alt sistem bazında backup kapsamı (düz Türkçe, etiket yok)
+    rows += [[Cell(c.subsystem, "bold"), Cell(c.expected, "wrap"), Cell(c.found, "wrap"), Cell(c.read, sty.get(c.status, "")),
+              Cell(c.missing, "wrap"), Cell(c.external, "wrap")] for c in coverage_table(an)]
+    hdr = {0}
+    legacy = coverage_rows(an)[0]
+    if legacy:                                       # 2. blok: kontrol bazında analize etkisi (mevcut tablo)
+        rows.append([])
+        hdr.add(len(rows))
+        rows.append(["Kontrol", "Durum", "Kaynak", "Analize etkisi"])
+        rows += [[Cell(r[0]), Cell(r[1], sty.get(r[1], "")), Cell(r[2]), Cell(r[3])] for r in legacy]
     _no_data(rows, "backup kapsamı değerlendirilemedi")
-    wb.add_sheet("Backup_Yeterlilik", rows, header_rows={0}, freeze=1, widths=[40, 12, 50, 80])
+    wb.add_sheet("Backup_Yeterlilik", rows, header_rows=hdr, freeze=1, widths=[34, 44, 36, 28, 80, 40])
     rows = [["Girdi", "Değer", "Kaynak"]]
     rows += [[Cell(r[0]), Cell(r[1], "red" if r[1] == "VERİ YOK" else ""), Cell(r[2])] for r in quote_rows(an)[0]]
     _no_data(rows, "teklif girdisi üretilemedi")
@@ -499,6 +509,12 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append(cells)
     _no_data(rows, "bulgu yok ve kontrol edilemeyen kontrol yok")
     wb.add_sheet("Bulgular", rows, header_rows={0}, filter_row=0, freeze=1, widths=[8, 28, 10, 10, 100, 60, 50])
+    rows = [list(confirm.DATA_COLUMNS)] + [[Cell(c, "wrap") for c in r.row()] for r in confirm.data_requests(an)]
+    _no_data(rows, "istenecek ek veri yok")
+    wb.add_sheet(confirm.SHEET_DATA, rows, header_rows={0}, filter_row=0, freeze=1, widths=[48, 62, 56, 12])
+    rows = [list(confirm.SITE_COLUMNS)] + [[Cell(c, "wrap") for c in r.row()] for r in confirm.site_checks(an)]
+    _no_data(rows, "saha kontrolü yok")
+    wb.add_sheet(confirm.SHEET_SITE, rows, header_rows={0}, filter_row=0, freeze=1, widths=[56, 36, 70, 12])
     from .report import COMM_HEADERS, TCON_HEADERS, comm_rows, tcon_rows
     crows, trows = comm_rows(an), tcon_rows(an)
     if crows or trows:

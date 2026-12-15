@@ -249,7 +249,8 @@ def test_every_qa_check_has_a_firing_fixture():
                "qa_duplicate_as", "qa_os_only_assurance", "qa_bare_mlfb", "qa_word_cell_cut", "qa_status_labels",   # test_qa_quality.py
                "qa_contra_as_count", "qa_contra_blocker", "qa_contra_fsystem", "qa_contra_confirm_count",
                "qa_contra_index_counts", "qa_contra_logic_matrix", "qa_contra_accessory", "qa_contra_clients",
-               "qa_contra_offer_opc", "qa_contra_offer_model", "qa_contra_station_counts", "qa_contra_as_total"}  # test_qa_contra.py
+               "qa_contra_offer_opc", "qa_contra_offer_model", "qa_contra_station_counts", "qa_contra_as_total",  # test_qa_contra.py
+               "qa_coverage_table"}  # test_coverage_table.py
     assert {c.__name__ for c in QA_CHECKS} == covered
 
 

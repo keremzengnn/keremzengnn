@@ -436,3 +436,150 @@ def group_by_owner(items) -> list[tuple[str, list[ConfirmItem]]]:
     for i in items:
         by.setdefault(i.owner if i.owner in OWNERS else owner_of(i), []).append(i)
     return [(o, by[o]) for o in OWNERS if o in by]
+
+
+# ---------------------------------------------------------------------------
+# Müşteriden istenecek veri + saha doğrulama planı (backup kapsamı tablosundan; yeni okuma yok)
+# ---------------------------------------------------------------------------
+# Teyit listesinden (`consolidate`) farkı: teyit listesi analizin belirsiz kaldığı noktaları, bu iki liste dışarıdan gelecek
+# veriyi (nereden alınacağıyla) ve sahada yapılacak kontrolleri verir. Kaynak: `readiness.coverage_table` + `cov_facts`.
+DATA_COLUMNS = ["Veri", "Neden gerekli", "Nereden alınır", "Sorumlu"]
+SITE_COLUMNS = ["Kontrol", "Nerede", "Neden", "Sorumlu"]
+DATA_HEADING = "Müşteriden istenecek veri"
+SITE_HEADING = "Saha doğrulama planı"
+SHEET_DATA = "Istenecek_Veri"
+SHEET_SITE = "Saha_Dogrulama"
+SHEET_DATA_INV = "İstenecek veri"
+SHEET_SITE_INV = "Saha doğrulama"
+
+
+@dataclass(frozen=True)
+class DataRequest:
+    key: str
+    item: str          # istenecek veri / dosya
+    why: str           # neden gerekli (düz Türkçe)
+    source: str        # nereden alınır
+    owner: str = OWNER_CUSTOMER
+
+    def row(self) -> list[str]:
+        return [self.item, self.why, self.source, self.owner]
+
+
+@dataclass(frozen=True)
+class SiteCheck:
+    key: str
+    item: str
+    where: str
+    why: str
+    owner: str = OWNER_TEAM
+
+    def row(self) -> list[str]:
+        return [self.item, self.where, self.why, self.owner]
+
+
+def data_requests(o) -> list[DataRequest]:
+    """Backup'ta olmayan / okunamayan ve dışarıdan alınması gereken veri (neden + nereden alınır). `o`: Analysis veya Inventory."""
+    from .readiness import VAR, cov_facts, coverage_table
+    f = cov_facts(o)
+    st = {r.key: r for r in coverage_table(o)}
+    out: list[DataRequest] = []
+
+    def need(key: str) -> bool:
+        r = st.get(key)
+        return r is not None and r.status != VAR
+
+    if need("project"):
+        out.append(DataRequest("project", "STEP 7 projesi / multiproject backup'ı", "Proje yapısı, AS listesi ve block analizi bu backup'tan yapılır",
+                               "SIMATIC Manager'da multiproject'i archive / retrieve edilebilir biçimde (zip) alın"))
+    if need("hw"):
+        out.append(DataRequest("hw", "HW Config export'u (.cfg), her station için",
+                               "CPU / modül MLFB ve firmware bilgisi Released Modules listesiyle eşleştirilir; F-I/O modülleri yalnız export'ta görünür",
+                               "HW Config > Station > Export (S7 F Configuration Pack kurulu PC'den)"))
+    if need("netpro"):
+        out.append(DataRequest("netpro", "NetPro bağlantı listesi ve PC station konfigürasyonu",
+                               "Bağlantı partner'ları, PC station uygulamaları ve OS rolleri buradan okunur",
+                               "SIMATIC Manager'da multiproject'i retrieve edip NetPro'dan export; S7Netze klasörü eksiksiz alınmalı"))
+    if need("blocks"):
+        out.append(DataRequest("blocks", "Block klasörleri (ombstx/offline altında SUBBLK.DBF ve SUBBLK.DBT)",
+                               "Block / library sürümü ve instance sayısı analizi yapılır",
+                               "STEP 7 projesinin tam backup'ı (ombstx klasörü dahil)"))
+    if need("symbol"):
+        out.append(DataRequest("symbol", "Symbol table export'u (.asc / .sdf)",
+                               "Block klasörü ↔ AS eşlemesi ve header'sız block isimleri doğrulanır", "Symbol Editor'den export"))
+    if need("os"):
+        out.append(DataRequest("os", "OS projeleri (wincproj klasörleri: server, standby, client, ES)",
+                               "Picture, script, OPC ve OS karşılaştırması yapılır", "Her OS PC'sinden wincproj klasörü kopyası"))
+    if need("mdf") and f["os_n"] and not f["wincc_exports"]:
+        out.append(DataRequest("mdf", "WinCC Configuration Studio export'u (tag / alarm / connection)",
+                               "Tag, alarm ve connection sayıları ile 3. parti OPC tespiti için; .mdf doğrudan okunamıyorsa tek yol",
+                               "WinCC Configuration Studio > Tag Management / Alarm Logging > Export (her OS projesi için)"))
+    if need("ph"):
+        why = ("Desteklenen güncelleme yolu PH sürümüne bağlı; PH, OS server'lardan önce yükseltilir"
+               if f["ph_pcs"] else "PH / Information Server varsa sürüm ve OS yükseltme yolu etkilenir")
+        out.append(DataRequest("ph", "Process Historian / Information Server sürümü ve update seviyesi (yoksa 'yok' bilgisi)", why,
+                               "PH PC'sindeki SIMATIC Installed Software listesi veya müşteri bilgisi"))
+    if not f["sw"]:
+        out.append(DataRequest("sw", "Installed Software export'u (ES, OS server / client, PH PC'leri)",
+                               "Kurulu PCS 7 / STEP 7 / WinCC / library sürümleri backup'tan okunamaz; yükseltme yolu ve teklif kalemleri buna bağlı",
+                               "Her PC'de SIMATIC Installed Software Information > Export"))
+    if not f["alm"]:
+        out.append(DataRequest("alm", "ALM 'License keys' export'u", "Mevcut lisanslar upgrade paketi adetlerini belirler",
+                               "Automation License Manager > Export (her lisans PC'si)"))
+    if not (f["po"] or f["has_manual_lic"]):
+        out.append(DataRequest("po", "PCS 7 License Information (AS RT PO, OS PO, archive tag)",
+                               "PO paketi ve archive tag lisansı ihtiyacı hesaplanır", "ES'te PCS 7 License Information; OS'te lisans ekranı"))
+    out.append(DataRequest("compat", "Compatibility Tool çıktısı (tesis PC'leri)",
+                           "3. parti / add-on yazılımların hedef sürümle uyumu başka yoldan görülemez",
+                           "Siemens Compatibility Tool, her ES / OS / PH PC'sinde çalıştırılır"))
+    if f["as_n"] or f["folders_full"]:
+        out.append(DataRequest("cpu", "CPU parametreleri (local data boyutu, saat modu, OB1 PIP, OB85)",
+                               "Update sonrası CPU properties kontrolü; download'da local data yetersizliği öngörülemez",
+                               "HW Config > CPU properties (offline proje veya export)"))
+        out.append(DataRequest("batch_rc", "BATCH / Route Control kullanımı (var / yok, sürüm)",
+                               "Bu ürünlerin proje dosyaları ayrı backup'tadır; kullanım upgrade yolunu ve lisansı etkiler",
+                               "Müşteri bilgisi; varsa ayrı BATCH / Route Control backup'ı"))
+    if f["f_system"]:
+        out.append(DataRequest("fsys", "F-System bilgileri (F program şifresi, F-monitoring time, S7 F Systems / Safety Matrix sürümü)",
+                               "Update Block Types / compile'da F program şifresi sorulur; F-monitoring time switchover süresinden uzun olmalı",
+                               "Müşteri / safety sorumlusu; HW Config F parametreleri"))
+    return out
+
+
+def site_checks(o) -> list[SiteCheck]:
+    """Sahada (online) yapılacak kontroller: sabit liste + analizden koşullu maddeler. Sorumlu: Ekip (erişim Müşteri)."""
+    from .readiness import cov_facts
+    f = cov_facts(o)
+    out: list[SiteCheck] = []
+    if not f["sw"]:
+        out.append(SiteCheck("sw", "Kurulu yazılım sürümleri (STEP 7, CFC, SFC, Basis / APL, PDM, F Systems)", "ES ve OS PC'leri",
+                             "Installed Software export'u gelmediyse sürümler yerinde okunur (SIMATIC Version View)"))
+    out += [
+        SiteCheck("win_sql", "Windows ve SQL Server sürümü / service pack", "ES, OS server, PH PC'leri",
+                  "Hedef sürümde desteklenen OS / SQL kombinasyonu ve sıfırdan kurulum gerekip gerekmediği buna bağlı"),
+        SiteCheck("virt", "Sanallaştırma (sanal makine / fiziksel PC)", "ES, OS server, client PC'leri",
+                  "Sanal ortamda lisans ve kurulum koşulları farklıdır"),
+        SiteCheck("nic", "Ağ adaptörü power saving ayarları", "OS server ve ES PC'leri",
+                  "Yükseltme sonrası haberleşme kopmalarını önlemek için kapalı olmalı"),
+    ]
+    if f["as_n"] or f["folders_full"]:
+        out.append(SiteCheck("online_as", "Online AS ↔ ES karşılaştırması (son compile / download zamanı)", "Her AS (online) ve ES",
+                             "Backup online CPU'yu göstermez: AS'teki program ES projesiyle aynı mı sahada görülür"))
+        out.append(SiteCheck("cpu", "CPU local data, saat modu, OB1 PIP ve OB85 ayarları", "HW Config CPU properties (online / offline)",
+                             "Update sonrası bu ayarlar kontrol edilir; download'da local data yetersizliği sahada görülür"))
+    if f["os_n"]:
+        out.append(SiteCheck("os_run", "OS server'da çalışan proje ↔ ES projesi", "OS server PC'leri",
+                             "Online yapılan değişiklik ES'e alınmamış olabilir; backup çalışan projeyi göstermeyebilir"))
+        out.append(SiteCheck("lifebeat", "Lifebeat Monitoring / OPC DA Server", "OS server ve client PC'leri",
+                             "OS rolü başına beklenen lifebeat / OPC DA yapılandırması backup'ta okunmaz"))
+    out.append(SiteCheck("time", "Time synchronization (time master, NetPro time-of-day modu, WinCC Time Sync)", "ES / OS CP'leri, NetPro",
+                         "V5 uyumlu mod kullanımı ve saat kaynağı backup'tan okunmaz"))
+    if f["ph_pcs"]:
+        out.append(SiteCheck("ph", "Process Historian / Information Server sürümü ve update seviyesi", "PH PC'leri",
+                             "PH sürümü backup'ta yok; OS server'lardan önce yükseltilir"))
+    out.append(SiteCheck("third", "3. parti yazılımlar (Compatibility Tool sonucu)", "Tüm ES / OS / PH PC'leri",
+                         "Hedef sürümle uyumsuz 3. parti yazılım yükseltmeyi durdurabilir"))
+    if f["f_system"]:
+        out.append(SiteCheck("fsys", "F-System: F program şifresi ve F-monitoring time", "F-CPU'lar, safety sorumlusu",
+                             "Update Block Types / compile sırasında şifre sorulur; switchover süresi F-monitoring time'dan kısa olmalı",
+                             OWNER_CUSTOMER))
+    return out
