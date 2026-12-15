@@ -1759,10 +1759,12 @@ def author_version_confirmed(author: str) -> str:
 def _versions(an: Analysis) -> None:
     """Versiyon kaynakları: WinCC build (en güvenilir), APL author çoğunluğu, STEP 7 USED_S7_VERSIONS."""
     cands: list[tuple[str, str, bool]] = []      # (aile, kaynak türü, doğrulanmış)
+    have_cfg = False
     for st in an.stations:
         tok = re.match(r"(\d+)\.(\d+)\.(\d+)", st.used_s7_versions or "")
         if not tok:
             continue
+        have_cfg = have_cfg or st.kind == "cfg"
         key = ".".join(tok.groups())
         sp = f" SP{tok.group(3)}" if tok.group(3) != "0" else ""
         fam = STEP7_TO_PCS7.get(key)
@@ -1772,6 +1774,28 @@ def _versions(an: Analysis) -> None:
                                        Confidence.HIGH.value if st.kind == "cfg" else Confidence.LOW.value))
         if fam:
             cands.append((fam, "STEP 7", False))
+    # .cfg (USED_S7_VERSIONS) yoksa / okunamadıysa: station kaydındaki STEP 7 sürümü (s7hstatx/HATTRME1 memo 111853,
+    # dahili düşük güven). Aynı basamakta aday, ama tek başına / yalnız bununla "iki kaynak" yüksek güven vermez.
+    s7_fallback_only = False
+    try:
+        from .blockmap import step7_fallback_versions
+        fb_vers = step7_fallback_versions(an.blockmap, have_cfg)
+    except Exception as e:                        # sürüm tespiti bu kaynak yüzünden çökmez
+        fb_vers = []
+        an.warnings.append(f"STEP 7 sürümü (station kaydından) okunamadı: {e}")
+    if fb_vers:
+        src_files = sorted({i.source for i in an.blockmap.station_step7.values() if i.versions})
+        fb_src = src_files[0] if len(src_files) == 1 else f"{src_files[0]} (+{len(src_files) - 1} dosya)"
+        s7_fallback_only = not any(c[1] == "STEP 7" for c in cands)
+        for key in fb_vers:
+            a, b, c = key.split(".")
+            sp = f" SP{c}" if c != "0" else ""
+            fam = STEP7_TO_PCS7.get(key)
+            an.versions.append(VersionInfo("STEP 7 sürümü (station kaydından)", f"V{a}.{b}{sp}"
+                                           + (f" -> PCS 7 {fam} ailesi ile uyumlu" if fam else ""),
+                                           fb_src, Confidence.LOW.value))
+            if fam:
+                cands.append((fam, "STEP 7", False))
     seen = set()
     for op in an.os_projects:
         b = op.info.wincc_build
@@ -1850,7 +1874,8 @@ def _versions(an: Analysis) -> None:
                              + f" -> '{an.pcs7_family}' esas alındı (WinCC Update Collection ile ya da ayrı yükseltilmiş "
                                "olabilir); kurulu PCS 7 sürümünü Installed Software / License Information'dan al")
     # yüksek güven: en az iki farklı kaynak türü aynı aileyi gösteriyor (tek kaynak = teyit)
-    an.pcs7_family_confidence = (Confidence.HIGH.value if len(fams) == 1 and len({k for _f, k, _ in cands}) > 1
+    kinds = {k for _f, k, _ in cands if not (k == "STEP 7" and s7_fallback_only)}    # station kaydı tek başına teyit sayılmaz
+    an.pcs7_family_confidence = (Confidence.HIGH.value if len(fams) == 1 and len(kinds) > 1
                                  else Confidence.LOW.value)
     if sw_fam:
         # Installed Software export'u KESİN kaynak: diğer kaynaklarla çelişirse açık konu, sürüm export'tan

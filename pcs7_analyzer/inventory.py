@@ -1502,6 +1502,15 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     lib_fam = {lib: (c if _top_confirmed(lib_all[lib], c) else Counter()) for lib, c in lib_fam.items()}
     lib_pick = next(((lib, c.most_common(1)[0][0]) for lib, c in lib_fam.items() if c), None)
     s7_fams = [re.search(r"PCS 7 (V[\d.]+) ailesi", k).group(1) for k in s7 if "ailesi" in k]
+    s7_station_rec = False
+    if not s7:
+        # .cfg export yok / okunamadı: station kaydındaki STEP 7 sürümü (analyze._versions ile aynı kaynak, STEP 7 basamağı)
+        try:
+            from .blockmap import step7_fallback_versions
+            s7_fams = [f for f in (STEP7_TO_PCS7.get(k) for k in step7_fallback_versions(inv.blockmap, False)) if f]
+        except Exception as e:
+            inv.warnings.append(f"STEP 7 sürümü (station kaydından) okunamadı: {e}")
+        s7_station_rec = bool(s7_fams)
     wincc_fams = {f for f, _ in fams} | {f for b in builds for f in [wincc_family(b)[1]] if f and not b.endswith(".00.00")}
     if lib_pick and lib_pick[1].startswith("V10") and any(not f.startswith("V10") for f in wincc_fams | set(s7_fams)):
         # analyze._versions ile aynı: V10 library block'ları eski projeye kopyalanmış olabilir, sürümü WinCC / STEP 7 belirler
@@ -1518,7 +1527,8 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
                             "sürümünü ES'te (SIMATIC Manager > Help > About / Installed Software) teyit edin", wincc_src or "-")
         rows.append(["Yazılım", "PCS 7", val])
     elif s7_fams:
-        rows.append(["Yazılım", "PCS 7", s7_fams[0] + " (STEP 7 sürümünden)"])
+        rows.append(["Yazılım", "PCS 7", s7_fams[0] + (" (STEP 7 sürümünden, station kaydından)" if s7_station_rec
+                                                        else " (STEP 7 sürümünden)")])
     elif fams:
         val = fams[0][0]
         if len({f for f, _ in fams}) > 1:

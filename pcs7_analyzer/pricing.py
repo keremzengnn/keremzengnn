@@ -616,6 +616,9 @@ def _target_full_rows(an, ist, st, confirm: list, inotes: list, lic_fids: list[s
     rows: list[Product] = []
     inotes.append(("Hedef konfigürasyon", "mevcut (backup) → hedef (ister): " + plan_text(plan)
                    + ". Upgrade paketi mevcut adet kadar (azalan istasyon için paket yok); artan istasyon tam lisans."))
+    from .isterler import OS_KEYS, backup_has_no_os
+    if backup_has_no_os(an) and any(k in OS_KEYS for k, _l, _c, _t in plan):
+        inotes.append(("Hedef konfigürasyon (OS)", "backup'ta OS projesi yok; hedef adetler yeni kurulum (mevcut OS adedi 0 kabul edildi)"))
     catalog = {"es": _es_key(ist), "os_server": "os_server", "os_single": "os_single", "os_client": "os_client"}
     for key, label, cur, t in plan:
         if cur is None:

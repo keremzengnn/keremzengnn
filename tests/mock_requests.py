@@ -68,7 +68,7 @@ def requests_for(spec: mc.Spec) -> list[Req]:
     # Rolü addan çıkmayan OS (M11 unknown_name): client adedi manuel (tool qty None) -> adetli beklenti yazılmaz (serbest).
     if spec.os.unknown_name:
         rule = ""
-    # OS projesi hiç yok (M16): roller belli değil, hedef farkı hesaplanamaz (tool satırı yazmaz) -> hedef için serbest.
+    # OS projesi hiç yok (M16): mevcut OS adedi 0 kabul edilir, hedef adetlerin tamamı yeni kurulum (tam lisans); teyit 'OS yapısı'.
     no_os = not (spec.os.servers or spec.os.singles or spec.os.clients) and not no_offer
     out = [
         Req(f"{n}/bos_form", n, "bos", {}, same_as_blank=True,
@@ -83,8 +83,9 @@ def requests_for(spec: mc.Spec) -> list[Req]:
     plan = {k: v for k, v in ((k, tgt.get(f)) for k, f in
                               (("es", "hedef_es_adet"), ("os_server", "hedef_os_server_adet"),
                                ("os_single", "hedef_os_single_adet"), ("os_client", "hedef_os_client_adet"))) if v is not None}
-    out.append(Req(f"{n}/hedef_degisim", n, "hedef", tgt, offer="" if no_os else rule,
-                   plan={} if (no_offer or no_os or spec.os.unknown_name) else plan,
+    out.append(Req(f"{n}/hedef_degisim", n, "hedef", tgt, offer=rule,
+                   teyit_has=("OS yapısı",) if no_os else (),
+                   plan={} if (no_offer or spec.os.unknown_name) else plan,
                    note=f"(c) hedef konfigürasyon: {desc}"))
     out.append(Req(f"{n}/hedef_ph_ekleme", n, "hedef", {"ph_is": True}, offer=rule,
                    note="(c) PH / IS ekleme (hedef adet yok, mimari değişmiyor); backup'ta PH varsa ek satır yok"))

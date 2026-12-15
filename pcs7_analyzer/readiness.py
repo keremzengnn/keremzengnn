@@ -83,6 +83,46 @@ def pc_station_evidence(netpro) -> dict[str, list[str]]:
     return out
 
 
+ROLE_UNSURE_MARK = "rol proje adından belirlenemedi"      # analyze._analyze_os: rolü addan çıkmayan OS projesi notu
+
+
+def apply_role_evidence(an) -> list[str]:
+    """Rolü proje adından çıkmayan OS projelerine (role_note 'rol proje adından belirlenemedi', dosyadan da okunmamış)
+    NetPro PC station kanıtıyla rol atar. Bir OS projesi server (single dahil), client ya da ES'tir; 'belirsiz' son durum değil.
+    Kanıt: ES dışı WinCC Appl. PC'leri = server / single, client PC'leri = client. Bilinen rollü projeler PC'lerden düşülür;
+    artan PC yalnız TEK tarafta (server ya da client) varsa o rol atanır (server: artan PC sayısı belirsiz proje sayısını
+    karşılamalı). Her iki tarafta ya da hiçbirinde artan yok -> kanıt tekil değil, rol belirsiz kalır (adetsiz satır + teyit).
+    Atanan proje `role_evidence` + kısa teyit notu taşır (rapor 'OS rolleri' teyit maddesi). İdempotent. Atananların adları döner."""
+    oss = [o for o in (getattr(an, "os_projects", None) or []) if o.role not in ("library", "reference")]
+    es_any = any(o.in_es for o in oss)
+    pool = [o for o in oss if o.in_es or not es_any]
+    unsure = [o for o in pool if ROLE_UNSURE_MARK in (o.role_note or "") and not getattr(o, "role_source", "")
+              and not getattr(o, "role_evidence", "")]
+    if not unsure:
+        return []
+    ev = pc_station_evidence(getattr(an, "netpro", None))
+    server_pcs = len(ev["os"]) + len(ev["standby"])
+    client_pcs = len(ev["client"])
+    if not (server_pcs or client_pcs):
+        return []
+    known = [o for o in pool if o not in unsure]
+    srv_known = sum(1 for o in known if o.role in ("server", "standby"))
+    cli_known = sum(1 for o in known if o.role == "client")
+    srv_def, cli_def = server_pcs - srv_known, client_pcs - cli_known
+    if (srv_def > 0) == (cli_def > 0):                  # ikisi de artan ya da ikisi de yok: kanıt tekil değil
+        return []
+    if srv_def > 0:
+        if srv_def < len(unsure):                       # server PC'leri belirsiz projeleri karşılamıyor
+            return []
+        role, pcs = "server", ev["os"] + ev["standby"]
+    else:
+        role, pcs = "client", ev["client"]
+    note = f"rol NetPro PC station kaydından atandı ({role}: " + ", ".join(pcs[:4]) + (", …" if len(pcs) > 4 else "") + ")"
+    for o in unsure:
+        o.role, o.role_note, o.role_evidence = role, note, note
+    return sorted(o.info.name for o in unsure)
+
+
 def station_counts_text(c: dict) -> str:
     """Tek satır istasyon sayıları ('ES 1 · Server 2 (redundant) · Standby 1 · Client 5 · Process Historian 1');
     sıfır / bilinmeyen kalem yazılmaz. Rapor (Mevcut mimari) ve envanter (Mevcut durum) aynı biçimi kullanır."""

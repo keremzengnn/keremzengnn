@@ -417,15 +417,27 @@ def merge_manual(form_manual, other):
 # ---------------------------------------------------------------------------
 # Hedef konfigürasyon (mevcut -> hedef)
 # ---------------------------------------------------------------------------
+OS_KEYS = ("os_server", "os_single", "os_client")
+
+
+def backup_has_no_os(an) -> bool:
+    """Backup'ta (library / referans hariç) OS projesi hiç yok (yalnız AS / ES backup'ı)."""
+    return not [o for o in (getattr(an, "os_projects", None) or []) if o.role not in ("library", "reference")]
+
+
 def existing_counts(an) -> dict[str, int | None]:
-    """Mevcut (backup + manuel giriş) istasyon sayıları; bilinmeyen = None."""
+    """Mevcut (backup + manuel giriş) istasyon sayıları; bilinmeyen = None. Backup'ta OS projesi hiç yoksa OS adetleri 0 kabul edilir
+    (hedef adetlerin tamamı yeni kurulum; `diff_items` 'OS yapısı' teyidi ve Dayanak notu yazılır); manuel girilen mevcut lisans önceliklidir."""
     from . import licenses
     base = licenses.counts_from_analysis(an).counts
     ex = licenses.effective_existing(an.manual)
+    no_os = backup_has_no_os(an)
     out = {}
     for k in TARGET_KEYS:
         e = ex.get(k)
         out[k] = e.qty if e is not None and e.qty is not None else base.get(k)
+        if out[k] is None and no_os and k in OS_KEYS:
+            out[k] = 0
     return out
 
 
@@ -508,6 +520,9 @@ def diff_items(an, ist: Isterler | None) -> list[tuple[str, str]]:
         plan = target_plan(an, ist)
         if not plan:
             add("Hedef konfigürasyon", "OS mimarisi 'değişecek' seçilmiş ama hedef adet girilmemiş: hedef adetleri iste.")
+        if backup_has_no_os(an) and any(k in OS_KEYS for k, _l, _c, _t in plan):
+            add("OS yapısı", "OS yapısı müşteri isterinden alındı, backup'ta OS projesi yok: mevcut OS adedi 0 kabul edildi, hedef adetlerin "
+                             "tamamı yeni kurulum (tam lisans) olarak yazıldı; OS mimarisini ve adetleri müşteriyle doğrula.")
         unk = [lab for _k, lab, cur, _t in plan if cur is None]
         if unk:
             add("Hedef konfigürasyon", f"Mevcut adet bilinmiyor ({', '.join(unk)}): lisans farkı hesaplanamadı; mevcut lisansları forma gir.")

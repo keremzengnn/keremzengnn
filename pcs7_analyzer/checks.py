@@ -580,9 +580,12 @@ def comm_as_as(c, an):
         nrs = {x.number: f"FB{x.number} {x.name}" for x in b.custom_blocks if pat.search(x.name)}
         comm71 = sorted(n for n in (k.upper() for k in b.fb_by_name) if n in ("SEND_R", "REC_R"))
         extra = []
-        if comm71:                         # yalnız block klasöründe gerçekten varsa (V7.1 library'si olması yetmez)
-            extra.append("COMM71 " + "/".join(reversed(comm71)))
         up = {k.upper(): v for k, v in b.fb_by_name.items()}
+        if comm71:                         # yalnız block klasöründe gerçekten varsa (V7.1 library'si olması yetmez)
+            # 'COMM71' etiketi yalnız author'ı gerçekten COMM71 olan block için; Basis library'li SEND_R / REC_R 'SEND_R/REC_R'
+            lib = getattr(b, "fb_library", None) or {}
+            real71 = any(str((lib.get(up[n]) or ("", "", ""))[2]).upper() == "COMM71" for n in comm71)
+            extra.append(("COMM71 " if real71 else "") + "/".join(reversed(comm71)))
         comm71_nrs = {up[n] for n in comm71}
         hits = list(nrs.values()) + extra
         if not hits:
@@ -1889,6 +1892,11 @@ def get_check(check_id: str) -> Check:
 
 
 def run_checks(an) -> None:
+    try:
+        from .readiness import apply_role_evidence
+        apply_role_evidence(an)        # rolü addan çıkmayan OS projeleri: NetPro PC station kanıtıyla rol (kanıt yoksa değişmez)
+    except Exception as e:  # noqa: BLE001 - rol kanıtı hatası kontrolleri durdurmaz
+        an.not_checked.append(("OS_ROLE_EVIDENCE", f"hata: {e}"))
     for c in CHECKS:
         if c.func is None:
             an.not_checked.append((c.id, "henüz implement edilmedi"))

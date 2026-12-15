@@ -417,8 +417,10 @@ def counts_from_analysis(an) -> LicenseInputs:
     elif an.as_folders or getattr(getattr(an, "discovery", None), "projects", None) or any(o.in_es for o in an.os_projects):
         counts["es"] = 1          # ES'te çalışılan STEP 7 / OS projesi var (OS projesi adında ES / ENG yok): Engineering Station = 1
         notes.append("ES: 1 (backup'ın alındığı Engineering Station; ES OS projesi adında ES / ENG yok).")
-    unsure_srv = sorted(o.info.name for o in pool if o.role_note and lic_role(o) == "server")
-    unsure_cli = sorted(o.info.name for o in pool if o.role_note and lic_role(o) == "client")
+    unsure_srv = sorted(o.info.name for o in pool if o.role_note and lic_role(o) == "server"
+                        and not getattr(o, "role_evidence", ""))      # NetPro PC station kanıtıyla atanan rol belirsiz değil
+    unsure_cli = sorted(o.info.name for o in pool if o.role_note and lic_role(o) == "client"
+                        and not getattr(o, "role_evidence", ""))
     if unsure_srv:
         notes.append("OS Server sayısı boş: rol kesinleşmedi (" + ", ".join(unsure_srv[:6]) + "); adet manuel girilmeli.")
     else:      # server / standby rolü bilinen projeler: adet yazılır (redundant: server + standby = 2 paket)
