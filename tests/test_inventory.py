@@ -92,11 +92,11 @@ def test_symbols_full_list_from_backup(inv_out):
     """SYMLIST.DBF backup içinden: block sembolleri + I/O sembolleri, doğru block klasörüne eşlenmiş."""
     inv, _ = inv_out
     sym = next(s for s in inv.symbol_sheets if s.name == "Semboller")      # semboller.xlsx (envanterde değil)
-    rows = [r for r in sym.rows if r[0] == "DEMO_MP/AS01/YDBs/1/SYMLIST.DBF"]
-    ops = {r[3]: r for r in rows}
-    assert ops["Intlk16"][4] == "FB 1827"
-    assert ops["Motor_Run"][4] == "I 0.0" and ops["Motor_Run"][5] == "BOOL"
-    assert ops["Intlk16"][2].startswith("DEMO_MP/AS01/ombstx/offline/00000001")
+    assert sym.headers == ["Proje", "Sembol", "Operand", "Veri tipi", "Yorum"]    # Kaynak / eşlenen block klasörü sütunu yok
+    rows = [r for r in sym.rows if r[0] == "AS01"]
+    ops = {r[1]: r for r in rows}
+    assert ops["Intlk16"][2] == "FB 1827"
+    assert ops["Motor_Run"][2] == "I 0.0" and ops["Motor_Run"][3] == "BOOL"
 
 
 def test_hw_from_backup_and_export(inv_out):

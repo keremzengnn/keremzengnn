@@ -584,13 +584,6 @@ def _confirm_author_versions(inv: Inventory, unv: set) -> None:
                         "özellikleri) kontrol edin", "Block klasörleri")
 
 
-def _size_cell(bf) -> str:
-    """'kod 1,9 MB · veri 0,7 MB' (offline block klasörü; 1 MB = 1e6 bayt). Boyut okunamadıysa '-'."""
-    from .fmt import fmt_mb
-    code, data = int(getattr(bf, "code_bytes", 0) or 0), int(getattr(bf, "data_bytes", 0) or 0)
-    return f"kod {fmt_mb(code)} · veri {fmt_mb(data)}" if code or data else "-"
-
-
 def _chart_cell(bf) -> str:
     """'CFC 882 runtime group · 4438 instance · SFC 66 (SFC type 0)'; ES_MAP kaydı yoksa ''."""
     c = subblk.chart_counters(bf)
@@ -767,7 +760,7 @@ def _count_cell(counts: dict) -> str:
 
 def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, set[int]]:
     """Kompakt block envanteri: dolu klasör başına bir satır + sadece dikkat edilecek block'lar tek tek (standart library'ler sayı)."""
-    folders = Sheet("Block klasörleri", ["Proje", "AS / S7 program", "Block sayısı", "Program boyutu", "Library'ler",
+    folders = Sheet("Block klasörleri", ["Proje", "AS / S7 program", "Block sayısı", "Library'ler",
                                          "Dikkat edilecek block"])
     folder_paths: list[str] = []
     chart_cells: list[str] = []                      # folders.rows ile paralel; hiç ES_MAP kaydı yoksa sütun eklenmez
@@ -806,7 +799,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             bf = parse_subblk(src.materialize(info.dbf), progress=lambda n, t: log(f"  {n}/{t}"))
         except Exception as e:  # noqa: BLE001
             inv.warnings.append(f"{info.path}: okunamadı ({e})")
-            folders.rows.append([proj, as_lab, "", "", f"HATA: {e}", ""])
+            folders.rows.append([proj, as_lab, "", f"HATA: {e}", ""])
             chart_cells.append("")
             folder_paths.append(info.path)
             continue
@@ -824,7 +817,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             all_cats.update(cats)
             unknown_auth |= unk
         inv.special_spans.append((info.project, info.path, len(special.rows), len(special.rows) + len(rows)))
-        folders.rows.append([proj, as_lab, _count_cell(bf.counts), _size_cell(bf), _library_cell(bf, unv_authors),
+        folders.rows.append([proj, as_lab, _count_cell(bf.counts), _library_cell(bf, unv_authors),
                              _attention_cell(cats)])
         chart_cells.append(_chart_cell(bf))
         for n in subblk.chart_counters(bf).get("notes", ()):
@@ -921,10 +914,10 @@ def _programs(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
 
 
 def _symbols(src: Source, d: DiscoveryResult, inv: Inventory, fb_sets: dict[str, set[int]]) -> None:
-    sh = Sheet("Semboller", ["Kaynak", "Proje", "Eşlenen block klasörü", "Sembol", "Operand", "Veri tipi", "Yorum"],
-               note="YDBs/SYMLIST.DBF (backup içi) ve .asc export'ları; block klasörü eşlemesi FB seti benzerliğiyle")
+    sh = Sheet("Semboller", ["Proje", "Sembol", "Operand", "Veri tipi", "Yorum"],
+               note="YDBs/SYMLIST.DBF (backup içi) ve .asc export'ları")
     pdirs = _proj_dirs(d)
-    chk = Sheet("Sembol kontrolleri", ["Kaynak", "Proje", "Kontrol", "Değer", "Detay", "Güven"],
+    chk = Sheet("Sembol kontrolleri", ["Proje", "Kontrol", "Değer", "Detay", "Güven"],
                 note="Çift operand / çift sembol adı / alan bazında adres aralığı. Bit-word çakışması (M10.0 - MW10) "
                      "kontrol edilmez.")
     for rel in d.symbol_tables + d.symbol_exports:
@@ -937,33 +930,19 @@ def _symbols(src: Source, d: DiscoveryResult, inv: Inventory, fb_sets: dict[str,
         except Exception as e:  # noqa: BLE001
             inv.warnings.append(f"Symbol table okunamadı: {rel} ({e})")
             continue
-        sfb = set()
-        for r in rows:
-            m = re.match(r"(FB|SFB)\s*(\d+)$", r["operand"])
-            if m and m.group(1) == "FB":
-                sfb.add(int(m.group(2)))
-        best, score = "", 0.0
-        sym_proj = owner_project(rel.rsplit("/", 1)[0], pdirs)
-        same = {pth: f for pth, f in fb_sets.items() if sym_proj != "-" and pth.startswith(sym_proj + "/")}
-        for path, fbs in (same or fb_sets).items():
-            if sfb and fbs:
-                j = len(sfb & fbs) / len(sfb | fbs)
-                if j > score:
-                    best, score = path, j
-        match = f"{best} (%{score * 100:.0f})" if score >= 0.5 else ""
         proj = Path(owner_project(rel.rsplit("/", 1)[0], pdirs)).name
         for r in rows:
-            sh.rows.append([rel, proj, match, r["symbol"], r["operand"], r["datatype"], r["comment"]])
+            sh.rows.append([proj, r["symbol"], r["operand"], r["datatype"], r["comment"]])
         st = symbol_stats(rows)
-        chk.rows.append([rel, proj, "toplam sembol", st["total"], "", ""])
+        chk.rows.append([proj, "toplam sembol", st["total"], "", ""])
         for area, (n, lo, hi) in st["areas"].items():
-            chk.rows.append([rel, proj, "adres aralığı", f"{area}: {n}", f"{lo} … {hi}", ""])
+            chk.rows.append([proj, "adres aralığı", f"{area}: {n}", f"{lo} … {hi}", ""])
         for op, syms in st["dup_operand"].items():
-            chk.rows.append([rel, proj, "aynı operanda birden fazla sembol", op, ", ".join(syms[:5]), "KANIT"])
+            chk.rows.append([proj, "aynı operanda birden fazla sembol", op, ", ".join(syms[:5]), "KANIT"])
         for sym, n in st["dup_symbol"].items():
-            chk.rows.append([rel, proj, "aynı sembol adı birden fazla satırda", sym, f"{n} satır", "KANIT"])
+            chk.rows.append([proj, "aynı sembol adı birden fazla satırda", sym, f"{n} satır", "KANIT"])
         if st["unparsed"]:
-            chk.rows.append([rel, proj, "tanınmayan operand", st["unparsed"], "", "-"])
+            chk.rows.append([proj, "tanınmayan operand", st["unparsed"], "", "-"])
     inv.symbol_sheets = [s for s in (sh, chk) if s.rows]     # semboller.xlsx (envanter sayfası değil)
 
 
@@ -1626,7 +1605,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         syms = next((s for s in inv.symbol_sheets if s.name == "Semboller"), None)
         chk = next((s for s in inv.symbol_sheets if s.name == "Sembol kontrolleri"), None)
         n_tab = len({r[0] for r in syms.rows}) if syms else 0
-        n_find = sum(1 for r in (chk.rows if chk else []) if r[5] == "KANIT" or r[2] == "tanınmayan operand")
+        n_find = sum(1 for r in (chk.rows if chk else []) if r[4] == "KANIT" or r[1] == "tanınmayan operand")
         rows.append(["Symbol table", f"{n_tab} tablo", f"{len(syms.rows) if syms else 0} sembol, {n_find} kontrol bulgusu "
                      "-> semboller.xlsx"])
     for n in dup_notes:
