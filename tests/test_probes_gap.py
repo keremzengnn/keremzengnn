@@ -79,4 +79,4 @@ def test_ph_probe(tmp_path):
     assert "AMObjs/AMDBase.db: 1 dosya" in text and "AMDBase.dbn: yok" in text
     assert "etiket sayısı 3, farklı etiket adı sayısı 2" in text
     assert "XDBs/*: 1 dosya" in text and "S7PPLOMX/layout: 1 dosya" in text
-    assert "GIZLI" not in text and "MusteriTesisi" not in text and "Root" not in text
+    assert "GIZLI" not in text and "MusteriTesisi" not in text and "Root×1" in text  # etiket adı şemadır, yazılır (2026-12-15)

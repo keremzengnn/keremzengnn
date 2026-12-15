@@ -1205,6 +1205,119 @@ def _chart_probe(src) -> list[str]:
         pats = ", ".join(f"{k}={a[k]}" for k, _ in _GEN_PATTERNS)
         out.append(f"  - {name}: {a['files']} dosya, {a['bytes']} bayt, {a['lines']} satır; {pats}"
                    + (f"; okunmayan {a['skipped']}" if a["skipped"] else ""))
+    try:
+        out += _log_shapes(src, gen)
+    except Exception as ex:  # noqa: BLE001
+        out.append(f"- log şekli: okunamadı ({type(ex).__name__})")
+    return out
+
+
+# --- GEN log 'şekil' prob'u: gerçek ad / değer yazılmaz; harf dizisi -> A, rakam dizisi -> 9, ayraçlar korunur ---
+_SHAPE_LOGS = ("LOADREFS.LOG", "LOADPROT.LOG", "S7RDBACK.OUT")
+_SHAPE_FILE_MAX = 5 * 1024 * 1024
+_SHAPE_BUDGET = 30 * 1024 * 1024
+_SHAPE_LEN = 120
+_SHAPE_KEEP = set("\\/:;,=[]()@\t.-_")
+_SHAPE_TOK = re.compile(r"[A9]+|.", re.S)
+_AT_PATH = re.compile(r"@[^\s;,=\"'()\[\]]+")
+
+
+def _decode_text(data: bytes) -> str:
+    if len(data) >= 4 and data[1:2] == b"\x00" and data[3:4] == b"\x00":
+        return data.decode("utf-16-le", "replace")
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    return data.decode("latin1", "replace")
+
+
+def shape_of(line: str, limit: int = _SHAPE_LEN) -> str:
+    """Satırın maskeli şekli: harf (ve ASCII dışı) dizisi 'A', rakam dizisi '9', bazı ayraçlar korunur, boşluk tek ' ',
+    diğer karakterler '?'. Ad / değer asla çıkmaz."""
+    out: list[str] = []
+    for ch in line:
+        if ch.isdigit():
+            c = "9"
+        elif ch.isalpha():
+            c = "A"
+        elif ch in _SHAPE_KEEP:
+            c = ch
+        elif ch.isspace():
+            c = " "
+        else:
+            c = "?"
+        if c in "A9" and out and out[-1] == c:
+            continue
+        if c == " " and out and out[-1] == " ":
+            continue
+        out.append(c)
+    s = "".join(out).strip()
+    return s if len(s) <= limit else s[:limit] + "…"
+
+
+def _prefix_shape(shape: str) -> str:
+    return " ".join(_SHAPE_TOK.findall(shape.replace(" ", ""))[:3]) if shape else ""
+
+
+def _log_shapes(src, gen) -> list[str]:
+    by_name: dict[str, list] = {}
+    for e, up in gen:
+        if up in _SHAPE_LOGS:
+            by_name.setdefault(up, []).append(e)
+    if not by_name:
+        return []
+    out = ["- GEN log şekli (A = harf dizisi, 9 = rakam dizisi; ad / değer yazılmaz):"]
+    budget = _SHAPE_BUDGET
+    for name in _SHAPE_LOGS:
+        es = by_name.get(name)
+        if not es:
+            continue
+        try:
+            samples: list[str] = []
+            prefixes: Counter = Counter()
+            seps: Counter = Counter()
+            nlines = nat = unread = trunc = 0
+            for e in es:
+                n = min(e.size, _SHAPE_FILE_MAX)
+                if n <= 0 or budget < n:
+                    unread += 1
+                    continue
+                try:
+                    data = bytes(src.read_head(e.rel, n))
+                except Exception:  # noqa: BLE001
+                    unread += 1
+                    continue
+                budget -= len(data)
+                if e.size > _SHAPE_FILE_MAX:
+                    trunc += 1
+                    cut = data.rfind(b"\n")
+                    if cut > 0:
+                        data = data[:cut]
+                for raw in _decode_text(data).splitlines():
+                    if not any(c.isalnum() for c in raw):
+                        continue
+                    nlines += 1
+                    sh = shape_of(raw)
+                    if len(samples) < 6:
+                        samples.append(sh)
+                    prefixes[_prefix_shape(sh)] += 1
+                    paths = _AT_PATH.findall(raw)
+                    if paths:
+                        nat += 1
+                        for p in paths[:1]:
+                            seps[sum(p.count(c) for c in "\\/")] += 1
+            out.append(f"  - {name}: {len(es)} dosya, {nlines} anlamlı satır"
+                       + (f"; ilk 5 MB ile sınırlı {trunc} dosya" if trunc else "")
+                       + (f"; okunmayan {unread}" if unread else ""))
+            for i, s in enumerate(samples, 1):
+                out.append(f"    - satır {i}: {s}")
+            if prefixes:
+                out.append("    - satır başı kalıpları (ilk 3 token, ilk 15): "
+                           + ", ".join(f"{k or '(boş)'}×{c}" for k, c in prefixes.most_common(15)))
+            if nat:
+                out.append(f"    - '@' yollu satır {nat}; yoldaki ayraç sayısı dağılımı: "
+                           + ", ".join(f"{k}×{c}" for k, c in sorted(seps.items())[:20]))
+        except Exception as ex:  # noqa: BLE001
+            out.append(f"  - {name}: okunamadı ({type(ex).__name__})")
     return out
 
 
@@ -1239,7 +1352,7 @@ def _ph_probe(src) -> list[str]:
             groups["S7PPLOMX/layout"].append(e)
         elif d == "xdbs":
             groups["XDBs/*"].append(e)
-    out = ["- Not: dosya adı / içerik yazılmaz; XML için yalnız etiket sayısı."]
+    out = ["- Not: dosya adı / değer yazılmaz; XML için etiket / öznitelik adları (şema) ve sınıf token şekli."]
     for label, es in groups.items():
         if not es:
             out.append(f"- {label}: yok")
@@ -1263,4 +1376,75 @@ def _ph_probe(src) -> list[str]:
             distinct = len(names)
             line += f"; etiket sayısı {tags}, farklı etiket adı sayısı {distinct}" + (f"; okunmayan {unread}" if unread else "")
         out.append(line)
+        try:
+            if label == "s7extref/*.xml":
+                out += _xml_schema(src, es)
+            elif label == "AMObjs/AMDBase.dbn":
+                out += _dbn_shape(src, es)
+        except Exception as ex:  # noqa: BLE001
+            out.append(f"  - {label}: ayrıntı okunamadı ({type(ex).__name__})")
+    return out
+
+
+_XML_ELEM = re.compile(r"<\s*([A-Za-z_][\w.:-]*)([^<>]*)>")
+_XML_ATTR = re.compile(r"([A-Za-z_][\w.:-]*)\s*=\s*(\"[^\"]*\"|'[^']*')")
+_PH_TOTAL_BUDGET = 30 * 1024 * 1024
+_PH_FILE_MAX = 5 * 1024 * 1024
+
+
+def _xml_schema(src, es) -> list[str]:
+    """Etiket adları (şema) + her etiketin öznitelik ADLARI ve sayıları; değer yalnız sınıf token şekli (ilk 3)."""
+    tags: Counter = Counter()
+    attrs: dict[str, Counter] = {}
+    shapes: dict[tuple, Counter] = {}
+    budget = _PH_TOTAL_BUDGET
+    unread = 0
+    for e in es:
+        if e.size > _PH_FILE_MAX or budget < e.size:
+            unread += 1
+            continue
+        try:
+            text = _decode_text(src.read_bytes(e.rel))
+        except Exception:  # noqa: BLE001
+            unread += 1
+            continue
+        budget -= e.size
+        for m in _XML_ELEM.finditer(text):
+            tag = m.group(1)[:40]
+            tags[tag] += 1
+            for am in _XML_ATTR.finditer(m.group(2)):
+                an = am.group(1)[:40]
+                attrs.setdefault(tag, Counter())[an] += 1
+                shapes.setdefault((tag, an), Counter())[shape_of(am.group(2)[1:-1], 40)] += 1
+    out = [f"  - etiket adları ({len(tags)} farklı): " + ", ".join(f"{t}×{c}" for t, c in tags.most_common(40))]
+    for t in sorted(attrs):
+        out.append(f"    - <{t}> öznitelikleri: " + ", ".join(
+            f"{a}×{c} [değer şekli: " + " | ".join(s or "(boş)" for s, _ in shapes[(t, a)].most_common(3)) + "]"
+            for a, c in attrs[t].most_common(20)))
+    if unread:
+        out.append(f"    - okunmayan {unread}")
+    return out
+
+
+def _dbn_shape(src, es) -> list[str]:
+    out = []
+    for e in es[:3]:
+        if e.size > 256:
+            out.append(f"  - AMDBase.dbn {e.size} bayt: 256 bayttan büyük, hex yazılmadı")
+            continue
+        try:
+            d = bytes(src.read_bytes(e.rel))
+        except Exception as ex:  # noqa: BLE001
+            out.append(f"  - AMDBase.dbn {e.size} bayt: okunamadı ({type(ex).__name__})")
+            continue
+        runs = [m for m in re.finditer(rb"[\x20-\x7e]{4,}", d)]
+        if not runs:
+            out.append(f"  - AMDBase.dbn {len(d)} bayt (hex): {d.hex()}")
+            continue
+        b = bytearray(d)
+        for m in runs:
+            b[m.start():m.end()] = b"\x00" * (m.end() - m.start())
+        hx = "".join("xx" if any(m.start() <= i < m.end() for m in runs) else f"{b[i]:02x}" for i in range(len(b)))
+        out.append(f"  - AMDBase.dbn {len(d)} bayt: yazdırılabilir ASCII var, uzunluklar "
+                   + ", ".join(str(m.end() - m.start()) for m in runs) + f" (içerik yazılmadı); hex (xx = maskeli): {hx}")
     return out

@@ -1050,13 +1050,57 @@ def mask_path(rel: str) -> str:
     return "/".join(out)
 
 
-def diagnostics(src: Source) -> str:
+SLOW_STEP_SECONDS = 30.0
+
+
+class _StepTimer:
+    """Tanı adımı süresi: başlarken / biterken log satırı, 30 sn'den uzun adım için 'yavaş adım' notu (adlar sabit, müşteri verisi yok)."""
+
+    def __init__(self, log=None):
+        self.log = log or (lambda m: None)
+        self.timings: list[tuple[str, float]] = []
+
+    def step(self, name: str):
+        return _StepCtx(self, name)
+
+    def run(self, name: str, fn, *args):
+        with self.step(name):
+            return fn(*args)
+
+    def section(self) -> list[str]:
+        return ["", "## Tanı süreleri"] + [f"{n}: {s:.1f} sn" for n, s in self.timings]
+
+
+class _StepCtx:
+    def __init__(self, timer: _StepTimer, name: str):
+        self.timer, self.name = timer, name
+
+    def __enter__(self):
+        import time
+        self.t0 = time.monotonic()
+        self.timer.log(f"  tanı: {self.name} başladı")
+        return self
+
+    def __exit__(self, *exc):
+        import time
+        dt = time.monotonic() - self.t0
+        self.timer.timings.append((self.name, dt))
+        self.timer.log(f"  tanı: {self.name} bitti ({dt:.1f} sn)")
+        if dt > SLOW_STEP_SECONDS:
+            self.timer.log(f"  tanı: yavaş adım: {self.name} ({dt:.1f} sn > {SLOW_STEP_SECONDS:.0f} sn)")
+        return False
+
+
+def diagnostics(src: Source, log=None) -> str:
     """Müşteri verisi içermeyen yapı raporu: DBF şemaları (alan adı/tip/uzunluk) + kayıt sayıları, dosya türleri."""
+    timer = _StepTimer(log)
     lines = [f"PCS 7 backup yapı tanısı — pcs7_analyzer {__version__} — {datetime.now():%Y-%m-%d %H:%M}",
              "Bu dosya sadece yapı bilgisi içerir (dosya türleri, DBF alan adları, kayıt sayıları, kod dağılımları, "
              "block author kodları); sembol / block / proje adı YOKTUR.", ""]
     schemas: dict[tuple, list] = defaultdict(list)
     bad: list[str] = []
+    schema_ctx = timer.step("DBF şemaları")
+    schema_ctx.__enter__()
     for e in src.entries:
         if not e.name.lower().endswith(".dbf"):
             continue
@@ -1081,6 +1125,7 @@ def diagnostics(src: Source) -> str:
             schemas[(key_name, tuple(fields))].append((pattern, nrec, e.size))
         except Exception as ex:  # noqa: BLE001 - tanı dosyasında sayılır
             bad.append(f"{pattern}: {type(ex).__name__}")
+    schema_ctx.__exit__(None, None, None)
     lines.append(f"## DBF şemaları ({len(schemas)} farklı şema)")
     if bad:
         lines.append(f"Okunamayan DBF başlığı: {len(bad)} (" + ", ".join(sorted(set(bad))[:10]) + ")")
@@ -1095,7 +1140,8 @@ def diagnostics(src: Source) -> str:
     s7h = [e for e in src.entries if e.name.lower().endswith(".s7h")]
     if s7h:
         lines += ["", f"## .s7h dosyaları: {len(s7h)} adet, boyut min {min(e.size for e in s7h)} / max {max(e.size for e in s7h)} byte"]
-    lines += _format_probe(src)
+    lines += _format_probe(src, timer=timer)
+    lines += timer.section()
     return "\n".join(lines) + "\n"
 
 
@@ -1106,10 +1152,13 @@ _PROBE_FIELDS = {"CT": ("BLTYPEDAD", "BLTYPESON", "OPTYPE", "LANGDAD"), "BS": ("
 _VER_TOKEN = re.compile(rb"V?\d{1,2}\.\d{2}\.\d{2}\.\d{2}")
 
 
-def _format_probe(src: Source, max_records: int = 200_000) -> list[str]:
+def _format_probe(src: Source, max_records: int = 200_000, timer: _StepTimer | None = None) -> list[str]:
     """Format çözümü için sayısal tanı: kod alanlarının değer dağılımı, .mcp versiyon dizileri (isim / içerik yok)."""
+    timer = timer or _StepTimer()
     out = ["", "## Kod alanı dağılımları (ilk dosya / tür, değerler kod; isim yok)"]
     done = set()
+    code_ctx = timer.step("Kod alanı dağılımları")
+    code_ctx.__enter__()
     for e in src.entries:
         name = e.name.upper()
         kind = ("CT" if name.startswith("CT0") else "BS" if name.startswith("BS0") else "XR" if name.startswith("XR0")
@@ -1136,10 +1185,23 @@ def _format_probe(src: Source, max_records: int = 200_000) -> list[str]:
                 out.append(f"    {f}: " + ", ".join(f"{k}×{v}" for k, v in c.most_common(40)))
         except Exception as ex:  # noqa: BLE001 - tanı bölümü; hata metni yazılır
             out.append(f"- {kind}: okunamadı ({type(ex).__name__})")
-    out += _memo_format_probe(src)
-    from .probes import hw_probe
-    out += ["", "## hOmSave7 HW yapısı"] + hw_probe(src)
+    code_ctx.__exit__(None, None, None)
+    out += timer.run("SUBBLK.DBT memo formatı", _memo_format_probe, src)
+    from . import probes
+    # hw_probe'un bileşenleri (probes.hw_probe ile aynı çıktı / sıra) ayrı ayrı zamanlanır
+    def _hw():
+        try:
+            return probes._hw_probe(src)
+        except Exception as ex:  # noqa: BLE001
+            return [f"- hw_probe: okunamadı ({type(ex).__name__})"]
+    out += ["", "## hOmSave7 HW yapısı"] + timer.run("hw_probe", _hw)
+    out += ["", "## NetPro bağlantıları (CONN)"] + timer.run("netpro_probe", probes.netpro_probe, src)
+    for title, fn in (("CPU parametre memo", probes.cpu_param_probe), ("chart (DOTS / GEN)", probes.chart_probe),
+                      ("Plant Hierarchy adayları", probes.ph_probe)):
+        out += ["", f"## {title}"] + timer.run(title, fn, src)
     toks = Counter()
+    mcp_ctx = timer.step(".mcp versiyon dizileri")
+    mcp_ctx.__enter__()
     for e in src.entries:
         if e.name.lower().endswith(".mcp") and e.size < 50_000_000:
             try:
@@ -1148,13 +1210,14 @@ def _format_probe(src: Source, max_records: int = 200_000) -> list[str]:
                     toks[t.decode("latin1")] += 1
             except Exception as ex:  # noqa: BLE001
                 out.append(f"- .mcp okunamadı ({type(ex).__name__})")
+    mcp_ctx.__exit__(None, None, None)
     out += ["", "## .mcp içindeki versiyon dizileri", ", ".join(f"{k}×{v}" for k, v in toks.most_common(20)) or "-"]
-    from .probes import version_probe   # PCS 7 sürümü için WinCC dışı kaynak adayları (maskeli yol)
-    out += ["", "## Proje dosyalarındaki sürüm yazıları (WinCC hariç)"] + version_probe(src)
-    from .probes import wincc_probe   # WinCC klasör yapısı (sadece sayı/kod, maskeli yol)
-    out += wincc_probe(src)
-    from .probes import wincc_conn_probe   # Tag Management bağlantıları (.mdf): sayı + ham sabit bayt, ad / adres yok
-    out += ["", "## WinCC bağlantıları (.mdf)"] + wincc_conn_probe(src)
+    # PCS 7 sürümü için WinCC dışı kaynak adayları (maskeli yol)
+    out += ["", "## Proje dosyalarındaki sürüm yazıları (WinCC hariç)"] + timer.run("version_probe", probes.version_probe, src)
+    # WinCC klasör yapısı (sadece sayı/kod, maskeli yol; derin / .mdf probe'ları bunun içinde)
+    out += timer.run("wincc_probe", probes.wincc_probe, src)
+    # Tag Management bağlantıları (.mdf): sayı + ham sabit bayt, ad / adres yok
+    out += ["", "## WinCC bağlantıları (.mdf)"] + timer.run("wincc_conn_probe", probes.wincc_conn_probe, src)
     return out
 
 
@@ -1666,7 +1729,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     stage("NetPro bağlantıları", _netpro, src, d, inv)
     stage("Hardware", _hardware, inv)
     log("Yapı tanısı...")
-    inv.diagnostics = stage("Yapı tanısı", diagnostics, src) or ""
+    inv.diagnostics = stage("Yapı tanısı", diagnostics, src, log) or ""
     _clean_warnings(inv)
 
     authors = Counter()
