@@ -226,3 +226,11 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 - `report.project_line`: sınıf ('Standart dışı') ÖZET'te her zaman görünür (teklif / Ek ile aynı), nedenler yalnız doğrulanmışsa yazılır.
 - Log'daki 'N uyarı' sayısı Ek B satırlarıyla aynıdır (`report.visible_warnings`); unknown.log'daki okuma uyarıları ayrı satırda.
 - Teklif: PO paketi 'mevcut' adedi `isterler.existing_counts` (tam lisans satırıyla aynı); tam modda Logic Matrix Viewer yazılır; Safety Matrix kanıtı yalnız `an.global_features` (Installed Software); REDCONNECT / CP 1623 bilgi adedi ES dahil; PH > 1 için adet teyidi; `mlfb_info.near_released` yalnız daha yeni (son grubu büyük) varyantı halef sayar.
+
+## 2026-12-15 — Plant Hierarchy bağlandı (AMObjs/AMDBase.db)
+- `analyze._analyze_plant_hierarchy` -> `an.plant_hierarchies` {proje: `PlantHierarchy.summary()` + root_names / charts / sfc / source}; yalnız AS projeleri
+  (block klasörü olan, library değil: `analyze.as_project_dirs`); OS-only projenin AMDBase.db'si okunmaz, library (.s7l) okunmaz (`an.plant_hier_libraries` notu).
+  Okunamayan dosya uyarı + unknown.log; güven düşük (ağaç doğrulanamadı) unknown.log. Envanter aynı okuyucuyu kullanır (`analyze.collect_plant_hierarchies`).
+- Envanter: 'Plant hierarchy' sayfası (ağaç, ≤ 300 düğüm / proje; güven düşükse düz liste) + 'Mevcut durum' tek satır. Rapor: 'Mevcut mimari' satırı, tam raporda proje sınıfı yanında bilgi cümlesi.
+- **Bekleyen karar: plant hierarchy ölçütü eşiği kullanıcı kararı bekliyor.** Mevcut `PROJECT_CLASS_*` kurallarında PH ölçütü yok; eşik uydurulmadı. `project_class.metrics['plant_hierarchy_nodes']` yalnız bilgi, sınıfı etkilemez.
+- Chart / SFC sayıları 'klasöre atanmış nesne' sayısıdır (chart adı AMDBase.db'de yok); LOADREFS 'derlenmiş chart adayı' ile aynı sayı değildir.

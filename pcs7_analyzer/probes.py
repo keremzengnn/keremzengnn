@@ -1389,6 +1389,8 @@ def _ph_probe(src) -> list[str]:
         try:
             if label == "s7extref/*.xml":
                 out += _xml_schema(src, es)
+            elif label == "AMObjs/AMDBase.db":
+                out += _ph_db_summary(src, es)
             elif label == "AMObjs/AMDBase.dbn":
                 out += _dbn_shape(src, es)
         except Exception as ex:  # noqa: BLE001
@@ -1444,6 +1446,21 @@ def _xml_schema(src, es) -> list[str]:
             for a, c in attrs[t].most_common(20)))
     if unread:
         out.append(f"    - okunmayan {unread}")
+    return out
+
+
+def _ph_db_summary(src, es) -> list[str]:
+    """AMDBase.db okunabiliyorsa AD İÇERMEYEN özet satırı (düğüm / kök / derinlik / güven); okunamayan dosya için satır yok."""
+    from .parsers.plant_hierarchy import parse_amdbase
+    out = []
+    for i, e in enumerate(es[:5], 1):
+        ph = parse_amdbase(src.materialize(e.rel))
+        if ph.error:
+            continue
+        s = ph.summary()
+        out.append(f"  - AMDBase.db #{i}: {s['nodes']} düğüm, {s['roots']} kök, derinlik {s['depth']}, "
+                   f"atanmış nesne {s['objects'] or '{}'}, ağaç doğrulandı: {'evet' if s['tree_ok'] else 'hayır'}, "
+                   f"nesne sayısı eşleşti: {s['object_count_match']}, güven {s['confidence']}")
     return out
 
 

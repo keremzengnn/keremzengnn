@@ -80,6 +80,7 @@ class Inventory:
     symbol_sheets: list = field(default_factory=list)    # semboller.xlsx (envantere girmez)
     os_sigs: dict = field(default_factory=dict)          # {OS proje path: client_signature} (sadece client)
     confirm: list = field(default_factory=list)          # [confirm.ConfirmItem]: doğrulanamayanlar -> 'Teyit edilecekler'
+    plant_hier: list = field(default_factory=list)       # [(proje etiketi, AMDBase.db rel, parsers.plant_hierarchy.PlantHierarchy)] (eski kopyalar hariç)
 
     def add_confirm(self, topic: str, action: str, where: str = "") -> None:
         item = ConfirmItem(topic, action, where)
@@ -1675,6 +1676,10 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         rows.append(["Library", "Dikkat edilecek block", f"{sum(cats.values())} block ({', '.join(f'{k} {n}' for k, n in cats.most_common())})"
                      " -> 'Bloklar' sayfası"])
 
+    if inv.plant_hier:      # tek satır: 'Plant hierarchy: N düğüm, kök M, derinlik D (proje)'; ayrıntı 'Plant hierarchy' sayfası
+        rows.append(["Plant hierarchy", "Hiyerarşi", "; ".join(f"{ph_state_text(ph)} ({lab})" for lab, _rel, ph in inv.plant_hier)
+                     + " -> 'Plant hierarchy' sayfası"])
+
     # 3) Hardware: station başına tek satır (export); export'u olmayan proje -> backup taraması (çıkarım)
     for st in sorted(inv.hw_stations, key=lambda s: s["name"].lower()):
         extra = (["F-capable"] if st["f_capable"] else []) + (["PDM kullanımı var"] if st["pdm"] else [])
@@ -1710,6 +1715,70 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     if inv.confirm:
         rows.append(["Not", confirm_mod.HEADING, f"{len(inv.confirm_view())} madde -> son sayfa"])
     return sh
+
+
+PH_MAX_NODES = 300                  # 'Plant hierarchy' sayfası: proje başına en çok bu kadar düğüm
+
+
+def ph_order(ph) -> list:
+    """Düğümler: güven yüksekse ağaç sırası (DFS, kardeşler ObjId sırasıyla), değilse düz liste (ObjId sırası)."""
+    if ph.confidence != "high":
+        return sorted(ph.nodes.values(), key=lambda n: n.obj_id)
+    kids: dict = defaultdict(list)
+    for n in sorted(ph.nodes.values(), key=lambda n: n.obj_id):
+        if n.parent_id is not None:
+            kids[n.parent_id].append(n)
+    out, stack = [], list(reversed(ph.roots))
+    while stack:
+        n = stack.pop()
+        out.append(n)
+        stack.extend(reversed(kids.get(n.obj_id, [])))
+    return out
+
+
+def ph_state_text(ph) -> str:
+    """'N düğüm, kök M, derinlik D' (yapı doğrulanamadıysa kök / derinlik yazılmaz)."""
+    if ph.confidence == "high":
+        return f"{len(ph.nodes)} düğüm, kök {len(ph.roots)}, derinlik {ph.depth}"
+    return f"{len(ph.nodes)} düğüm (hiyerarşi yapısı doğrulanamadı)"
+
+
+def _plant_hierarchy(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
+    """'Plant hierarchy' sayfası: AS projesi başına PH ağacı (AMObjs/AMDBase.db): ad, yorum, klasöre atanmış chart / SFC sayısı.
+    Library (.s7l) okunmaz. Güven düşükse ağaç yerine düz liste. Dosya yoksa sayfa yazılmaz."""
+    from .analyze import as_project_dirs, collect_plant_hierarchies, ph_label
+    stale, _ = _stale_dirs(inv)
+    errors: list = []
+    ldirs = [p.rsplit("/", 1)[0] if "/" in p else "" for p in d.libraries]
+    found, lib_found = collect_plant_hierarchies(src, as_project_dirs(d), ldirs, skip=stale, errors=errors)
+    for rel, why in errors:
+        inv.warnings.append(f"{rel}: Plant Hierarchy okunamadı: {why}")
+    sh = Sheet("Plant hierarchy", ["Proje", "Seviye / yol", "Ad", "Yorum", "Chart", "SFC"],
+               widths=[22, 34, 34, 40, 8, 8])
+    notes = ["Plant Hierarchy (AMObjs/AMDBase.db): klasör adı, yorum ve klasöre atanmış chart / SFC sayısı (nesne adı yok)."]
+    inv.plant_hier = []
+    taken: set = set()
+    for pd, rel, ph in found:
+        label = ph_label(pd)
+        if label in taken:
+            label = f"{label} ({pd})"
+        taken.add(label)
+        inv.plant_hier.append((label, rel, ph))
+        tree = ph.confidence == "high"
+        order = ph_order(ph)
+        for n in order[:PH_MAX_NODES]:
+            oc = n.object_counts()
+            sh.rows.append([label, f"{n.level} · {ph.path_of(n.obj_id)}" if tree else "",
+                            ("  " * max(n.level - 1, 0) if tree else "") + n.name, n.comment or "",
+                            oc.get("chart") or "", oc.get("sfc") or ""])
+        if len(order) > PH_MAX_NODES:
+            notes.append(f"{label}: sonuç kırpıldı, ilk {PH_MAX_NODES} / {len(order)} düğüm.")
+        if not tree:
+            notes.append(f"{label}: hiyerarşi yapısı doğrulanamadı, düz liste.")
+    if lib_found:
+        notes.append("Library (.s7l) projelerinin hiyerarşisi okunmadı: " + ", ".join(sorted({ph_label(x) for x in lib_found})) + ".")
+    sh.note = " ".join(notes)
+    inv.sheets.append(sh)
 
 
 def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
@@ -1754,6 +1823,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     stage("S7 program ↔ AS", _programs, src, d, inv)
     log("Symbol table'lar...")
     stage("Symbol table", _symbols, src, d, inv)
+    stage("Plant Hierarchy", _plant_hierarchy, src, d, inv)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
     stage("WinCC bağlantıları", _wincc_conn, src, d, inv)
@@ -1797,7 +1867,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
 
 # Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
-SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
+SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Plant hierarchy", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
                "Projeler", "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 

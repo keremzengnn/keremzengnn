@@ -1358,6 +1358,9 @@ def architecture_items(an: Analysis) -> list[str]:
     subnets = sum(r[2] for r in netpro_view.structure_rows(getattr(an, "net_structure", None)))   # Ağ yapısı tablosu ile aynı kaynak
     if subnets:
         items.append(f"**Ağ:** {subnets} subnet.")
+    ph_txt = plant_hierarchy_text(an)
+    if ph_txt:
+        items.append(f"**Plant Hierarchy:** {ph_txt}.")
     rs = getattr(an, "required_setups", None) or []
     named = [r for r in rs if r.setup_id != "unknown_author"]
     unused = [r.name for r in named if setup_unused(an, r)]
@@ -1379,6 +1382,22 @@ def setup_unused(an: Analysis, r) -> bool:
         return False
     sts = [str(v.get("status", "")) for v in (getattr(an, "lm_status", None) or {}).values()]
     return bool(sts) and all(s.startswith(SETUP_UNUSED) for s in sts)
+
+
+def plant_hierarchy_text(an: Analysis) -> str:
+    """'111 düğüm, 20 kök (R01, R02, R03, R04, R05…), derinlik 4'; birden çok projede 'Proje: …; Proje: …'. PH yoksa ''."""
+    phs = getattr(an, "plant_hierarchies", None) or {}
+    parts = []
+    for name, s in sorted(phs.items()):
+        if s.get("confidence") == "high":
+            roots = list(s.get("root_names") or [])
+            more = "…" if s.get("roots", 0) > len(roots) else ""
+            txt = f"{s.get('nodes', 0)} düğüm, {s.get('roots', 0)} kök" + (f" ({', '.join(roots)}{more})" if roots else "") \
+                  + f", derinlik {s.get('depth', 0)}"
+        else:
+            txt = f"{s.get('nodes', 0)} düğüm (hiyerarşi yapısı doğrulanamadı)"
+        parts.append(txt if len(phs) == 1 else f"{name}: {txt}")
+    return "; ".join(parts)
 
 
 def project_line(an: Analysis) -> str:
@@ -1511,6 +1530,8 @@ def build_document(an: Analysis, full: bool = True) -> list:
     pline = project_line(an)
     if pline:
         doc.append(Para(pline if full else _first_sentence(pline, 40)))
+    if full and pline and plant_hierarchy_text(an):      # bilgi: PH sayısal ölçüt değil (eşik tanımsız), sınıfı etkilemez
+        doc.append(Para("Plant hierarchy proje sınıfı ölçütü değildir; yalnız bilgi olarak yazıldı (Mevcut mimari)."))
     arch = architecture_items(an)
     if arch:
         doc.append(Heading(2, "Mevcut mimari"))

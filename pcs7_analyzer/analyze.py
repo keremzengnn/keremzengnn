@@ -424,6 +424,8 @@ class Analysis:
     comm_instances: dict = field(default_factory=dict)               # {AS etiketi: [parsers.comm_params.CommInstance]} (ID / R_ID okunan haberleşme instance'ları)
     comm_matches: list = field(default_factory=list)                 # list[parsers.comm_params.CommMatch] (instance ID <-> NetPro bağlantısı)
     tcon_pars: dict = field(default_factory=dict)                    # {AS etiketi: [parsers.comm_params.TconPar]} (Modbus TCON_PAR IP / port)
+    plant_hierarchies: dict = field(default_factory=dict)            # {proje adı: PlantHierarchy.summary() + root_names / source} (AMObjs/AMDBase.db)
+    plant_hier_libraries: list = field(default_factory=list)         # AMDBase.db'si olan library (.s7l) proje adları (PH okunmadı, ayrı not)
 
     @property
     def as_folders(self) -> list:
@@ -1722,8 +1724,83 @@ def unique_custom_fb(blocks) -> set[tuple]:
     return cust - sis
 
 
+def collect_plant_hierarchies(src: Source, proj_dirs, lib_dirs=(), skip=(), errors: list | None = None):
+    """AS projelerinin `AMObjs/AMDBase.db` dosyalarını okur (analiz + envanter tek kaynak).
+    Döner: ([(proje klasörü, AMDBase.db rel, PlantHierarchy)], [AMDBase.db'si olan library proje klasörleri]).
+    Library (.s7l) okunmaz (şablon hiyerarşisi); proje klasörü dışındaki AMDBase.db (OS vb.) yok sayılır. Okuma hatası
+    istisna fırlatmaz: `errors` listesine (rel, neden) eklenir."""
+    from .parsers.plant_hierarchy import parse_amdbase
+    projs, libs, skipped = set(proj_dirs), set(lib_dirs), set(skip)
+    found: list = []
+    lib_found: list = []
+    for e in sorted(src.entries, key=lambda x: x.rel.lower()):
+        if e.name.lower() != "amdbase.db":
+            continue
+        par = e.parent
+        if par.rsplit("/", 1)[-1].lower() != "amobjs":
+            continue
+        pd = par.rsplit("/", 1)[0] if "/" in par else ""
+        if pd in skipped:
+            continue
+        if pd in libs and pd not in projs:
+            lib_found.append(pd)
+            continue
+        if pd not in projs:
+            continue
+        try:
+            ph = parse_amdbase(src.materialize(e.rel))
+        except Exception as ex:  # noqa: BLE001 - gerçek backup'ta bozuk dosya: analiz sürer
+            if errors is not None:
+                errors.append((e.rel, f"okunamadı ({type(ex).__name__}: {ex})"))
+            continue
+        if ph.error:
+            if errors is not None:
+                errors.append((e.rel, ph.error))
+            continue
+        found.append((pd, e.rel, ph))
+    return found, lib_found
+
+
+def as_project_dirs(d) -> list[str]:
+    """AS projesi klasörleri: dolu block klasörü (S7 program) olan, library olmayan projeler. OS-only projenin (boş S7 programlı)
+    AMDBase.db'si PH değil OS kopyasıdır: okunmaz."""
+    return sorted({_project_dir(b) for b in d.block_folders if not b.is_library and not b.is_empty})
+
+
+def ph_label(pd: str) -> str:
+    """Proje klasöründen kısa proje adı (envanter / rapor aynı etiketi kullanır)."""
+    return Path(pd).name or pd or "-"
+
+
+def _analyze_plant_hierarchy(src: Source, d, an: Analysis) -> None:
+    """Plant Hierarchy: her AS projesinde AMObjs/AMDBase.db -> `an.plant_hierarchies` (özet). Okunamayan / doğrulanamayan
+    unknown.log'a (okunamayan ayrıca uyarı); library (.s7l) okunmaz, yalnız not."""
+    pdirs = as_project_dirs(d)
+    ldirs = [p.rsplit("/", 1)[0] if "/" in p else "" for p in d.libraries]
+    errors: list = []
+    found, lib_found = collect_plant_hierarchies(src, pdirs, ldirs, errors=errors)
+    for rel, why in errors:
+        _unk(an, "plant_hierarchy", rel, f"Plant Hierarchy okunamadı: {why}")
+    taken: set = set()
+    for pd, rel, ph in found:
+        label = ph_label(pd)
+        if label in taken:
+            label = f"{label} ({pd})"
+        taken.add(label)
+        s = ph.summary()
+        s.update({"source": rel, "project_dir": pd,
+                  "root_names": [n.name for n in ph.roots[:5]] if ph.confidence == "high" else [],
+                  "charts": s["objects"].get("chart", 0), "sfc": s["objects"].get("sfc", 0)})
+        an.plant_hierarchies[label] = s
+        if ph.confidence != "high":
+            why = "; ".join(ph.problems[:3]) or "iç kontroller geçmedi"
+            an.unknown.add("plant_hierarchy", rel, f"hiyerarşi yapısı doğrulanamadı, düz liste: {why}")
+    an.plant_hier_libraries = sorted({ph_label(x) for x in lib_found})
+
+
 def _analyze_project_class(an: Analysis) -> None:
-    """Proje standart sınıfı: sayılabilir ölçütler (eşikler PROJECT_CLASS_*). Plant hierarchy ölçütü yok (okuyucu yok)."""
+    """Proje standart sınıfı: sayılabilir ölçütler (eşikler PROJECT_CLASS_*). Plant hierarchy okunuyor (`an.plant_hierarchies`)
+    ama ölçüt DEĞİL: mevcut bir eşik kuralı yok (kullanıcı kararı bekliyor), yalnız metrics'te bilgi."""
     from .checks import std_lib_name_hits
     from .parsers.subblk import CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR
     folders = [b for b in an.as_folders if b.counts]
@@ -1775,7 +1852,9 @@ def _analyze_project_class(an: Analysis) -> None:
         PROJECT_NONSTANDARD if reasons else PROJECT_STANDARD, reasons,
         {"custom_fb": custom_fb, "total_fb": total_fb, "ratio": round(ratio, 3), "protected_non_siemens": prot,
          "non_siemens_author_fb": non_siemens, "ratio_threshold": PROJECT_CLASS_CUSTOM_RATIO,
-         "count_threshold": PROJECT_CLASS_CUSTOM_COUNT, "confirmed": confirmed})
+         "count_threshold": PROJECT_CLASS_CUSTOM_COUNT, "confirmed": confirmed,
+         # Plant hierarchy: yalnız bilgi (eşik YOK; sınıfa katılmaz, docs/DECISIONS.md: eşik kullanıcı kararı bekliyor)
+         "plant_hierarchy_nodes": sum(s.get("nodes", 0) for s in (getattr(an, "plant_hierarchies", None) or {}).values())})
 
 
 def author_version_confirmed(author: str) -> str:
@@ -2051,6 +2130,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "OS rol uzlaştırma", log, _reconcile_roles, an)
     _stage(an, "Versiyon tespiti", log, _versions, an)
     _stage(an, "Gerekli setup / add-on", log, _analyze_required_setups, an)
+    _stage(an, "Plant Hierarchy (AMDBase.db)", log, _analyze_plant_hierarchy, src, d, an)
     _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)
 
     log("Kontroller...")
