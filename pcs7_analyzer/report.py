@@ -1361,7 +1361,11 @@ def architecture_items(an: Analysis) -> list[str]:
     ph_txt = plant_hierarchy_text(an)
     if ph_txt:
         items.append(f"**Plant Hierarchy:** {ph_txt}.")
-    rs = getattr(an, "required_setups", None) or []
+    from .analyze import chart_line
+    ch_txt = chart_line(getattr(an, "chart_counts", None) or [])
+    if ch_txt:                      # AS başına: hiyerarşiye atanmış chart / SFC (PH) + '@' sistem chart'ı (LOADREFS)
+        items.append(f"**Chart:** {ch_txt}.")
+    rs =getattr(an, "required_setups", None) or []
     named = [r for r in rs if r.setup_id != "unknown_author"]
     unused = [r.name for r in named if setup_unused(an, r)]
     if named:

@@ -816,7 +816,7 @@ SCENARIOS: tuple[Spec, ...] = (
          expect_counts=(("es", 1), ("server", 2))),
     Spec("S22_es_uzerinde_os", "V9.1", es=0,
          note="ES üzerinde çalışan OS: ES adlı PC altında OS nesnesi, başka ES PC yok; mevcut kural server sayar (ES varsayılan 1). "
-              "ES üzerinde çalışan OS: kullanıcı kararı bekliyor",
+              "Karar verildi: OS nesnesi olan PC server",
          as_list=(AsSpec("AS01", "h410"),), os=OsSpec(servers=1, os_po=200),
          pcs=(PcSpec("ES_PCA", ("appl",), os_obj=True),),
          expect_counts=(("es", 1), ("server", 1))),

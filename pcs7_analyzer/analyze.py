@@ -426,6 +426,7 @@ class Analysis:
     tcon_pars: dict = field(default_factory=dict)                    # {AS etiketi: [parsers.comm_params.TconPar]} (Modbus TCON_PAR IP / port)
     plant_hierarchies: dict = field(default_factory=dict)            # {proje adı: PlantHierarchy.summary() + root_names / source} (AMObjs/AMDBase.db)
     plant_hier_libraries: list = field(default_factory=list)         # AMDBase.db'si olan library (.s7l) proje adları (PH okunmadı, ayrı not)
+    chart_counts: list = field(default_factory=list)                 # [dict(label, project_dir, scope, charts, sfc, system)] (`chart_count_rows`)
 
     @property
     def as_folders(self) -> list:
@@ -1798,6 +1799,144 @@ def _analyze_plant_hierarchy(src: Source, d, an: Analysis) -> None:
     an.plant_hier_libraries = sorted({ph_label(x) for x in lib_found})
 
 
+# --- Chart sayımı (Plant Hierarchy + LOADREFS.LOG; analiz ve envanter aynı yardımcıları kullanır) -------------------------
+
+def collect_loadrefs_system_charts(src: Source, proj_dirs, skip=(), errors: list | None = None) -> list[dict]:
+    """AS projelerinin `ES_LOC/<n>/GEN/LOADREFS.LOG` dosyalarından '@' ile başlayan sistem chart sayısı. Her başlık yolu
+    (`proje\\station\\CPU\\S7 program\\Charts`) ayrı kayıt; aynı yolun en son bölümü alınır. Kullanıcı chart sayısı alınmaz
+    (PH'deki chart nesnesiyle karışmasın). Döner: [{project_dir, rel, station, cpu, program, system}]. Hata istisna fırlatmaz."""
+    from .parsers.loadrefs import parse_loadrefs
+    projs, skipped = set(proj_dirs), set(skip)
+    out: list[dict] = []
+    for e in sorted(src.entries, key=lambda x: x.rel.lower()):
+        if e.name.lower() != "loadrefs.log":
+            continue
+        low = e.rel.lower()
+        i = low.find("/es_loc/")
+        if i < 0 or "/gen/" not in low[i:]:
+            continue
+        pd = e.rel[:i]
+        if pd not in projs or pd in skipped:
+            continue
+        try:
+            lr = parse_loadrefs(src.materialize(e.rel))
+        except Exception as ex:  # noqa: BLE001 - bozuk log analizi düşürmez
+            if errors is not None:
+                errors.append((e.rel, f"okunamadı ({type(ex).__name__}: {ex})"))
+            continue
+        if lr.error:
+            if errors is not None:
+                errors.append((e.rel, lr.error))
+            continue
+        latest: dict = {}
+        for sec in lr.sections:
+            parts = sec.path_parts
+            if len(parts) < 5:               # proje\station\CPU\S7 program\Charts değil: ada göre eşlenemez
+                continue
+            key = tuple(p.casefold() for p in parts[-4:-1])
+            prev = latest.get(key)
+            if prev is None or not prev.date_iso or (sec.date_iso and sec.date_iso >= prev.date_iso):
+                latest[key] = sec
+        for sec in latest.values():
+            p = sec.path_parts
+            out.append({"project_dir": pd, "rel": e.rel, "station": p[-4], "cpu": p[-3], "program": p[-2],
+                        "system": len(sec.system_charts)})
+    return out
+
+
+def _lr_match(it: dict, station: str, program: str) -> bool:
+    s_ok = bool(station) and it["station"].casefold() == station.casefold()
+    p_ok = bool(program) and it["program"].casefold() == program.casefold()
+    if s_ok:
+        return p_ok or not program or not it["program"]
+    return p_ok and not station
+
+
+def chart_count_rows(folders, ph_by_project: dict, lr_items) -> list[dict]:
+    """AS başına chart sayımı. folders: [(proje klasörü, AS etiketi, station adı, S7 program adı)]; ph_by_project:
+    {proje klasörü: (chart, sfc)} (yalnız yapısı doğrulanmış hiyerarşi); lr_items: collect_loadrefs_system_charts.
+    Kullanıcı chart + SFC sayısı yalnız Plant Hierarchy'den (klasörlere atanmış nesneler), '@' sistem chart sayısı yalnız
+    LOADREFS'ten; ikisi birbirinin yerine kullanılmaz. Hiyerarşi projede birden çok AS varken AS'e bölünemez: proje satırı
+    (`scope == 'project'`). Veri olmayan AS yazılmaz."""
+    by_proj: dict = {}
+    for pd, label, station, program in folders:       # AS = station (H station'ın ikinci S7 programı ayrı AS değildir)
+        unit = by_proj.setdefault(pd, {}).setdefault((station or label).casefold(), {"label": label, "progs": []})
+        if len(label) < len(unit["label"]):            # '(boş S7 program)' gibi ek sonekli etiket yerine sade ad
+            unit["label"] = label
+        unit["progs"].append((station or label, program or ""))
+    rows: list[dict] = []
+    for pd, units in by_proj.items():
+        ph = ph_by_project.get(pd)
+        labels = {u["label"]: u["progs"] for u in units.values()}
+        for label, progs in labels.items():
+            hit = {}
+            for station, program in progs:
+                for it in lr_items:
+                    if it["project_dir"] == pd and _lr_match(it, station, program):
+                        hit[(it["rel"], it["station"], it["cpu"], it["program"])] = it["system"]
+            system = sum(hit.values()) if hit else None
+            charts = sfc = None
+            if ph and len(labels) == 1:
+                charts, sfc = ph
+            if charts is None and system is None:
+                continue
+            rows.append({"label": label, "project_dir": pd, "scope": "as", "charts": charts, "sfc": sfc, "system": system})
+        if ph and len(labels) > 1:
+            rows.append({"label": ph_label(pd), "project_dir": pd, "scope": "project", "charts": ph[0], "sfc": ph[1],
+                         "system": None})
+    return rows
+
+
+def chart_text(row: dict) -> str:
+    """'821 chart (hiyerarşide) · 86 sistem chart'ı · 13 SFC' (sayısı olmayan / sıfır SFC parçası yazılmaz)."""
+    parts = []
+    if row.get("charts") is not None:
+        parts.append(f"{row['charts']} chart (hiyerarşide)")
+    if row.get("system"):
+        parts.append(f"{row['system']} sistem chart'ı")
+    if row.get("sfc"):
+        parts.append(f"{row['sfc']} SFC")
+    return " · ".join(parts)
+
+
+def chart_line(rows: list[dict]) -> str:
+    """'AS01: 821 chart (hiyerarşide) · 86 sistem chart'ı · 13 SFC; AS02: …'; proje satırı 'X (proje, birden çok AS): …'."""
+    out = []
+    for r in rows:
+        t = chart_text(r)
+        if t:
+            out.append(f"{r['label']}{' (proje, birden çok AS)' if r.get('scope') == 'project' else ''}: {t}")
+    return "; ".join(out)
+
+
+def ph_chart_map(summaries) -> dict:
+    """[(proje klasörü, PlantHierarchy.summary())] -> {proje klasörü: (chart, sfc)}; yalnız yapısı doğrulanmış hiyerarşiler."""
+    out = {}
+    for pd, s in summaries:
+        if s.get("confidence") == "high":
+            ob = s.get("objects") or {}
+            out[pd] = (ob.get("chart", 0), ob.get("sfc", 0))
+    return out
+
+
+def _analyze_chart_counts(src: Source, d, an: Analysis) -> None:
+    """`an.chart_counts`: AS başına PH chart / SFC + LOADREFS sistem chart sayısı (veri yoksa boş)."""
+    folders = []
+    for b in an.as_folders:
+        if not b.counts:
+            continue
+        link = an.blockmap.for_folder(b.info.path) if getattr(an, "blockmap", None) else None
+        folders.append((_project_dir(b.info), b.as_label, link.station_name if link else "", link.program_name if link else ""))
+    if not folders:
+        return
+    errors: list = []
+    items = collect_loadrefs_system_charts(src, {f[0] for f in folders}, errors=errors)
+    for rel, why in errors:
+        _unk(an, "loadrefs", rel, f"LOADREFS.LOG okunamadı: {why}")
+    ph = ph_chart_map((s.get("project_dir", ""), s) for s in an.plant_hierarchies.values())
+    an.chart_counts = chart_count_rows(folders, ph, items)
+
+
 def _analyze_project_class(an: Analysis) -> None:
     """Proje standart sınıfı: sayılabilir ölçütler (eşikler PROJECT_CLASS_*). Plant hierarchy okunuyor (`an.plant_hierarchies`)
     ama ölçüt DEĞİL: mevcut bir eşik kuralı yok (kullanıcı kararı bekliyor), yalnız metrics'te bilgi."""
@@ -2131,6 +2270,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Versiyon tespiti", log, _versions, an)
     _stage(an, "Gerekli setup / add-on", log, _analyze_required_setups, an)
     _stage(an, "Plant Hierarchy (AMDBase.db)", log, _analyze_plant_hierarchy, src, d, an)
+    _stage(an, "Chart sayımı (PH + LOADREFS)", log, _analyze_chart_counts, src, d, an)
     _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)
 
     log("Kontroller...")

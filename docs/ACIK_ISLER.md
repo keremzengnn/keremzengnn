@@ -31,12 +31,27 @@ Kim bekliyor: K = kullanıcı, A = agent / geliştirici, D = dış (Siemens / m�
 | 5 | Siemens block adı tanıma önerisi | K (karar) | APL / Basis `block_changes` listesiyle block adından Siemens tanıma önerildi; kod değişmedi, karar bekliyor | K: evet / hayır. Evetse A: `block_changes_V10.0SP2.csv` adlarından yalnız kaynaklı tanıma, author kalıbı önceliği korunur |
 | 6 | ES üzerinde OS kuran projede OS durumu riski | A (+K teyit) | OS nesnesi ES PC'sinde: ES ↔ server ayrımı OS nesnesi kanıtına dayanıyor; kanıt yoksa ad kuralı (yanlış ES → server dönüşümü gerilemeye yol açmıştı) | A: bu şekilli ikinci gerçek örnekte `fark` ile bak; K: teklif çiftiyle doğrula |
 | 7 | 'C-Library' teklif kalemi | K | Ürün adı bilinmiyor (`_SC` author'lu müşteri library'si olabilir); ürün adı uydurulmaz | K: kalemin ne olduğunu söyler; yoksa ekip manuel kalır |
-| 8 | ES / PC rol kuralı sınırı: 'OS nesnesi olan ES adlı PC' | A | Ad kuralı ile OS nesnesi kanıtı çatışırsa nesne kazanır; OS nesnesiz 'WinCC Appl.' için ad kuralı korunuyor. Gerçek projede yalnız bir şekil görüldü | A: yeni gerçek projede çatışma görülürse DECISIONS'a ekle |
+| 8 | ES / PC rol kuralı sınırı: 'OS nesnesi olan ES adlı PC' | A (karar verildi, 2026-12-15) | Karar: OS nesnesi olan 'WinCC Appl.' PC server (DECISIONS). OS nesnesiz 'WinCC Appl.' için ad kuralı korunuyor. Gerçek projede yalnız bir şekil görüldü | A: yeni gerçek projede çatışma görülürse DECISIONS'a ekle |
 | 9 | `kb.py` Ek C alakasız kaynaklar | A (Düşük) | Ek C'de alakasız doküman kaynağı listeleniyor | A: sıralama / süzme; öncelik düşük |
 | 10 | Bir müşteri teklifi (gerçek çift) | K / D | Teklif gelmedi; ölçümde 'yalnız upgrade' çifti sayısı artmadı | K: teklifi + backup'ı yerele koyup `tools/teklif_degerlendir.py --set` ile ölçer. Kural: 'yalnız upgrade' çifti gerilememeli |
 | 11 | Release tag `v1.1.0` + exe doğrulaması | K / A | `__version__` = pyproject = CHANGELOG ilk başlık = 1.1.0 (tutarlı). Tag, son CI ve `D:\Claude_Terminal\PCS7Analyzer_exe` içeriği bu ortamdan görülemiyor: bilinmiyor | A: `git tag` listesi boş; push + CI yeşil sonrası tag. K: exe klasöründeki dosya adı / sürüm `PCS7Analyzer-1.1.0.exe` mi kontrol eder |
 | 12 | Ekran görüntüsü / Eigen araştırması notu | - (bilgi) | Eigen ajanı CFC içeriğini okuyor, biz okumuyoruz. DOTS ikili format açık değil; tersine çözme 2-4 hafta, sonuç belirsiz: ÖNERİLMEZ | Karar değişmedikçe iş yok (`ACIK_KAPATMA_PLANI.md` 'Yapılmayacaklar') |
 | 13 | Müşteri adı sızıntısı (git geçmişi + `gap_*.md`) | K (karar) | `docs/gap_*.md` dosyaları artık P1…P7 ile maskeli (temizlendi); `3cb2618` ve `0d4d335` commit mesajlarında müşteri adı geçiyor (geçmiş, yeniden yazılmaz). Repo public. History rewrite kullanıcı onayı ister | K: commit mesajları için karar (yeniden yazma yapılmaz; sonraki mesajlarda nötr ad) |
+
+## Eigen karşılaştırması (2026-12-15, 'Project understanding' demo çıktıları)
+| Eigen bilgisi | Durum | Not |
+|---|---|---|
+| Multiproject üyeleri + rolleri + yol | Yapıldı | Envanter 'Projeler': Rol (Automation system / Engineering-OS / Master data library) + Yol; .s7l satırı eklendi |
+| Rack MLFB, güç kaynağı | Yapıldı (veri okunduysa) | 'Hardware' sayfasında zaten vardı; 'Mevcut durum' HW satırına Rack / PS eklendi (hwtree / export'ta okunmuşsa) |
+| CPU üzerindeki arayüzler (DP, PN-IO X5/X8, portlar) | Yapılamıyor | Arayüz submodule'leri hOmSave7'de MLFB / port adıyla okunmuyor; MLFB'den kesin çıkarım tablosu yok. Çözüm: CPU arayüz kayıtlarının (HATTRIB / HATTRME) çözümü, gerçek proje + `.cfg` çifti gerekir |
+| 'Rack içinde ayrı IO kartı yok' | Yapılamıyor | Çıkarım 'modül yok' bilgisine dayanır; HW'si okunamayan station'da yanlış olur, yazılmadı |
+| Plant hierarchy ağacı | Yapıldı (önceki tur) | `analyze.plant_hierarchies` + 'Plant hierarchy' sayfası |
+| Chart sayımı: hiyerarşideki chart / SFC | Yapıldı | PH'den (klasörlere atanmış nesne); projede birden çok AS varsa AS'e bölünemez, proje satırı |
+| Chart sayımı: '@' sistem chart'ı | Yapıldı | LOADREFS.LOG başlık yolu ile AS'e ada göre eşlenir; log yoksa yazılmaz |
+| CPU'da çalışan toplam chart (Eigen: 29 = 8 sistem + 20 control module + APL runtime) | Kısmen | Sistem chart'ı + hiyerarşi chart'ı ayrı yazılıyor; 'control module' ayrımı (CM türü) yok: chart tipi AMDBase.db'de yok |
+| Chart adı + yorum + işlev (blok sayısı) tablosu | Yapılamıyor | AMDBase.db'de chart adı yok (yalnız klasör ve nesne ID); DOTS ikili formatı açık değil (tersine çözme önerilmez, madde 12). LOADREFS'ten türeyen adlar kullanıcı chart'ı olarak yazılmadı |
+| Çalışma bağlamı (OB32 1000 ms, OB100) | Yapılamıyor | Chart ↔ run sequence / OB grubu DOTS'ta; CPU parametre eşlemesi yok (madde 3) |
+| F-ilgili chart (chart bazında) | Yapılamıyor | Chart içeriği okunmadığından chart bazında F bilgisi yok; AS bazında F-System block / F-capable CPU zaten raporda |
 
 ## Bu turda kapananlar (2026-12-14 / 15, `cd0b2ae` .. `3cb2618`)
 - Mock müşteri uçtan uca turu (`cd0b2ae`): 18 sentetik senaryo, `tests/mock_customer.py`, 13 genel düzeltme.

@@ -81,6 +81,8 @@ class Inventory:
     os_sigs: dict = field(default_factory=dict)          # {OS proje path: client_signature} (sadece client)
     confirm: list = field(default_factory=list)          # [confirm.ConfirmItem]: doğrulanamayanlar -> 'Teyit edilecekler'
     plant_hier: list = field(default_factory=list)       # [(proje etiketi, AMDBase.db rel, parsers.plant_hierarchy.PlantHierarchy)] (eski kopyalar hariç)
+    folder_rows: list = field(default_factory=list)      # 'Block klasörleri' satırlarıyla paralel: (proje klasörü, AS etiketi, station, S7 program, dolu mu)
+    chart_rows: list = field(default_factory=list)       # analyze.chart_count_rows sonucu (AS başına chart sayımı)
 
     def add_confirm(self, topic: str, action: str, where: str = "") -> None:
         item = ConfirmItem(topic, action, where)
@@ -125,16 +127,25 @@ def _mp_of(d: DiscoveryResult, rel_dir: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _projects(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
-    sh = Sheet("Projeler", ["Tür", "Ad", "Multiproject", "En yeni tarih"])
+    from .analyze import _project_dir
+    sh = Sheet("Projeler", ["Tür", "Ad", "Multiproject", "En yeni tarih", "Rol", "Yol"], widths=[14, 30, 22, 18, 40, 50])
     for m in d.multiprojects:
-        sh.rows.append(["Multiproject", Path(m).stem, Path(m).stem, ""])
+        sh.rows.append(["Multiproject", Path(m).stem, Path(m).stem, "", "Multiproject", m.rsplit("/", 1)[0] if "/" in m else ""])
     stems = Counter(Path(p).stem.lower() for p in d.projects)
+    as_dirs = {_project_dir(b) for b in d.block_folders if not b.is_library and not b.is_empty}
+    os_dirs = {o.project[:-4].rsplit("/", 1)[0] if o.project.lower().endswith((".s7p", ".s7l")) else o.project
+               for o in d.os_projects if o.project and o.project != "-" and not o.is_library}
     for p in d.projects:
         pd = p.rsplit("/", 1)[0] if "/" in p else ""
         newest = _iso(max((e.mtime for e in src.entries if not pd or e.rel.startswith(pd + "/")), default=0))
         inv.projects_meta.append((Path(p).stem, pd, newest))
         name = Path(p).stem + (f" ({pd})" if stems[Path(p).stem.lower()] > 1 else "")   # aynı isimli kopya: konum
-        sh.rows.append(["Proje", name, _mp_of(d, pd), newest])
+        roles = (["Automation system"] if pd in as_dirs else []) + (["Engineering-OS"] if pd in os_dirs else [])
+        sh.rows.append(["Proje", name, _mp_of(d, pd), newest, " + ".join(roles), pd or "."])
+    for lp in d.libraries:           # .s7l: master data library (OS / block şablonları); AS değil
+        ld = lp.rsplit("/", 1)[0] if "/" in lp else ""
+        newest = _iso(max((e.mtime for e in src.entries if not ld or e.rel.startswith(ld + "/")), default=0))
+        sh.rows.append(["Library", Path(lp).stem, _mp_of(d, ld), newest, "Master data library", ld or "."])
     inv.sheets.append(sh)
 
 
@@ -770,6 +781,7 @@ def _count_cell(counts: dict) -> str:
 
 def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, set[int]]:
     """Kompakt block envanteri: dolu klasör başına bir satır + sadece dikkat edilecek block'lar tek tek (standart library'ler sayı)."""
+    from .analyze import _project_dir
     folders = Sheet("Block klasörleri", ["Proje", "AS", "Block sayısı", "Library'ler", "Dikkat edilecek block"])
     folder_paths: list[str] = []
     chart_cells: list[str] = []                      # folders.rows ile paralel; hiç ES_MAP kaydı yoksa sütun eklenmez
@@ -809,6 +821,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             inv.warnings.append(f"{info.path}: okunamadı ({e})")
             folders.rows.append([proj, as_lab, "", f"HATA: {e}", ""])
             chart_cells.append("")
+            inv.folder_rows.append((_project_dir(info), label, lk.station_name if lk else "", lk.program_name if lk else "", False))
             folder_paths.append(info.path)
             continue
         if _is_h_spare_program(info, bf, d, bm):
@@ -828,6 +841,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         folders.rows.append([proj, as_lab, _count_cell(bf.counts), _library_cell(bf, unv_authors),
                              _attention_cell(cats)])
         chart_cells.append(_chart_cell(bf))
+        inv.folder_rows.append((_project_dir(info), label, lk.station_name if lk else "", lk.program_name if lk else "", bool(bf.counts)))
         for n in subblk.chart_counters(bf).get("notes", ()):
             inv.warnings.append(f"{info.path}: {n}")
         folder_paths.append(info.path)
@@ -1308,6 +1322,20 @@ def _hw_line(items: Counter, extra: list[str]) -> str:
     return head + (f"; {tail}" if tail else "") + "".join(f"; {x}" for x in extra)
 
 
+def _rack_ps_parts(items) -> list[str]:
+    """Rack ve güç kaynağı (HW ağacında / export'ta okunduysa): ['Rack UR2', 'PS 405 10A ×2']; okunmadıysa boş liste.
+    CPU üzerindeki arayüzler (DP / PN-IO portları) burada YOK: backup'ta MLFB'den kesin çıkmıyor."""
+    from .hw_view import merge_items
+    c: Counter = Counter()
+    for (kind, mlfb, model, _fw), n in merge_items(items).items():
+        if kind in ("Rack", "PS"):
+            nm = _short_hw_name(kind, mlfb, model)
+            if nm:
+                label = f"Rack {nm}" if kind == "Rack" and not nm.lower().startswith("rack") else nm
+                c[(0 if kind == "Rack" else 1, label)] += (n or 1)
+    return [f"{t} ×{n}" if n > 1 else t for (_, t), n in sorted(c.items())]
+
+
 def _short_hw_name(kind: str, mlfb: str, model: str) -> str:
     """Mevcut durum satırı için kısa ad: 'CPU 315-2 PN/DP', 'CP 342-5', 'IM 158-0AD01' (parantez açıklaması yok; Released
     açıklaması yoksa IM adı MLFB'den)."""
@@ -1679,13 +1707,18 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     if inv.plant_hier:      # tek satır: 'Plant hierarchy: N düğüm, kök M, derinlik D (proje)'; ayrıntı 'Plant hierarchy' sayfası
         rows.append(["Plant hierarchy", "Hiyerarşi", "; ".join(f"{ph_state_text(ph)} ({lab})" for lab, _rel, ph in inv.plant_hier)
                      + " -> 'Plant hierarchy' sayfası"])
+    if inv.chart_rows:      # AS başına tek satırda: 'AS01: N chart (hiyerarşide) · M sistem chart'ı · K SFC'
+        from .analyze import chart_line
+        rows.append(["Chart", "Chart sayımı", chart_line(inv.chart_rows)])
 
     # 3) Hardware: station başına tek satır (export); export'u olmayan proje -> backup taraması (çıkarım)
     for st in sorted(inv.hw_stations, key=lambda s: s["name"].lower()):
         extra = (["F-capable"] if st["f_capable"] else []) + (["PDM kullanımı var"] if st["pdm"] else [])
-        rows.append(["Hardware", st["name"], _hw_line(st["items"], extra)])
+        rows.append(["Hardware", st["name"], _hw_line(st["items"], extra + _rack_ps_parts(st["items"]))])
+    from .hw_view import tree_items
     for ts in sorted((t for t in inv.hw_tree_stations if t.project not in stale), key=lambda t: t.name.lower()):
-        rows.append(["Hardware", ts.name, ts.line])
+        rp = _rack_ps_parts(tree_items(ts.nodes).get(ts.name) or {})
+        rows.append(["Hardware", ts.name, ts.line + "".join(f" · {x}" for x in rp)])
     scan_sts = _scan_stations(inv, stale)
     for name, items in sorted(scan_sts.items(), key=lambda x: x[0].lower()):
         rows.append(["Hardware", name, _scan_line(items)])
@@ -1781,6 +1814,36 @@ def _plant_hierarchy(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     inv.sheets.append(sh)
 
 
+def _chart_counts(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
+    """AS başına chart sayımı: hiyerarşiye atanmış chart / SFC (Plant Hierarchy) + '@' sistem chart'ı (LOADREFS.LOG).
+    'Block klasörleri' sayfasına 'Chart' sütunu (veri varsa) + 'Mevcut durum' için `inv.chart_rows`. İki sayı birbirinin
+    yerine kullanılmaz; PH yoksa chart sayısı yazılmaz."""
+    from .analyze import chart_count_rows, chart_text, collect_loadrefs_system_charts, ph_chart_map
+    if not inv.folder_rows:
+        return
+    stale, _ = _stale_dirs(inv)
+    folders = [(pd, lab, st, prog) for pd, lab, st, prog, filled in inv.folder_rows if filled and pd not in stale]
+    errors: list = []
+    items = collect_loadrefs_system_charts(src, {f[0] for f in folders}, skip=stale, errors=errors)
+    for rel, why in errors:
+        inv.warnings.append(f"{rel}: LOADREFS.LOG okunamadı: {why}")
+    ph = ph_chart_map((rel.rsplit("/", 2)[0] if rel.count("/") >= 2 else "", p.summary()) for _lab, rel, p in inv.plant_hier)
+    inv.chart_rows = chart_count_rows(folders, ph, items)
+    sh = next((s for s in inv.sheets if s.name == "Block klasörleri"), None)
+    if not inv.chart_rows or sh is None or len(sh.rows) != len(inv.folder_rows):
+        return
+    by = {(r["project_dir"], r["label"]): r for r in inv.chart_rows if r["scope"] == "as"}
+    cells = [chart_text(by[(pd, lab)]) if (pd, lab) in by else "" for pd, lab, _s, _p, _f in inv.folder_rows]
+    if any(cells):
+        sh.headers = list(sh.headers) + ["Chart"]
+        for r, c in zip(sh.rows, cells):
+            r.append(c)
+    proj = [f"{r['label']}: {chart_text(r)}" for r in inv.chart_rows if r["scope"] == "project" and chart_text(r)]
+    if proj:
+        sh.note = ((sh.note + " ") if sh.note else "") + (
+            "Birden çok AS'li projede hiyerarşiye atanmış chart AS'e bölünemez, proje toplamı: " + "; ".join(proj) + ".")
+
+
 def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     """'Bağlantılar' sayfası (NetPro, backup'tan): station · bağlantı adı · partner · aynı proje. Bağlantı yoksa sayfa yazılmaz."""
     from . import netpro_view
@@ -1824,6 +1887,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     log("Symbol table'lar...")
     stage("Symbol table", _symbols, src, d, inv)
     stage("Plant Hierarchy", _plant_hierarchy, src, d, inv)
+    stage("Chart sayımı", _chart_counts, src, d, inv)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
     stage("WinCC bağlantıları", _wincc_conn, src, d, inv)
