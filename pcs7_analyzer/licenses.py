@@ -397,7 +397,7 @@ def single_pc_evidence(an, o) -> int:
 def counts_from_analysis(an) -> LicenseInputs:
     """Backup'tan istasyon sayıları. Rol proje adından gelir; kesinleşmemişse (role_note) server / client sayısı BOŞ
     (manuel). Standby server ayrı paket (redundant: server + standby). Sayı tahmin edilmez."""
-    from .readiness import analysis_station_counts, pc_station_evidence
+    from .readiness import analysis_station_counts, pc_station_evidence, single_pcs
     pcev = pc_station_evidence(getattr(an, "netpro", None))
     sc = analysis_station_counts(an)      # istasyon sayıları (rapor / envanter / teklif ile TEK kaynak)
     es_any = any(o.in_es for o in an.os_projects)
@@ -425,7 +425,7 @@ def counts_from_analysis(an) -> LicenseInputs:
         notes.append("OS Server sayısı boş: rol kesinleşmedi (" + ", ".join(unsure_srv[:6]) + "); adet manuel girilmeli.")
     else:      # server / standby rolü bilinen projeler: adet yazılır (redundant: server + standby = 2 paket)
         n_srv, n_stby = roles.get("server", 0), roles.get("standby", 0)
-        if n_srv or n_stby or roles.get("client"):   # HW Config PC station'ları: istasyon sayısıyla (rapor / teklif) aynı tek kaynak
+        if n_srv or n_stby or roles.get("client") or sc["server"]:   # HW Config PC station'ları: istasyon sayısıyla (rapor / teklif) aynı tek kaynak
             n_srv, n_stby = sc["server"], sc["standby"]
         if n_srv or n_stby:
             counts["os_server"] = n_srv + n_stby
@@ -451,10 +451,10 @@ def counts_from_analysis(an) -> LicenseInputs:
             if not k and len(grp) < 2:
                 blind.append(grp[0].info.name)
         only_single = not any(roles.get(k) for k in ("server", "standby", "client"))
-        if only_single and len(by_name) == 1 and len(pcev["os"]) > total:
-            total = len(pcev["os"])          # WinCC Appl. (Ref.) taşıyan OS PC station'ları: aynı projeyi çalıştıran single station'lar
+        if only_single and len(by_name) == 1 and len(single_pcs(pcev)) > total:
+            total = len(single_pcs(pcev))          # WinCC Appl. (Ref.) taşıyan OS PC station'ları: aynı projeyi çalıştıran single station'lar
             blind = []
-            notes.append(f"OS Single Station PC'leri (HW Config PC station, WinCC Appl. / Ref.): {', '.join(pcev['os'])}.")
+            notes.append(f"OS Single Station PC'leri (HW Config PC station, WinCC Appl. / Ref.): {', '.join(single_pcs(pcev))}.")
         total = max(total, sc["single"])
         counts["os_single"] = total
         notes.append(f"OS Single Station: {total} ({len(by_name)} OS projesi"

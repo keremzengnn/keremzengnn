@@ -55,11 +55,21 @@ def is_es_name(name: str) -> bool:
     return any(_ES_TOKEN.match(t) for t in toks)
 
 
+class _Evidence(dict):
+    """pc_station_evidence sonucu (6 anahtarlı dict) + yapı kanıtı: master_os = altında OS nesnesi olan 'WinCC Appl.' PC'leri,
+    ref = yalnız 'WinCC Appl. Ref.' taşıyan PC'ler."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.master_os: list[str] = []
+        self.ref: list[str] = []
+
+
 def pc_station_evidence(netpro) -> dict[str, list[str]]:
     """HW Config PC station'larından PC rolleri (PcStation.apps) -> PC station adları:
     'es' = adı ES / ENG ile başlayan ya da ES üzerindeki client (…CLNTES); 'ph' = Process Historian;
     'client' = WinCC Appl. Client (Ref.); 'standby' = WinCC Appl. (stby); 'os' = WinCC Appl. / Ref. (server ya da single)."""
-    out: dict[str, list[str]] = {"es": [], "os": [], "master": [], "standby": [], "client": [], "ph": []}
+    out = _Evidence({"es": [], "os": [], "master": [], "standby": [], "client": [], "ph": []})
     seen: set = set()
     for p in sorted(getattr(netpro, "pc_stations", None) or [],
                     key=lambda x: (str(getattr(x, "project", "") or ""), str(getattr(x, "name", "")))):
@@ -70,6 +80,10 @@ def pc_station_evidence(netpro) -> dict[str, list[str]]:
         seen.add(key)
         if "ph" in apps:
             out["ph"].append(name)
+        elif "wincc" in apps and getattr(p, "os_obj", None) is True:
+            out["os"].append(name)              # altında OS nesnesi var = server / single, ad ES / ENG olsa da ES değil
+            out["master"].append(name)
+            out.master_os.append(name)
         elif is_es_name(name):
             out["es"].append(name)
         elif "client" in apps:
@@ -78,9 +92,20 @@ def pc_station_evidence(netpro) -> dict[str, list[str]]:
             out["standby"].append(name)
         elif apps & {"wincc", "wincc_ref"}:
             out["os"].append(name)
+            if "wincc_ref" in apps and "wincc" not in apps:
+                out.ref.append(name)
             if "wincc" in apps:
                 out["master"].append(name)          # Ref. değil: server yapısında server sayısı bundan
     return out
+
+
+def single_pcs(pcs: dict) -> list[str]:
+    """Single station PC'leri: OS PC'leri; OS nesneli 'WinCC Appl.' PC'si ile birlikte 'WinCC Appl. Ref.' PC'leri de varsa
+    OS nesneli PC server'dır (single'a girmez), Ref. PC'leri single station'dır."""
+    os_ = list(pcs.get("os") or [])
+    if getattr(pcs, "master_os", None) and getattr(pcs, "ref", None):
+        return [n for n in os_ if n not in set(pcs.master_os)]
+    return os_
 
 
 ROLE_UNSURE_MARK = "rol proje adından belirlenemedi"      # analyze._analyze_os: rolü addan çıkmayan OS projesi notu
@@ -148,7 +173,12 @@ def station_counts(roles: Counter | dict, h_system: bool, es_present: bool = Fal
     if es_present:
         out["es"] = max(out["es"], 1)
     if pcs:
-        if pcs.get("os") and out["single"] and not (out["server"] or out["standby"] or out["client"]):
+        if getattr(pcs, "master_os", None) and getattr(pcs, "ref", None) and not (out["server"] or out["standby"] or out["client"]):
+            # OS nesneli 'WinCC Appl.' PC'leri = server; Ref. PC'leri single station (OS projesi single-user görünse de)
+            n_srv = len(pcs.master_os)
+            out["single"] = max(len(pcs.ref), out["single"] - n_srv)
+            out["server"] = n_srv
+        elif pcs.get("os") and out["single"] and not (out["server"] or out["standby"] or out["client"]):
             out["single"] = max(out["single"], len(pcs["os"]))
         elif out["server"] or out["standby"] or out["client"]:      # server / client yapısı: PC başına sayı
             # server PC'leri: 'WinCC Appl.' (master) + standby PC'ler; standby PC'nin uygulaması da 'WinCC Appl.' olabilir,

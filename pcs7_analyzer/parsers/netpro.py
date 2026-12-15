@@ -29,6 +29,8 @@ from . import hwtree
 
 REL_CONN_OWNER = 52                 # HRELATI RELID: bağlantı tablosu sahibi (S) -> tablo (T)
 OBJ_CONN_TABLE = 1331969            # VERBTAB.TYPE = HRELATI TOBJTYP (bağlantı tablosu)
+REL_APP_OS = 86                     # HRELATI RELID: 'WinCC Appl.' (S) -> OS nesnesi (T); gerçek projelerde görüldü
+OBJ_OS = 17895425                   # ... TOBJTYP = OS nesnesi (SIMATIC Manager'da WinCC Appl. altındaki 'OS')
 _PC_STATION_FALLBACK = 1315651      # hw_codes.json station_types "PC station" (HATTRIB 'SIMATIC PC Station')
 
 
@@ -74,6 +76,9 @@ class PcStation:
     n_connection_tables: int = 0    # RELID 52 ile bu station'a bağlı CO tablosu sayısı
     source: str = ""
     apps: list = field(default_factory=list)   # PC uygulamaları: 'wincc', 'wincc_ref', 'standby', 'client', 'ph'
+    # 'WinCC Appl.' altında OS nesnesi: True = var (server / single), False = yok (ES), None = projede bu bilgi okunamadı
+    # (hiçbir 'WinCC Appl.' için OS ilişkisi yok -> tahmin yok, ad kuralı)
+    os_obj: bool | None = None
 
 
 @dataclass
@@ -157,6 +162,7 @@ class _Hw:
         self.objs: dict[tuple[int, int], dict] = {}
         self.rel_up: dict[tuple[int, int], tuple[int, int]] = {}
         self.rel_sub: dict[tuple[int, int], tuple[int, int]] = {}
+        self.os_obj: set[tuple[int, int]] = set()                  # altında OS nesnesi olan uygulamalar
         self.owner: dict[int, tuple[tuple[int, int], str]] = {}     # tablo no -> ((OBJTYP, ID), HRELATI yolu)
         for d, rel in sorted(dirs.items()):
             for r in _rows(src, rel, unknown) or []:
@@ -175,6 +181,8 @@ class _Hw:
                     continue
                 if rid in hwtree.REL_UP:
                     self.rel_up.setdefault((st, si), (t, i))
+                elif rid == REL_APP_OS and t == OBJ_OS:
+                    self.os_obj.add((st, si))                      # 'WinCC Appl.' -> altındaki OS nesnesi
                 elif rid == hwtree.REL_MODULE_SUB:
                     self.rel_sub.setdefault((t, i), (st, si))
                 elif rid == REL_CONN_OWNER and t == OBJ_CONN_TABLE:
@@ -249,6 +257,7 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
     h = _Hw(src, prefix, hwdirs, index, unknown) if hwdirs else None
     # PC station'lar (hOmSave7 OBJLEVEL 5, station OBJTYP = "PC station")
     pcs: dict[tuple[int, int], PcStation] = {}
+    wincc_apps: list[tuple[PcStation, bool]] = []
     if h is not None:
         for (t, i), o in h.objs.items():
             if _int(o.get("OBJLEVEL")) == hwtree.LVL_STATION and t == pc_code:
@@ -262,6 +271,11 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
                 pc = pcs.get((_int(st.get("OBJTYP")), _int(st.get("ID"))))
                 if pc is not None:
                     pc.apps.append(kind)
+                    if kind == "wincc":
+                        wincc_apps.append((pc, (t, i) in h.os_obj))
+        if any(has for _, has in wincc_apps):               # ilişki bu projede okunabiliyor: OS'siz 'WinCC Appl.' = ES
+            for pc, has in wincc_apps:
+                pc.os_obj = bool(has) or bool(pc.os_obj)
     if conn is None:
         out.pc_stations += sorted(pcs.values(), key=lambda p: p.name)
         return
