@@ -426,8 +426,7 @@ class Analysis:
     comm_matches: list = field(default_factory=list)                 # list[parsers.comm_params.CommMatch] (instance ID <-> NetPro bağlantısı)
     tcon_pars: dict = field(default_factory=dict)                    # {AS etiketi: [parsers.comm_params.TconPar]} (Modbus TCON_PAR IP / port)
     plant_hierarchies: dict = field(default_factory=dict)            # {proje adı: PlantHierarchy.summary() + root_names / source} (AMObjs/AMDBase.db)
-    plant_hier_libraries: list = field(default_factory=list)         # AMDBase.db'si olan library (.s7l) proje adları (PH okunmadı, ayrı not)
-    chart_counts: list = field(default_factory=list)                 # [dict(label, project_dir, scope, charts, sfc, system)] (`chart_count_rows`)
+    plant_hier_libraries: list = field(default_factory=list)         # AMDBase.db'si olan library (.s7l) proje adları (PH okunmadı, ayrı not)    chart_counts: list = field(default_factory=list)                 # [dict(label, project_dir, scope, charts, sfc, system)] (`chart_count_rows`)
 
     @property
     def as_folders(self) -> list:
@@ -1816,6 +1815,42 @@ def _analyze_plant_hierarchy(src: Source, d, an: Analysis) -> None:
     an.plant_hier_libraries = sorted({ph_label(x) for x in lib_found})
 
 
+def os_key(o) -> str:
+    """`an.os_details` / `inv.os_details` anahtarı: OS proje yolu (tekil); .mcp kökteyse OS adı."""
+    return getattr(o, "path", "") or getattr(o, "name", "") or "?"
+
+
+def custom_fb_header_names(blocks) -> set[str]:
+    """Custom FB header adları (faceplate eşlemesi için): yalnız integratör + şifreli tanınmayan author'lu FB (unique_custom_fb ile
+    aynı kategori kuralı); symbol'den türetilen ad ('... (symbol)') header adı değildir. blocks = (tür, numara, ad, kategori)."""
+    from .parsers.subblk import CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS
+    return {n.strip().upper() for kind, _nr, n, cat in blocks
+            if kind == "FB" and cat in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS) and n and not n.rstrip().endswith("(symbol)")}
+
+
+def _analyze_os_details(src: Source, d, an: Analysis) -> None:
+    """Her gerçek OS projesi için `parsers.os_detail.os_detail` (picture boyutu, bağlantı, dil, time sync, picture tree, script,
+    faceplate ...). PH özeti `an.plant_hierarchies`'ten verilir (AMDBase.db tekrar okunmaz). Bölüm hataları OsDetail.notes'ta;
+    okunamayan her not uyarı + unknown.log'a. Bir OS'un hatası diğerlerini durdurmaz."""
+    from .parsers.os_detail import os_detail, os_project_dir
+    names = custom_fb_header_names((x.kind, x.number, x.name, x.category) for b in an.as_folders for x in b.custom_blocks)
+    phs = list((an.plant_hierarchies or {}).values())
+    an.os_details = {}
+    for o in d.os_projects:
+        if o.is_library:
+            continue
+        proj = os_project_dir(o.path)
+        mine = [s for s in phs if s.get("project_dir") == proj] if proj else []
+        try:
+            det = os_detail(src, o, ph=mine or None, read_ph=False, custom_fb_names=names)
+        except Exception as ex:  # noqa: BLE001 - bir OS projesinin hatası diğerlerini durdurmaz
+            _unk(an, "os_detail", o.path or o.name, f"OS detayı okunamadı ({type(ex).__name__}: {ex})")
+            continue
+        an.os_details[os_key(o)] = det
+        for n in det.notes:
+            _unk(an, "os_detail", o.path or o.name, f"OS detayı: {n}")
+
+
 # --- Chart sayımı (Plant Hierarchy + LOADREFS.LOG; analiz ve envanter aynı yardımcıları kullanır) -------------------------
 
 def collect_loadrefs_system_charts(src: Source, proj_dirs, skip=(), errors: list | None = None) -> list[dict]:
@@ -2207,6 +2242,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     d = discover_source(src)
     an = Analysis(source=src.label, target=target, tool_version=__version__,
                   created=datetime.now().isoformat(timespec="minutes"), discovery=d, manual=manual or ManualInputs())
+    an.os_details = {}      # düz attribute (rapor.json'a girmez): {OS proje yolu: OsDetail}; envanter yeniden okumaz
     an.warnings += d.warnings
     an.warnings += an.manual.load_warnings
     _stage(an, "Farklı tarihli backup'lar", log, _analyze_backups, src, d, an)
@@ -2288,6 +2324,8 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Gerekli setup / add-on", log, _analyze_required_setups, an)
     _stage(an, "Plant Hierarchy (AMDBase.db)", log, _analyze_plant_hierarchy, src, d, an)
     _stage(an, "Chart sayımı (PH + LOADREFS)", log, _analyze_chart_counts, src, d, an)
+    log("OS detayı (picture / bağlantı / dil / script)...")
+    _stage(an, "OS detayı", log, _analyze_os_details, src, d, an)
     _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)
 
     log("Kontroller...")

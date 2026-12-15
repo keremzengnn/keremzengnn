@@ -220,7 +220,7 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
             try:
                 from .index_page import write_inventory_summary
                 from .inventory import build_inventory_source, write_outputs
-                inv = build_inventory_source(src, log)
+                inv = build_inventory_source(src, log, analysis=an)      # OS detayı / PO analizden (tekrar okunmaz)
                 write_outputs(inv, out_dir)
                 write_inventory_summary(inv, out_dir)
                 log(f"Envanter: {out_dir / 'envanter.xlsx'}")

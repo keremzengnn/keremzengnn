@@ -55,8 +55,8 @@ def test_current_state_has_no_source_column(inv_out):
 def test_unchanged_sheets_headers(inv_out):
     """A5: OS projeleri / Projeler / Uyarılar / Teyit edilecek noktalar başlıkları ve satır yapısı değişmez."""
     inv, _ = inv_out
-    assert inv.sheet("OS projeleri").headers == ["OS", "Rol", "Yer", "Multiproject", "WinCC build", "Custom picture",
-                                                  "Son değişiklik"]
+    assert inv.sheet("OS projeleri").headers[:7] == ["OS", "Rol", "Yer", "Multiproject", "WinCC build", "Custom picture",
+                                                      "Son değişiklik"]       # mevcut 7 sütun aynı; yenileri sonda (OS_EXTRA_HEADERS)
     assert inv.sheet("Projeler").headers[:1] == ["Tür"]
     assert inv.sheet("Teyit edilecekler").headers == ["Sorumlu", "Konu", "Yapılacak", "Nerede"]
     if inv.has("Uyarılar"):
@@ -113,7 +113,7 @@ def test_hw_from_backup_and_export(inv_out):
 def test_os_projects_one_row(inv_out):
     inv, _ = inv_out
     sh = inv.sheet("OS projeleri")
-    assert sh.headers == ["OS", "Rol", "Yer", "Multiproject", "WinCC build", "Custom picture", "Son değişiklik"]
+    assert sh.headers[:7] == ["OS", "Rol", "Yer", "Multiproject", "WinCC build", "Custom picture", "Son değişiklik"]
     rows = {(r[0], r[2]): r for r in sh.rows}
     assert rows[("OS_SRV1", "ES")][1] == "server" and rows[("OS_SRV1", "OS PC kopyası")][5] == 5
     assert rows[("OS_SRV1_StBy", "ES")][1] == "standby"

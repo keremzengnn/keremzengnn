@@ -226,6 +226,23 @@ class PackageSource(ZipSource):
         self.original_label = orig
         self.entries = sorted((Entry(r, size, mtime) for r, size, mtime, _ in rows), key=lambda e: e.rel)
         self._included = {r for r, _, _, inc in rows if inc and r in self._info}
+        # custom PDL özeti (collect: _pcs7_pdl_info.csv): {rel: (kind, PdlInfo | None)}; os_detail PDL içeriği yerine bunu kullanır
+        self.pdl_infos: dict = {}
+        try:
+            from .parsers.os_detail import PDL_INFO_FILE, PDL_INFO_HEADER, pdl_info_from_row
+            if PDL_INFO_FILE in self._info:
+                import csv as _csv
+                import io as _io
+                rd = _csv.reader(_io.StringIO(self.zf.read(PDL_INFO_FILE).decode("utf-8", "replace")))
+                head = next(rd, None)
+                if head and head[0] == PDL_INFO_HEADER:
+                    next(rd, None)
+                    for r in rd:
+                        x = pdl_info_from_row(r)
+                        if x:
+                            self.pdl_infos[x[0]] = (x[1], x[2])
+        except Exception as ex:  # noqa: BLE001 - özet okunamazsa os_detail eski davranışa (kırpılmış PDL / liste) döner
+            self.warnings.append(f"Paket PDL özeti okunamadı ({type(ex).__name__})")
         if progress:      # rapora uyarı olarak yazılmaz: orijinal yol kullanıcı adı / müşteri klasörü içerir (yalnız log)
             progress(f"Paket: {len(self.entries)} dosya ({len(self._included)} içerikli); büyük dosyaların sadece "
                      "adı / boyutu / tarihi var")

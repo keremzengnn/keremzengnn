@@ -130,6 +130,13 @@ def _discovery_needed(low: str, name: str, size: int) -> bool:
         return size <= 16 * 1024 * 1024               # chart referans listesi (chart adları / hiyerarşi yolu)
     if "/es_loc/" in p and "/gen/" in p and name.endswith((".log", ".out", ".ini", ".ret")):
         return size <= 1_000_000
+    if "/wincproj/" in p or p.count("/") <= 2:                   # OS projesi küçük konfigürasyon dosyaları (os_detail.options)
+        if name == "ssm.cfg" and "/ssm/" in p:
+            return size <= 256 * 1024                            # OS Project Editor ekran düzeni (biçim henüz çözülmedi; 9-175 KB)
+        if name == "pcs7blockiconmigration.cfg" and "/wscripts/" in p:
+            return size <= 64 * 1024
+        if name == "projectdata.xml" and "/webnavigator/" in p:
+            return size <= 64 * 1024
     return False
 
 
@@ -239,6 +246,7 @@ def collect(source: Path, out_zip: Path, log=print, deep: bool = False) -> dict:
             w.writerow(["rel", "size", "mtime", "included", "not"])
             w.writerows(rows)
             zf.writestr(MANIFEST, buf.getvalue().encode("utf-8"))
+            _write_pdl_info(zf, src, log, stats)
     log(f"Paket: {out_zip} — {stats['included']}/{stats['files']} dosya içerikli, "
         f"{stats['bytes_included'] / 1e6:.0f} MB / {stats['bytes_total'] / 1e6:.0f} MB "
         f"(zip: {out_zip.stat().st_size / 1e6:.0f} MB)")
@@ -246,6 +254,28 @@ def collect(source: Path, out_zip: Path, log=print, deep: bool = False) -> dict:
         log(f"Derin paket: {stats['deep_files']} dosya, {stats['deep_bytes'] / 1e6:.0f} MB; "
             f"bütçe / boyut nedeniyle alınmayan: {stats['deep_skipped']} (manifest 'not' sütunu)")
     return stats
+
+
+def _write_pdl_info(zf: zipfile.ZipFile, src: Source, log, stats: dict) -> None:
+    """Custom PDL'ler pakete yalnız liste olarak girer; picture boyutu / gömülü script bilgisi PDL içeriğinden gelir. Tam backup
+    okunurken her custom PDL için küçük özet satırı yazılır (`_pcs7_pdl_info.csv`: genişlik, yükseklik, C / VBS action var mı,
+    kaydeden WinCC sürümü); `PackageSource` bunu os_detail'e sunar -> paket = orijinal. Hata paketi durdurmaz."""
+    from .parsers.os_detail import PDL_INFO_FILE, PDL_INFO_HEADER, PDL_INFO_VERSION, collect_pdl_info_rows
+    try:
+        rows = collect_pdl_info_rows(src, log)
+    except Exception as ex:  # noqa: BLE001
+        stats["errors"].append(f"PDL özeti: {type(ex).__name__}: {ex}")
+        log(f"UYARI: PDL özeti alınamadı ({ex})")
+        return
+    stats["pdl_info"] = len(rows)
+    if not rows:
+        return
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow([PDL_INFO_HEADER, PDL_INFO_VERSION])
+    w.writerow(["rel", "kind", "width", "height", "c_action", "vbs_action", "saved_with"])
+    w.writerows(rows)
+    zf.writestr(PDL_INFO_FILE, buf.getvalue().encode("utf-8"))
 
 
 def _add(zf: zipfile.ZipFile, src: Source, e, limit: int | None = None) -> None:

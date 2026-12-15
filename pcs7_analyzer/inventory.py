@@ -83,6 +83,8 @@ class Inventory:
     plant_hier: list = field(default_factory=list)       # [(proje etiketi, AMDBase.db rel, parsers.plant_hierarchy.PlantHierarchy)] (eski kopyalar hariç)
     folder_rows: list = field(default_factory=list)      # 'Block klasörleri' satırlarıyla paralel: (proje klasörü, AS etiketi, station, S7 program, dolu mu)
     chart_rows: list = field(default_factory=list)       # analyze.chart_count_rows sonucu (AS başına chart sayımı)
+    os_details: dict = field(default_factory=dict)       # {OS proje yolu: parsers.os_detail.OsDetail} (analizden ya da burada okunur)
+    po: object = None                                    # parsers.po_count.PoEstimate (Mevcut durum 'Lisans / PO'; analizle aynı okuyucu)
 
     def add_confirm(self, topic: str, action: str, where: str = "") -> None:
         item = ConfirmItem(topic, action, where)
@@ -1082,6 +1084,295 @@ def _wincc_conn(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
                                 sorted([[c.os_project, c.name, c.channel] for c in conns]), widths=[28, 36, 28]))
 
 
+# --- OS detayı (parsers.os_detail) + Lisans / PO ---------------------------------------------------------------------------
+
+OS_EXTRA_HEADERS = ["Picture boyutu", "Diller", "Bağlantı", "Time sync", "Picture tree", "Custom script"]
+OS_SHEET_WIDTHS = [22, 16, 16, 26, 14, 14, 18, 30, 30, 34, 24, 26, 30]    # OS projeleri: 7 mevcut + OS_EXTRA_HEADERS sütunları
+OS_DETAIL_SHEET = "OS detayı"
+OS_DETAIL_HEADERS = ["OS", "Konu", "Değer", "Durum", "Not"]
+_CONN_LABELS = (("named", "named"), ("tcpip", "TCP/IP"), ("industrial_ethernet", "Industrial Ethernet"), ("opc", "OPC"),
+                ("s7_1200_1500", "S7-1200/1500"), ("profibus", "PROFIBUS"), ("system_info", "System Info"),
+                ("diğer", "diğer"), ("kanal çözülemedi", "kanalı çözülemedi"))
+_STATUS_TEXT = {"FOUND": "Okundu", "PARTIAL": "Kısmen okundu", "NOT_PARSABLE": "Okunamadı", "NOT_IN_BACKUP": "Backup'ta yok"}
+
+
+def _st(det, key: str) -> str:
+    s = det.status.get(key)
+    return s.status if s is not None else "NOT_PARSABLE"
+
+
+def _plain_reason(fs) -> str:
+    """Okunamayan alanın düz metin nedeni (neden sınıfı harfi kullanıcıya gösterilmez)."""
+    c = getattr(fs, "reason_class", "")
+    note = (getattr(fs, "note", "") or "").lower()
+    if c == "B" or fs is None:
+        return "biçim çözülemedi"
+    if c == "A":
+        return "backup'ta bulunamadı"
+    if c == "C":
+        if "paket" in note:
+            return "pakete girmiyor"
+        if "sınır" in note:
+            return "dosya boyutu sınırı aşıldı"
+        if " yok" in note:
+            return "backup'ta bulunamadı"
+        return "kısmen okunabildi"
+    return "normalde proje backup'ında saklanmaz"
+
+
+def _res_cell(det) -> str:
+    """'1920x847 · 5, 1680x839 · 1'; yalnız okunduysa, kısmi ise okunan sayı eklenir, okunamadıysa '-'."""
+    st = _st(det, "resolution")
+    if st == "FOUND" and not det.pdl.get("custom"):
+        return "yok"                                    # custom picture yok
+    if not det.resolution or st not in ("FOUND", "PARTIAL"):
+        return "-"
+    txt = ", ".join(f"{k} · {v}" for k, v in det.resolution.most_common())
+    if st == "PARTIAL":
+        txt += f" ({sum(det.resolution.values())}/{det.pdl.get('custom', 0)} picture okundu)"
+    return txt
+
+
+def _conn_cell(det) -> str:
+    """'named 3 · TCP/IP 1 · OPC 11'; bağlantı yoksa 'yok', okunamadıysa '-'."""
+    if _st(det, "connections") not in ("FOUND", "PARTIAL"):
+        return "-"
+    parts = [f"{lab} {det.connections[k]}" for k, lab in _CONN_LABELS if det.connections.get(k)]
+    return " · ".join(parts) if parts else "yok"
+
+
+def _time_sync_text(det) -> str:
+    if _st(det, "time_sync") not in ("FOUND", "PARTIAL"):
+        return "-"
+    t = det.time_sync or {}
+    if not t.get("configured"):
+        return "kayıt yok"
+    parts = ["aktif" if t.get("active") else "devre dışı"]
+    parts += [f"{k} {n}" for k, n in sorted((t.get("devices") or {}).items())]
+    if t.get("third_party"):
+        parts.append("3rd party sync")
+    return " · ".join(parts)
+
+
+def _lang_text(det) -> str:
+    if _st(det, "languages") not in ("FOUND", "PARTIAL") or not det.languages:
+        return "-"
+    return ", ".join(det.languages) + (f" (varsayılan {det.default_language})" if det.default_language else "")
+
+
+def _tree_cell(det) -> str:
+    """'n picture; custom k/m' (+ PH picture nesnesi); picture tree yoksa 'yok', okunamadıysa '-'."""
+    if _st(det, "picture_tree") not in ("FOUND", "PARTIAL"):
+        return "-"
+    pt = det.picture_tree
+    if not pt:
+        return "yok"
+    return f"{pt.get('pictures', 0)} picture; custom {pt.get('custom_in_tree', 0)}/{pt.get('custom_total', 0)}"
+
+
+def _script_cell(det) -> str:
+    """'Pas 1 · fct 1 · bmo 1 · bac 1' (custom) + doğrulanmışsa 'PDL içi n'; hiç yoksa 'yok', okunamadıysa '-'."""
+    s = det.scripts
+    if not s or _st(det, "scripts") not in ("FOUND", "PARTIAL"):
+        return "-"
+    parts = [f"{lab} {s.get(k, 0)}" for lab, k in (("Pas", "c_action_custom"), ("fct", "c_function"), ("bmo", "vbs_module"),
+                                                    ("bac", "vbs_action")) if s.get(k, 0)]
+    if _st(det, "embedded") == "FOUND" and det.embedded.get("any"):
+        parts.append(f"PDL içi {det.embedded['any']}")
+    return " · ".join(parts) if parts else "yok"
+
+
+def os_extra_cells(det) -> list[str]:
+    """'OS projeleri' sayfasının yeni sütunları (OS_EXTRA_HEADERS sırasıyla); detay okunamadıysa '-'."""
+    if det is None:
+        return ["-"] * len(OS_EXTRA_HEADERS)
+    lang = ", ".join(det.languages) if _st(det, "languages") in ("FOUND", "PARTIAL") and det.languages else "-"
+    return [_res_cell(det), lang, _conn_cell(det), _time_sync_text(det).replace("kayıt yok", "yok"), _tree_cell(det), _script_cell(det)]
+
+
+def _os_po_rows(inv: Inventory, o) -> list[tuple[str, str]]:
+    """Bu OS projesinin Info.LicCount değerleri: [(Konu, Değer)] (yoksa boş)."""
+    po = getattr(inv, "po", None)
+    if po is None:
+        return []
+    pref = (o.path.rstrip("/") + "/") if o.path else ""
+    out = []
+    for rel, (n, _mt) in sorted((getattr(po, "os_po_by_project", None) or {}).items()):
+        if (not pref or rel.startswith(pref)) and n:
+            out.append(("OS RT PO (Info.LicCount)", str(n)))
+    for rel, (a, lt, _mt) in sorted((getattr(po, "os_archive_by_project", None) or {}).items()):
+        if (not pref or rel.startswith(pref)) and (a or lt):
+            out.append(("Archive tag (Info.LicCount)", f"{a + lt} ({a} + {lt} long time)"))
+    return out
+
+
+def os_detail_rows(det, inv: Inventory | None = None, o=None) -> list[list[str]]:
+    """Bir OS projesinin 'OS detayı' satırları: [Konu, Değer, Durum, Not]. Durum düz metin (Okundu / Kısmen okundu / Okunamadı /
+    Backup'ta yok); Okunamadı / Backup'ta yok için Not = 'Dış girdi gerekli: <neden>'. Değerlerde müşteri adı yok."""
+    rows: list[list[str]] = []
+
+    def add(label: str, value: str, key: str, stat_override: str = "") -> None:
+        fs = det.status.get(key)
+        stat = stat_override or (fs.status if fs is not None else "NOT_PARSABLE")
+        note = f"Dış girdi gerekli: {_plain_reason(fs)}" if stat in ("NOT_PARSABLE", "NOT_IN_BACKUP") else ""
+        rows.append([label, value or "-", _STATUS_TEXT[stat], note])
+
+    p = det.pdl
+    add("Picture (PDL)", (f"toplam {p.get('total', 0)} · custom {p.get('custom', 0)} · faceplate "
+                          f"{p.get('faceplate', 0) + p.get('f_faceplate', 0)} · typicals {p.get('typicals', 0)} · "
+                          f"sistem {p.get('system', 0)}") if p else "-", "pdl")
+    add("Picture boyutu (custom picture)", _res_cell(det), "resolution")
+    e = det.embedded
+    n_c = p.get("custom", 0) if p else 0
+    if _st(det, "embedded") == "FOUND":
+        emb = (f"C action {e.get('c', 0)} · VBS {e.get('vbs', 0)} · toplam {e.get('any', 0)} / {n_c} custom picture"
+               if n_c else "custom picture yok")
+    elif e:
+        emb = f"doğrulanamadı ({e.get('examined', 0)}/{n_c} custom picture incelendi)"
+    else:
+        emb = "-"
+    add("PDL içi script (custom picture)", emb, "embedded")
+    s = det.scripts
+    add("Custom script dosyaları", (f"C action (Pas) {s.get('c_action_custom', 0)} · C fonksiyon (fct) {s.get('c_function', 0)} · "
+                                    f"VBS modül (bmo) {s.get('vbs_module', 0)} · VBS action (bac) {s.get('vbs_action', 0)}"
+                                    f" · standart Pas {s.get('c_action_std', 0)}") if s else "-", "scripts")
+    if det.saved_with:
+        n_saved = sum(det.saved_with.values())               # okunan custom picture sayısı (hepsi okunduysa tam)
+        add("PDL'leri son kaydeden WinCC sürümü", ", ".join(f"{k} · {v}" for k, v in det.saved_with.most_common())
+            + ("" if n_saved >= n_c else f" ({n_saved}/{n_c} picture okundu)"), "resolution",
+            "FOUND" if n_saved >= n_c else "PARTIAL")
+    add("Bağlantılar (named / TCP/IP / OPC)", _conn_cell(det), "connections")
+    add("Proje dilleri", _lang_text(det), "languages")
+    if det.alarm_languages:
+        rows.append(["Alarm metin dilleri", ", ".join(det.alarm_languages), "Okundu", ""])
+    add("Time synchronization (OS)", _time_sync_text(det), "time_sync")
+    add("AS saat senkronizasyonu (CPU / CP)", "-", "as_time_sync")
+    pt = det.picture_tree
+    add("Picture tree", (f"{pt.get('pictures', 0)} picture · derinlik {pt.get('depth', 0)} · custom picture'ın "
+                         f"{pt.get('custom_in_tree', 0)}/{pt.get('custom_total', 0)}'i ağaçta") if pt else _tree_cell(det), "picture_tree")
+    ph = pt.get("ph_picture_links") if pt else None
+    if ph is not None:
+        same = "sayılar eşit" if ph == pt.get("pictures", 0) else "sayılar farklı"
+        add("Picture tree ↔ Plant Hierarchy", f"picture tree {pt.get('pictures', 0)} · PH picture nesnesi {ph} ({same})",
+            "picture_tree_ph")
+    elif pt:
+        add("Picture tree ↔ Plant Hierarchy", "-", "picture_tree_ph")
+    f = det.faceplates
+    if f:
+        add("Faceplate PDL", f"APL {f.get('apl', 0)} · F {f.get('f', 0)} · Logic Matrix {f.get('lm', 0)} · SFC {f.get('sfc', 0)} · "
+            f"diğer {f.get('other', 0)} · custom faceplate {f.get('custom', 0)} (custom FB adıyla tam eşleşen)", "faceplates")
+    a = det.alarm
+    add("Alarm Logging", " · ".join(f"{lab} {a[k]}" for k, lab in (("classes", "class"), ("types", "type"), ("groups", "group"),
+                                                                  ("blocks", "block"), ("messages", "message")) if k in a) or "-", "alarm")
+    ar = det.archive
+    add("Archive / rapor", " · ".join(f"{lab} {ar[k]}" for k, lab in (("pv_archives", "process value archive"), ("cycles", "cycle"),
+                                                                      ("archive_tags", "archive tag (Tlg.mdf)"),
+                                                                      ("user_archives", "user archive"), ("report_jobs", "report job"))
+                                      if k in ar) or "-", "archive")
+    u = det.users
+    add("User Administrator", " · ".join(f"{lab} {u[k]}" for k, lab in (("users_groups", "kullanıcı + grup"), ("areas", "area"),
+                                                                       ("permissions", "permission")) if k in u) or "-", "users")
+    o_ = det.options
+    names = [lab for k, lab in (("web_navigator", "Web Navigator"), ("opc_da_config", "OPC DA"), ("redundancy_data", "Redundancy"),
+                                ("lifebeat", "Lifebeat"), ("block_icon_migration", "Block icon migration")) if o_.get(k)]
+    add("Opsiyon dosyaları", ", ".join(names) if names else "yok", "options")
+    add("Runtime başlangıç listesi", ", ".join(det.startup_apps) or "-", "startup")
+    add("Ekran / monitör düzeni (OS Project Editor)", "-", "ssm_resolution")
+    add("Başlangıç picture / runtime pencere ayarı", "-", "startup_picture")
+    add("Picture metin dilleri", "-", "picture_text_languages")
+    if inv is not None and o is not None:
+        for label, val in _os_po_rows(inv, o):
+            rows.append([label, val, "Okundu", ""])
+    return rows
+
+
+def _custom_fb_names_inv(inv: Inventory, stale: set) -> set[str]:
+    """Custom FB header adları ('Bloklar' sayfasıyla aynı kategori; library projesi / eski kopya hariç)."""
+    from .analyze import custom_fb_header_names
+    blocks = []
+    for info, _bf in inv.block_data:
+        if info.project in stale or getattr(info, "is_library", False):
+            continue
+        blocks += [(r[3], r[4], str(r[5]), r[2]) for r in _special_rows_of(inv, info) if len(r) > 5]
+    return custom_fb_header_names(blocks)
+
+
+def _po(src: Source, d: DiscoveryResult, inv: Inventory, analysis=None) -> None:
+    """Backup'tan PO (analizle aynı okuyucu `po_count.po_estimate`; analiz verildiyse onun sonucu, tekrar okunmaz)."""
+    po = getattr(analysis, "po", None) if analysis is not None else None
+    if po is None:
+        from .parsers.po_count import po_estimate
+        from .unknown import UnknownRecorder
+        po = po_estimate(src, unknown=UnknownRecorder())
+    inv.po = po
+
+
+def po_summary_line(po, os_projects) -> str:
+    """'AS RT PO: N (proje: n · ...) · OS RT PO: M · Archive tag: K'. Kaynak `licenses.po_from_backup` (rapor 'Lisans ihtiyacı' ile
+    aynı hesap: AS RT PO = MELDOM instance toplamı, OS PO / archive tag = Info.LicCount); okunamayan '-'. Değer uydurulmaz."""
+    from types import SimpleNamespace
+    from . import licenses
+    ns = SimpleNamespace(po=po, os_projects=[SimpleNamespace(info=o) for o in os_projects])
+    bk = licenses.po_from_backup(ns)
+
+    def part(key: str, label: str, per: list | None) -> str:
+        b = bk.get(key)
+        if not b:
+            return f"{label}: -"
+        txt = f"{label}: {b['qty']}"
+        per = [(n, c) for n, c in (per or []) if c]
+        if len(per) > 1 and sum(c for _n, c in per) == b["qty"]:
+            txt += " (" + " · ".join(f"{n}: {c}" for n, c in per[:6]) + (" · …" if len(per) > 6 else "") + ")"
+        return txt
+    as_per = licenses.as_po_projects(po) if po is not None else []
+    os_per = [(lb, n) for lb, n, _mt in (bk.get("os_po") or {}).get("per_project", [])]
+    return " · ".join((part("as_rt_po", "AS RT PO", as_per),
+                       part("os_po", "OS RT PO", os_per), part("archive_tags", "Archive tag", None)))
+
+
+def _os_details(src: Source, d: DiscoveryResult, inv: Inventory, analysis=None) -> None:
+    """Her OS projesi için os_detail: analizin okuduğu varsa o (tekrar okunmaz), yoksa burada (PH inv.plant_hier'den). 'OS projeleri'
+    sayfasına yeni sütunlar eklenir, 'OS detayı' sayfası yazılır."""
+    from .analyze import os_key
+    from .parsers.os_detail import os_detail, os_project_dir, ph_project_dir
+    prior = getattr(analysis, "os_details", None) or {}
+    stale, _ = _stale_dirs(inv)
+    names = _custom_fb_names_inv(inv, stale)
+    for o in d.os_projects:
+        if o.is_library:
+            continue
+        k = os_key(o)
+        det = prior.get(k)
+        if det is None:
+            proj = os_project_dir(o.path)
+            mine = [ph for _lab, rel, ph in inv.plant_hier if proj and ph_project_dir(rel) == proj]
+            try:
+                det = os_detail(src, o, ph=mine or None, read_ph=False, custom_fb_names=names)
+            except Exception as ex:  # noqa: BLE001 - bir OS'un hatası diğerlerini durdurmaz
+                inv.warnings.append(f"OS detayı okunamadı ({type(ex).__name__}): {o.name}")
+                continue
+            for n in det.notes:
+                inv.warnings.append(f"OS detayı ({o.name}): {n}")
+        inv.os_details[k] = det
+    sh = inv.os_sheet
+    if sh is not None and len(sh.rows) == len(d.os_projects):
+        sh.headers = list(sh.headers[:7]) + OS_EXTRA_HEADERS
+        sh.widths = list(OS_SHEET_WIDTHS)
+        for row, o in zip(sh.rows, d.os_projects):
+            row[:] = row[:7] + ([""] * len(OS_EXTRA_HEADERS) if o.is_library else os_extra_cells(inv.os_details.get(os_key(o))))
+    rows: list[list] = []
+    for o, role, yer in inv.os_rows:
+        det = inv.os_details.get(os_key(o))
+        if det is None:
+            continue
+        rows.append([o.name, " · ".join(x for x in (role, yer, wincc_build_label(o.wincc_build)) if x), "", "", ""])
+        rows += [[""] + r for r in os_detail_rows(det, inv, o)]
+    if rows:
+        inv.sheets.append(Sheet(OS_DETAIL_SHEET, list(OS_DETAIL_HEADERS), rows, widths=[26, 40, 74, 16, 46], wrap_cols=[2, 4],
+                                note="Her OS projesi için: proje adı satırı, altında konu / değer. Okunamayan alanlar için gereken dış girdi "
+                                     "Not sütununda."))
+
+
 def wincc_build_label(build: str) -> str:
     """'V07.03.20.04' -> aynen; 'Vxx.00.00.00' (.00.00 ile biten: format dizisi olabilir) veya boş -> '' (hücre boş kalır)."""
     if not build or build.endswith(".00.00"):
@@ -1775,6 +2066,10 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     # 4) OS: proje başına tek satır
     rows += _os_state_rows(inv, stale)
 
+    # 4b) Lisans / PO: analiz raporunun 'Lisans ihtiyacı' satırıyla aynı hesap (licenses.po_from_backup)
+    if getattr(inv, "po", None) is not None:
+        rows.append(["Lisans", "Lisans / PO", po_summary_line(inv.po, [o for o in d.os_projects if o.project not in stale])])
+
     # 5) Symbol table (ayrı dosya)
     if inv.symbol_sheets:
         syms = next((s for s in inv.symbol_sheets if s.name == "Semboller"), None)
@@ -1910,7 +2205,8 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
         inv.add_confirm(topic, action, where)
 
 
-def build_inventory_source(src: Source, log=None) -> Inventory:
+def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
+    """analysis: aynı kaynaktan üretilmiş `analyze.Analysis` (varsa OS detayı ve PO tekrar okunmaz: tek kaynak)."""
     log = log or (lambda m: None)
     log("Keşif...")
     d = discover_source(src)
@@ -1941,6 +2237,9 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
     stage("WinCC bağlantıları", _wincc_conn, src, d, inv)
+    stage("PO", _po, src, d, inv, analysis)
+    log("OS detayı...")
+    stage("OS detayı", _os_details, src, d, inv, analysis)
     stage("Kurulu yazılım / lisans export'ları", _software, src, d, inv)
     stage("NetPro bağlantıları", _netpro, src, d, inv)
     stage("OS rol kanıtı", _os_role_evidence, inv)
@@ -1981,7 +2280,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
 
 # Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
-SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus", "Plant hierarchy", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar", "Arayüzler",
+SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus", "Plant hierarchy", None, "OS projeleri", OS_DETAIL_SHEET, "WinCC bağlantıları", "Bağlantılar", "Arayüzler",
                "Projeler", "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 

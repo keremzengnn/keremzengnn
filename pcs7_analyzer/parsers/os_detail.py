@@ -329,6 +329,91 @@ def pdl_info(d: bytes) -> PdlInfo:
     return info
 
 
+def scan_custom_pdls(src, custom, pdl_head: int = PDL_HEAD, budget: int = PDL_BUDGET):
+    """Custom PDL'leri küçükten büyüğe okur: (entry, kind, PdlInfo | None). kind: ok / not_ole / budget / not_read (pakette içerik yok,
+    özet de yok) / read_error. Paket (`PackageSource.pdl_infos`, `_pcs7_pdl_info.csv`) özeti varsa PDL içeriği okunmaz, kayıtlı
+    sonuç kullanılır: paket = orijinal (kırpılmış PDL başı yanıltmaz). `custom`: OS başına tek proje (bütçe OS başınadır)."""
+    stored = getattr(src, "pdl_infos", None) or {}
+    used = 0
+    for e in sorted(custom, key=lambda x: (int(x.size or 0), x.rel)):
+        if e.rel in stored:
+            kind, info = stored[e.rel]
+            yield e, kind, info
+            continue
+        if used >= budget:
+            yield e, "budget", None
+            continue
+        try:
+            d = src.read_head(e.rel, pdl_head)
+        except FileNotFoundError:
+            yield e, "not_read", None
+            continue
+        except Exception:  # noqa: BLE001
+            yield e, "read_error", None
+            continue
+        used += len(d)
+        try:
+            info = pdl_info(d)
+        except Exception:  # noqa: BLE001
+            info = PdlInfo()
+        yield e, ("ok" if info.ole else "not_ole"), info
+
+
+PDL_INFO_FILE = "_pcs7_pdl_info.csv"
+PDL_INFO_HEADER = "#pcs7_pdl_info"
+PDL_INFO_VERSION = "1"
+
+
+def pdl_info_row(rel: str, kind: str, info: PdlInfo | None) -> list[str]:
+    """Paket özet satırı: rel, kind, genişlik, yükseklik, C action (1/0/boş), VBS (1/0/boş), kaydeden sürüm."""
+    w, h = (info.size if info is not None and info.size else ("", ""))
+    flag = lambda v: "" if v is None else ("1" if v else "0")  # noqa: E731
+    return [rel, kind, str(w), str(h), flag(info.c_action if info else None), flag(info.vbs_action if info else None),
+            (info.saved_with or "") if info else ""]
+
+
+def pdl_info_from_row(r: list[str]):
+    """-> (rel, kind, PdlInfo | None) veya None (bozuk satır)."""
+    if len(r) < 7 or r[1] not in ("ok", "not_ole", "budget", "read_error"):
+        return None
+    if r[1] in ("budget", "read_error", "not_ole"):
+        return r[0], r[1], (PdlInfo() if r[1] == "not_ole" else None)
+    try:
+        size = (int(r[2]), int(r[3])) if r[2] and r[3] else None
+    except ValueError:
+        return None
+    t = lambda v: None if v == "" else v == "1"  # noqa: E731
+    return r[0], "ok", PdlInfo(ole=True, dir_complete=True, size=size, c_action=t(r[4]), vbs_action=t(r[5]),
+                               saved_with=r[6] or None)
+
+
+def collect_pdl_info_rows(src, log=None) -> list[list[str]]:
+    """Paketleme sırasında (tam backup okunurken) her custom PDL için özet satırı: OS projesi (GraCS'in üst klasörü) başına
+    `scan_custom_pdls` ile aynı bütçe / sıra. Okunan PDL yoksa boş liste. Hata istisna fırlatmaz (PDL başına yalıtılmış)."""
+    from .wincc import picture_kind
+    groups: dict[str, list] = {}
+    for e in src.entries:
+        parts = e.rel.split("/")
+        if len(parts) >= 2 and parts[-2].lower() == "gracs" and e.name.lower().endswith(".pdl") \
+                and picture_kind("gracs/" + e.name.lower()) == "custom":
+            groups.setdefault("/".join(parts[:-2]), []).append(e)
+    rows: list[list[str]] = []
+    for osdir, lst in sorted(groups.items()):
+        n = 0
+        try:
+            for e, kind, info in scan_custom_pdls(src, lst):
+                if kind == "not_read":
+                    continue
+                rows.append(pdl_info_row(e.rel, kind, info))
+                n += 1
+        except Exception as ex:  # noqa: BLE001
+            if log:
+                log(f"UYARI: PDL özeti alınamadı ({type(ex).__name__})")
+        if log and lst:
+            log(f"  PDL özeti: {n}/{len(lst)} custom picture")
+    return rows
+
+
 # ---------------------------------------------------------------------------
 # yardımcılar
 # ---------------------------------------------------------------------------
@@ -409,9 +494,11 @@ def _s(v: bytes) -> str:
 # ana fonksiyon
 # ---------------------------------------------------------------------------
 def os_detail(src, os_project, ph=None, pdl_head: int = PDL_HEAD, pdl_budget: int = PDL_BUDGET,
-              max_mdf: int = MAX_MDF, read_ph: bool = True) -> OsDetail:
+              max_mdf: int = MAX_MDF, read_ph: bool = True, custom_fb_names=None) -> OsDetail:
     """src: Source (entries, read_head, read_bytes, materialize). os_project: OsProjectInfo veya OS klasörünün göreli yolu.
-    ph: PlantHierarchy (veya liste); verilmezse ve read_ph ise ES projesindeki AMObjs/AMDBase.db okunur (picture bağlantı sayısı için)."""
+    ph: PlantHierarchy / `PlantHierarchy.summary()` sözlüğü (veya liste); verilmezse ve read_ph ise ES projesindeki
+    AMObjs/AMDBase.db okunur (picture bağlantı sayısı için). read_ph=False + ph yok: PH okunmaz (analiz zaten okudu).
+    custom_fb_names: custom FB header adları; '@PG_<ad>[_...].pdl' tam eşleşenler `faceplates['custom']` olur."""
     path = _os_path(os_project)
     det = OsDetail(_os_name(path, os_project))
     pref = path + "/" if path else ""
@@ -429,6 +516,11 @@ def os_detail(src, os_project, ph=None, pdl_head: int = PDL_HEAD, pdl_budget: in
                 fn(det, files, pref)
         except Exception as ex:  # noqa: BLE001 - bölüm yalıtılır, diğerleri sürer
             det.notes.append(f"{name}: okunamadı ({type(ex).__name__})")
+    if custom_fb_names and det.faceplates:
+        try:
+            apply_custom_faceplates(det, files, pref, custom_fb_names)
+        except Exception as ex:  # noqa: BLE001
+            det.notes.append(f"faceplate: okunamadı ({type(ex).__name__})")
     det.status.setdefault("picture_text_languages", FieldStatus(
         NOT_PARSABLE, "B", "PDL 'Contents' içindeki çok dilli metin yapısı çözülmedi"))
     det.status.setdefault("as_time_sync", FieldStatus(
@@ -436,6 +528,25 @@ def os_detail(src, os_project, ph=None, pdl_head: int = PDL_HEAD, pdl_budget: in
     det.status.setdefault("startup_picture", FieldStatus(
         NOT_PARSABLE, "B", "Graphics Runtime başlangıç resmi / pencere ayarının .mdf'teki yeri bulunamadı"))
     return det
+
+
+def apply_custom_faceplates(det: OsDetail, files, pref, names) -> None:
+    """Custom FB header adıyla tam eşleşen faceplate PDL'leri: '@PG_<AD>.pdl' veya '@PG_<AD>_<sonek>.pdl' (ad sınırı '_' / uzantı).
+    det.faceplates['custom'] = eşleşen PDL sayısı, ['custom_types'] = eşleşen FB adı sayısı. Ad yazılmaz (sayı)."""
+    want = sorted({str(n).strip().upper() for n in names if str(n).strip()}, key=len, reverse=True)
+    pdl_n, hit = 0, set()
+    for e in _gracs_pdls(files, pref):
+        low = e.name.lower()
+        if not (low.startswith("@pg_") and low.endswith(".pdl")):
+            continue
+        rest = e.name[4:-4].upper()
+        for n in want:
+            if rest == n or rest.startswith(n + "_"):
+                pdl_n += 1
+                hit.add(n)
+                break
+    det.faceplates["custom"] = pdl_n
+    det.faceplates["custom_types"] = len(hit)
 
 
 def _gracs_pdls(files, pref):
@@ -482,27 +593,19 @@ def _pdl(src, det: OsDetail, files, pref, pdl_head: int, budget: int) -> None:
     det.sources["pdl"] = pref + "GraCS"
     # içerik: yalnız custom picture'lar (küçükten büyüğe, bütçe)
     emb = Counter()
-    used = 0
     sizes_read = 0
-    for e in sorted(custom, key=lambda x: (int(x.size or 0), x.rel)):
-        if used >= budget:
+    for _e, kind, info in scan_custom_pdls(src, custom, pdl_head, budget):
+        if kind == "budget":
             emb["budget_skipped"] += 1
             continue
-        try:
-            d = src.read_head(e.rel, pdl_head)
-        except FileNotFoundError:
+        if kind == "not_read":
             emb["not_read"] += 1                    # pakette yalnız listede
             continue
-        except Exception:  # noqa: BLE001
+        if kind == "read_error":
             emb["not_read"] += 1
             emb["read_error"] += 1
             continue
-        used += len(d)
-        try:
-            info = pdl_info(d)
-        except Exception:  # noqa: BLE001
-            info = PdlInfo()
-        if not info.ole:
+        if kind == "not_ole" or info is None or not info.ole:
             emb["not_ole"] += 1
             continue
         if info.size:
@@ -604,7 +707,7 @@ def _side_mdf(files, pref, osname: str, suffix: str):
 
 
 def _mdf_part(src, det: OsDetail, files, pref, max_mdf: int) -> None:
-    from .wincc_conn import parse_mdf
+    from .wincc_conn import parse_mdf_raw as parse_mdf
     main = _main_mdf(files, pref, det.os_project)
     mdf_keys = ("connections", "languages", "time_sync", "picture_tree", "alarm", "archive", "users", "startup")
     if main is None:
@@ -794,11 +897,30 @@ def _ph_picture_links(ph) -> int | None:
     pic = [k for k, v in OBJECT_KINDS.items() if v == "picture"]
     best = None
     for p in ph if isinstance(ph, (list, tuple)) else [ph]:
-        if p is None or not getattr(p, "tree_ok", False):
+        if isinstance(p, dict):                      # analiz özeti (PlantHierarchy.summary()): tekrar okuma yok
+            if not p.get("tree_ok"):
+                continue
+            n = int((p.get("objects") or {}).get("picture", 0))
+        elif p is None or not getattr(p, "tree_ok", False):
             continue
-        n = sum(1 for node in p.nodes.values() for o in node.objects if o[0] in pic)
+        else:
+            n = sum(1 for node in p.nodes.values() for o in node.objects if o[0] in pic)
         best = n if best is None else max(best, n)
     return best
+
+
+def os_project_dir(path: str) -> str:
+    """OS klasörünün bulunduğu S7 proje klasörü ('<proje>/wincproj/<OS>' -> '<proje>'); PH eşlemesi için."""
+    path = (path or "").strip("/")
+    i = path.lower().rfind("/wincproj/")
+    return path[:i] if i >= 0 else (path.rsplit("/", 1)[0] if "/" in path else "")
+
+
+def ph_project_dir(rel: str) -> str:
+    """'<proje>/AMObjs/AMDBase.db' -> '<proje>'."""
+    low = rel.lower().replace("\\", "/")
+    i = low.rfind("/amobjs/")
+    return rel.replace("\\", "/")[:i] if i >= 0 else ""
 
 
 def _ph_part(src, det: OsDetail, path: str, ph, read_ph: bool) -> None:
@@ -818,9 +940,7 @@ def _ph_part(src, det: OsDetail, path: str, ph, read_ph: bool) -> None:
 def _find_ph(src, path: str):
     """OS projesinin bulunduğu S7 projesindeki AMObjs/AMDBase.db (wincproj'un üst klasörü)."""
     from .plant_hierarchy import parse_amdbase
-    low = path.lower()
-    i = low.rfind("/wincproj/")
-    proj = path[:i] if i >= 0 else (path.rsplit("/", 1)[0] if "/" in path else "")
+    proj = os_project_dir(path)
     want = (proj + "/amobjs/amdbase.db").lower().lstrip("/")
     for e in src.entries:
         if e.rel.lower() == want:

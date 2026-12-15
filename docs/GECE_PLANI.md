@@ -5,11 +5,11 @@ Ajan kuralları: dosya sahipliği ayrı; yalnız Edit / Write; ortak ağaçta gi
 
 | # | İş | Durum |
 |---|---|---|
-| 1 | NetPro görünümü: Excel ve HW sayfasına bağlama (Tür / Aktif / Subnet / arayüzler), `checks.py` partner_station düzeltmesi | ajan çalışıyor |
-| 2 | NetPro çizimi NetPro gibi: bus çizgileri (Ethernet / PROFIBUS), CP kartından bus'a kablo, IPC CP / IE General'dan bus'a, tıklayınca bağlantılar aşağı açılır | sırada |
-| 3 | Envanter 'Mevcut durum': AS RT PO, OS RT PO, archive tag sayıları | sırada |
-| 4 | Envanter OS tarafı derinleştirme: ekran / çözünürlük, bağlantı türü, dil, custom script (C / VBS / PDL gömülü), time sync, picture tree ↔ plant hierarchy, faceplate sürümleri | araştırma sırada |
-| 5 | Siemens iç AI promptu (75 bölüm + 0A–0AT forensic) karşılaştırması: kapsam matrisi `docs/PROMPT_KAPSAM.md`; eksikleri kapat | sırada |
+| 1 | NetPro görünümü: Excel ve HW sayfasına bağlama (Tür / Aktif / Subnet / arayüzler), `checks.py` partner_station düzeltmesi | YAPILDI (9f7cfad) |
+| 2 | NetPro çizimi NetPro gibi: bus çizgileri, CP kartından bus'a kablo, tıklayınca aşağı açılan tablo | YAPILDI (9f7cfad) |
+| 3 | Envanter 'Mevcut durum': AS RT PO, OS RT PO, archive tag sayıları | YAPILDI |
+| 4 | Envanter OS tarafı: okuyucu `parsers/os_detail.py` YAPILDI (9f7cfad); envantere bağlama (OS projeleri sütunları + 'OS detayı' sayfası), wincc_conn 11 / 13 sütun düzeltmesi | YAPILDI |
+| 5 | Siemens iç AI promptu kapsam matrisi `docs/PROMPT_KAPSAM.md` YAPILDI; doğruluk düzeltmeleri 1–4 (FW bilinmeyen modül, 'yok' kapsamı, BLK_UNUSED, PDM / LM) YAPILDI (9f7cfad) | eksikler sırada (6–10) |
 | 6 | 'BACKUP FORENSIC COVERAGE' tablosu (alt sistem / beklenen konum / bulundu / parse / güven / eksik / dış girdi) + her 'VERİ YOK' için neden sınıfı A–J | 5'ten sonra |
 | 7 | Müşteriden istenecek veri listesi (66) ve saha doğrulama planı (68) çıktıları | 6'dan sonra |
 | 8 | Yeni exe / derin paket CI kontrolü (kullanıcı) | kullanıcıda |

@@ -13,7 +13,7 @@ import struct
 from dataclasses import dataclass
 
 MAX_MDF = 512 * 1024 * 1024     # ana OS .mdf (gerçek projede 367 MB) okunur; daha büyüğü (OSRT) değil
-_CONN_NC = (12, 14)          # sütun sayısı WinCC sürümüne göre değişir (12 / 14)
+_CONN_NC = (11, 12, 13, 14)  # sütun sayısı WinCC sürümüne göre değişir (11 / 12 / 13 / 14)
 _UNIT_NAMES = ("internal tag", "mpi", "profibus", "industrial ethernet", "slot plc", "tcp/ip", "named connections",
                "soft plc", "opc", "simatic", "system info", "profinet")
 
@@ -47,7 +47,33 @@ def _dec(v: bytes) -> str | None:
 
 
 def parse_mdf(data: bytes) -> tuple[list[tuple[str, str]], bool]:
-    """-> ([(bağlantı adı, kanal birimi adı)], mdf Tag Management tablosu içeriyor mu)."""
+    """-> ([(bağlantı adı, kanal birimi adı)], mdf Tag Management tablosu içeriyor mu).
+    Önce tablo adıyla (os_detail._connections: sütun sayısından bağımsız: 11 / 12 / 13 / 14); tablo zinciri çözülemezse
+    ham satır eşlemesi (`parse_mdf_raw`, eski davranış)."""
+    try:
+        from .os_detail import _Mdf, _connections
+        m = _Mdf(data)
+        if m.has("MCPTCONNECTION") and m.has("MCPTCHANNELUNIT"):
+            rows, ok = _connections(m)
+            if ok and "internal tag" in {ch.lower().strip() for ch in _unit_names(m)}:
+                return rows, True
+    except Exception:  # noqa: BLE001 - tablo okuyucu hatası ham eşlemeye düşer
+        pass
+    return parse_mdf_raw(data)
+
+
+def _unit_names(m) -> list[str]:
+    out = []
+    for _fx, vals in m.rows("MCPTCHANNELUNIT"):
+        n = _dec(vals[0]) if vals else None
+        if n:
+            out.append(n)
+    return out
+
+
+def parse_mdf_raw(data: bytes) -> tuple[list[tuple[str, str]], bool]:
+    """Ham sayfa satırlarından (tablo zinciri gerekmez): kanal birimi satırı 18 bayt sabit, bağlantı satırı 32 bayt sabit
+    + 2 değişken sütun, sütun sayısı 11-14."""
     from ..probes import _mdf_rows
     units: dict[int, str] = {}
     conns: list[tuple[int, int, str]] = []
