@@ -14,7 +14,7 @@ def analyses(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         from pcs7_analyzer import settings
         mp.setattr(settings, "offer_template_dirs", lambda: [])
-        for s in mc.SCENARIOS:
+        for s in (x for x in mc.SCENARIOS if not x.pcs):
             bk, _ = mc.build(root / s.name, s)
             an = osc.analyze(bk)
             out[s.name] = (s, an, osc.tool_items(an, osc.UPGRADE_ONLY))
@@ -28,10 +28,11 @@ def _items(an, ist):
 
 
 def test_catalog_shape():
-    assert len(mr.REQUESTS) >= 5 * len(mc.SCENARIOS)
+    scen = [s for s in mc.SCENARIOS if not s.pcs]         # elle PC yapılı senaryolar istek katalog dışı
+    assert len(mr.REQUESTS) >= 5 * len(scen)
     assert {r.kind for r in mr.REQUESTS} == set(mr.KINDS)
     assert len({r.name for r in mr.REQUESTS}) == len(mr.REQUESTS)
-    assert {r.scenario for r in mr.REQUESTS} == {s.name for s in mc.SCENARIOS}
+    assert {r.scenario for r in mr.REQUESTS} == {s.name for s in scen}
     assert "bos_form" in mr.summary_md()
 
 

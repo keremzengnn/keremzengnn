@@ -98,6 +98,18 @@ class AsSpec:
 
 
 @dataclass(frozen=True)
+class PcSpec:
+    """Elle tanımlı PC station (NetPro / HOBJECT1): apps = 'appl' (WinCC Appl.) | 'ref' (WinCC Appl. Ref.) | 'ph' (Process Historian);
+    os_obj: 'WinCC Appl.' altında OS nesnesi (HRELATI RELID 86 -> 17895425 = server / single kanıtı)."""
+    name: str
+    apps: tuple = ("appl",)
+    os_obj: bool = False
+
+
+_PC_APPS = {"appl": (APP_WINCC, "WinCC Appl."), "ref": (APP_REF, "WinCC Appl. Ref."), "ph": (APP_PH, "Process Historian")}
+
+
+@dataclass(frozen=True)
 class OsSpec:
     servers: int = 0
     redundant: bool = False
@@ -131,6 +143,8 @@ class Spec:
     odd_names: bool = False         # Türkçe karakter + boşluk + uzun yol
     multi_station_project: bool = False   # tüm AS'ler tek STEP 7 projesinde
     note: str = ""                  # katalog açıklaması
+    pcs: tuple = ()                 # PcSpec: dolu ise otomatik PC station listesi (es / servers / clients / ph) yerine bu yazılır
+    expect_counts: tuple = ()       # pcs ile birlikte: beklenen istasyon sayıları ((anahtar, adet), ...); gerçek yapıdan, spec alanlarından değil
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -354,6 +368,8 @@ def _write_hom(proj: Path, stations: list[dict], *, garbage: bool = False) -> No
             ho("s7hss30x", rack, 1315657, "PC", 3, u=(sid, typ))
             for ai, (code, name) in enumerate(st.get("apps", [])):
                 ho("ccs7pcxx", 300 + sid * 10 + ai, code, name, 2, u=(rack, 1315657))
+                if code == APP_WINCC and st.get("os_obj"):          # altında OS nesnesi: RELID 86 -> 17895425 (server / single kanıtı)
+                    rel("ccs7pcxx", 300 + sid * 10 + ai, code, 86, 900 + sid, 17895425)
             continue
         ho("s7hss30x", rack, 1315656, "UR2", 3)
         rel("s7hss30x", rack, 1315656, 1315819, sid, typ)
@@ -609,18 +625,20 @@ def build(root: Path, spec: Spec) -> tuple[Path, GroundTruth]:
     _write_os(bk, mp, spec, gt)
     # PC station'lar (ES / OS / PH) NetPro'da: OS_SRV projesinde (yoksa ayrı PCST projesi)
     pcs = []
-    for k in range(1, spec.es + 1):
+    for k, pc in enumerate(spec.pcs, 1):
+        pcs.append({"id": 0x400 + k, "name": pc.name, "typ": ST_PC, "apps": [_PC_APPS[a] for a in pc.apps], "os_obj": pc.os_obj})
+    for k in range(1, 1 + (0 if spec.pcs else spec.es)):
         pcs.append({"id": 0x60 + k, "name": f"ES{k:02d}", "typ": ST_PC, "apps": [(APP_WINCC, "WinCC Appl.")]})
     o = spec.os
-    for k in range(1, o.servers + 1):
+    for k in range(1, 1 + (0 if spec.pcs else o.servers)):
         pcs.append({"id": 0x70 + k, "name": f"OSSRV{k}", "typ": ST_PC, "apps": [(APP_WINCC, "WinCC Appl.")]})
         if o.redundant:
             pcs.append({"id": 0x78 + k, "name": f"OSSRV{k}B", "typ": ST_PC, "apps": [(APP_WINCC, "WinCC Appl. (stby)")]})
-    for k in range(1, o.clients + 1):
+    for k in range(1, 1 + (0 if spec.pcs else o.clients)):
         pcs.append({"id": 0x100 + k, "name": f"OSCLT{k:02d}", "typ": ST_PC, "apps": [(0, "WinCC Appl. Client (Ref.)")]})
-    for k in range(1, o.singles + 1):
+    for k in range(1, 1 + (0 if spec.pcs else o.singles)):
         pcs.append({"id": 0x200 + k, "name": f"OSSS{k}", "typ": ST_PC, "apps": [(APP_WINCC, "WinCC Appl.")]})
-    for k in range(1, spec.ph + 1):
+    for k in range(1, 1 + (0 if spec.pcs else spec.ph)):
         pcs.append({"id": 0x300 + k, "name": f"PH{k:02d}", "typ": ST_PC, "apps": [(APP_PH, "Process Historian")]})
     pc_proj = bk / mp / ("OS_SRV" if (o.servers or o.singles) else "PCST")
     if not (o.servers or o.singles):
@@ -628,6 +646,8 @@ def build(root: Path, spec: Spec) -> tuple[Path, GroundTruth]:
     _write_hom(pc_proj, pcs)
     gt.counts = {"es": spec.es, "server": o.servers, "standby": o.servers if o.redundant else 0,
                  "client": o.clients + o.unknown_name, "single": o.singles, "ph": spec.ph}
+    if spec.expect_counts:
+        gt.counts = {"es": 0, "server": 0, "standby": 0, "client": 0, "single": 0, "ph": 0, **dict(spec.expect_counts)}
     gt.upgrade_packages = expected_upgrade(spec)
     if o.unknown_name:                         # rolü addan belirlenemeyen OS: client + teyit, client paket adedi boş (manuel)
         for k in ("V8", "V9"):
@@ -700,6 +720,10 @@ def expected_upgrade(spec: Spec) -> dict:
     o = spec.os
     cur = {"es": spec.es, "os_server": o.servers * (2 if o.redundant else 1), "os_single": o.singles, "os_client": o.clients,
            "ph": min(spec.ph, 1) if spec.ph == 1 else 0}
+    if spec.expect_counts:                      # elle PC station yapısı: sayılar yapıdan (Spec.expect_counts), OsSpec'ten değil
+        c = dict(spec.expect_counts)
+        cur = {"es": c.get("es", 0), "os_server": c.get("server", 0) + c.get("standby", 0), "os_single": c.get("single", 0),
+               "os_client": c.get("client", 0), "ph": min(c.get("ph", 0), 1)}
     out: dict = {}
     for st in {"V8": ["V8", "V9"], "V9": ["V9"]}.get(spec.version[:2], []):
         for k, n in cur.items():
@@ -778,6 +802,24 @@ SCENARIOS: tuple[Spec, ...] = (
     Spec("M18_buyuk_os", "V9.1", note="2 redundant server çifti + 24 client (4 grup) + 2 ES + PH + master data library",
          as_list=(AsSpec("AS01", "h410", as_po=900), AsSpec("AS02", "h410", as_po=700), AsSpec("AS03", "h410")),
          os=OsSpec(servers=2, redundant=True, clients=24, client_groups=4, os_po=1600), es=2, ph=1, library=True),
+    # --- PC station yapıları (gerçek projelerde görülen düzensizliklerin sentetik taklidi; adlar uydurma) ---
+    Spec("S19_os_nesneli_server_9ref", "V9.1", es=0, ph=1,
+         note="OS nesneli server ('ENG' adlı 'WinCC Appl.' + OS nesnesi: ad ES gibi, server) + ES ('WinCC Appl.', OS nesnesi yok) + 9 Ref. single + PH",
+         as_list=(AsSpec("AS01", "h410"),), os=OsSpec(singles=1, os_po=150),
+         pcs=(PcSpec("ENG_PCA", ("appl",), os_obj=True), PcSpec("ES_PCB", ("appl",)),
+              *(PcSpec(f"PCC{i:02d}", ("ref",)) for i in range(1, 10)), PcSpec("PCPH", ("ph",))),
+         expect_counts=(("es", 1), ("server", 1), ("single", 9), ("ph", 1))),
+    Spec("S20_iki_server_pc_biri_nesnesiz", "V9.1", es=0,
+         note="iki 'WinCC Appl.' PC'si (ad ES değil): biri OS nesneli, biri OS nesnesiz; ikisi de server tarafı, ES NetPro'da yok (varsayılan 1)",
+         as_list=(AsSpec("AS01", "h410"),), os=OsSpec(servers=1, os_po=200),
+         pcs=(PcSpec("PCA", ("appl",), os_obj=True), PcSpec("PCB", ("appl",))),
+         expect_counts=(("es", 1), ("server", 2))),
+    Spec("S22_es_uzerinde_os", "V9.1", es=0,
+         note="ES üzerinde çalışan OS: ES adlı PC altında OS nesnesi, başka ES PC yok; mevcut kural server sayar (ES varsayılan 1). "
+              "ES üzerinde çalışan OS: kullanıcı kararı bekliyor",
+         as_list=(AsSpec("AS01", "h410"),), os=OsSpec(servers=1, os_po=200),
+         pcs=(PcSpec("ES_PCA", ("appl",), os_obj=True),),
+         expect_counts=(("es", 1), ("server", 1))),
 )
 
 
@@ -909,5 +951,5 @@ def catalog_md() -> str:
     return "\n".join(L) + "\n"
 
 
-__all__ = ["AsSpec", "Comm", "GroundTruth", "OsSpec", "SCENARIOS", "Spec", "build", "by_name", "catalog_md",
+__all__ = ["AsSpec", "Comm", "GroundTruth", "OsSpec", "PcSpec", "SCENARIOS", "Spec", "build", "by_name", "catalog_md",
            "expected_upgrade", "replace", "zip_backup"]

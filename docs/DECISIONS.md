@@ -218,3 +218,11 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 - **Boşluk kapatma kararları:** chart içeriği (DOTS) tersine çözülmez; CFC / SFC kullanıcıya 'chart sayısı' değil 'runtime group' olarak yazılır; CPU belleği DBF'lerde yok (SUBBLK MC5LEN yöntemi doğru); IM_DRV bulgusu block adına değil instance'a bağlıdır (FB var, instance 0 → bulgu yok); hOmSave7 modül ağacı çözülmüş sayılır (`hwtree.py`).
 - **Ölçüm kuralı:** yalnız upgrade çifti gerilememeli; hedef konfigürasyonu değişen çiftlerde düşük kapsama araç hatası sayılmaz.
 - **Bekleyen karar:** Siemens block adı tanıma (APL / Basis `block_changes` listesiyle, yalnız kaynaklı) önerisi; kullanıcı yanıtı yok, kod değişmedi.
+
+## 2026-12-15 — Denetim turu 2 (kontrol / rapor / teklif)
+- `LIB_APL_V8` etkisi: aynı AS için `LIB_APL_MULTI_AS` (OS birden çok AS'e bağlı) kanıtı varsa çok-AS kısıtının etkisi (Yüksek) kullanılır; çok-AS projede Düşük -> Yüksek sapması bilinçli (iki check aynı olguya farklı şiddet vermesin). Eşitleme hatası artık sessiz değil, `an.warnings`'e yazılır.
+- `BLK_CUSTOM` başlığı kategori ayırır: 'N custom FB (+ K SIS FB) + M header'sız / tanınmayan author'lu block'; custom FB sayısı `pricing.fb_sets` ile aynı kümedir, birden çok AS'te toplam AS'ler arası tekil (`analyze.custom_fb_count`).
+- `report._released_all_ok`: 'Tüm modüller … Released listesinde' yalnız tüm station'ların HW'si kesinse (`quality.station_sure`); aksi halde 'Kesin okunan station'ların modüllerinin tümü …'.
+- `report.project_line`: sınıf ('Standart dışı') ÖZET'te her zaman görünür (teklif / Ek ile aynı), nedenler yalnız doğrulanmışsa yazılır.
+- Log'daki 'N uyarı' sayısı Ek B satırlarıyla aynıdır (`report.visible_warnings`); unknown.log'daki okuma uyarıları ayrı satırda.
+- Teklif: PO paketi 'mevcut' adedi `isterler.existing_counts` (tam lisans satırıyla aynı); tam modda Logic Matrix Viewer yazılır; Safety Matrix kanıtı yalnız `an.global_features` (Installed Software); REDCONNECT / CP 1623 bilgi adedi ES dahil; PH > 1 için adet teyidi; `mlfb_info.near_released` yalnız daha yeni (son grubu büyük) varyantı halef sayar.

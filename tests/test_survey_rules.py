@@ -150,7 +150,7 @@ def test_project_class_only_unconfirmed_reasons_goes_to_confirm():
     assert an.project_class.label == "Standart dışı" and not an.project_class.metrics["confirmed"]
     fs = run("PROJ_STANDARD", an)
     assert fs[0].confidence == Confidence.LOW and not fs[0].verified
-    assert report.project_line(an) == ""                    # doğrulanmamış neden ana metne yazılmaz
+    assert report.project_line(an) == "**Proje:** Standart dışı."      # sınıf teklif / Ek ile aynı, doğrulanmamış neden yazılmaz
 
 
 def test_project_class_integrator_motor_is_not_standard_library():

@@ -114,7 +114,8 @@ def requests_for(spec: mc.Spec) -> list[Req]:
     return out
 
 
-REQUESTS: tuple[Req, ...] = tuple(r for s in mc.SCENARIOS for r in requests_for(s))
+# Elle PC station yapılı senaryolar (Spec.pcs: S19+) istek / teklif şeklinden bağımsız ölçülür (PC rolleri e2e testinde)
+REQUESTS: tuple[Req, ...] = tuple(r for s in mc.SCENARIOS if not s.pcs for r in requests_for(s))
 
 
 def expected_offer(req: Req, spec: mc.Spec) -> dict | None:

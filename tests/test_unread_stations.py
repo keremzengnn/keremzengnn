@@ -45,7 +45,7 @@ def test_report_released_sentence_conditional_and_confirm_item(tmp_path):
     an = analyze(tmp_path)
     md = render_markdown(an, build_document(an))
     assert "HW'si okunan station'ların tüm modülleri" in md
-    assert "1 station'ın HW'si backup'ta okunamadı (.s7h yok): ST_SOUTH" in md
+    assert "1 station'ın HW'si backup'ta okunamadı: ST_SOUTH" in md
     assert "| Tüm modüller V10.0 SP2" not in md
     items = confirm.consolidate(confirm_items(an))
     hw = [i for i in items if i.topic == "Hardware"]

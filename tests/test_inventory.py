@@ -39,7 +39,7 @@ def test_current_state(inv_out):
     assert not any(c.topic == "Library versiyonu" for c in inv.confirm)
     # header'sız F-block'lar (AS02, symbol adıyla F_CH_DI…) 'Bloklar' sayfasındaki gibi F-System: header'sız custom değil
     assert rows[("Library", "Custom FB")].startswith("4 FB integratör") and "1 FB header'sız (AS01 1)" in rows[("Library", "Custom FB")]
-    assert "1 FB tanınmayan author'lu (AS01 1)" in rows[("Library", "Custom FB")]
+    assert "1 FB tanınmayan author'lu, custom sayılmaz (AS01 1)" in rows[("Library", "Custom FB")]
     assert rows[("Hardware", "AS01")].startswith("CPU 414-5H PN/DP V6.0, CP 443-1 V3.0")
     assert "F-capable" in rows[("Hardware", "AS02")] and "F-capable" not in rows[("Hardware", "AS01")]
     assert any(k[0] == "Not" and "ESKI_BACKUP" in v for k, v in rows.items())

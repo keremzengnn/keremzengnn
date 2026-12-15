@@ -51,7 +51,9 @@ def near_released(mlfb: str) -> list[str]:
     if len(n) < 12 or n in _released():
         return []
     rel = _released()
-    same = sorted(k for k in rel if k[:12] == n[:12] and k != n)
+    # Yön: yalnız aynı ürünün DAHA YENİ varyantı halef olabilir; son grubu (çıkış / sürüm) backup'tan küçük olan varyant eski
+    # sürümdür, halef sayılmaz (artan sıra varsayımı, yalnız eleme için kullanılır: büyük / eşit olan tutulur).
+    same = sorted(k for k in rel if k[:12] == n[:12] and k != n and k[12:] > n[12:])
     descs = {(rel[k] or "").strip().lower() for k in same}
     if len(descs) != 1 or "" in descs:      # farklı ürün adları (ör. '2 DI' / 'High Feature') ya da açıklamasız: eşleşme yok
         return []

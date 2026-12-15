@@ -317,8 +317,12 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
     out("qa_report.md", qa)
     if len(an.unknown):
         log(f"Analiz edilemeyen: {len(an.unknown)} (unknown.log)")
-    if an.warnings:
-        log(f"{len(an.warnings)} uyarı var (raporun 'Keşif ve uyarılar' ekinde).")
+    from .report import visible_warnings
+    n_warn = len(visible_warnings(an))                 # Ek B satırlarıyla aynı sayı (unknown.log'dakiler ayrı)
+    if n_warn:
+        log(f"{n_warn} uyarı var (raporun 'Keşif ve uyarılar' ekinde).")
+    if len(an.warnings) > n_warn:
+        log(f"{len(an.warnings) - n_warn} okuma uyarısı unknown.log'da.")
     if "rapor.html" in failed:
         alt = next((out_dir / n for n in ("rapor.xlsx", "rapor.md", "rapor.json") if (out_dir / n).exists()), None)
         if alt is None:

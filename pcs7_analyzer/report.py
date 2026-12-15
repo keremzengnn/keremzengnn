@@ -167,6 +167,13 @@ def tr_upper(s: str) -> str:
     return s.replace("i", "İ").replace("ı", "I").upper()
 
 
+def title_name(name: str) -> str:
+    """Kapak / başlık proje adı: uçlardaki ayırıcılar ('_', '-', '.') atılır, Türkçe-güvenli büyük harf ('tesis_' -> 'TESİS';
+    'i' -> 'İ', 'ı' -> 'I'). Ad içindeki ayırıcılar korunur."""
+    t = re.sub(r"\s+", " ", name or "").strip(" _-.")
+    return tr_upper(t or (name or ""))
+
+
 def _fmt_list(items, n=6) -> str:
     items = [str(i) for i in items]
     if not items:
@@ -519,6 +526,8 @@ def _first_sentence(d: str, limit: int = WORD_CELL_WORDS) -> str:
     for i in range(len(cut) - 1, max(limit // 2, 1) - 1, -1):
         if cut[i].endswith((";", ",", ":")):
             cut = cut[:i + 1]
+            if cut[-1].endswith(":") and len(cut) > 1:       # 'Basis:' gibi etiket tek başına kalmasın: etiket atılır
+                cut = cut[:-1]
             break
     text = " ".join(cut)
     if text.count("(") > text.count(")"):
@@ -755,7 +764,7 @@ def _version_bullets(an: Analysis) -> list[str]:
     sure = fam and an.pcs7_family_confidence == Confidence.HIGH.value
     src_txt = {"library": "AS library sürümünden", "STEP 7": "STEP 7 sürümünden",
                "WinCC": "WinCC sürümünden"}.get(getattr(an, "pcs7_family_source", ""), "proje dosyalarından")
-    head = (f"PCS 7 {fam}" if sure else f"PCS 7 {fam} ({src_txt}; kurulu sürüm teyit listesinde)"
+    head = (f"PCS 7 {fam}" if sure else f"PCS 7 {fam} ({src_txt})"
             if fam else "PCS 7 sürümü belirlenemedi")
     items.append(f"**Versiyon:** {head}" + (f" ({inner})" if inner else "") + "."
                  + (f" Block klasörlerindeki library'ler: {lib_txt}." if lib_txt else ""))
@@ -867,9 +876,24 @@ def unread_hw_stations(an: Analysis) -> list[str]:
 
 
 def unread_note(an: Analysis) -> str:
-    """' N station'ın HW'si backup'ta okunamadı (.s7h yok): X, Y.' (okunamayan yoksa boş)."""
+    """' N station'ın HW'si backup'ta okunamadı: X, Y.' (okunamayan yoksa boş)."""
     names = unread_hw_stations(an)
-    return f" {len(names)} station'ın HW'si backup'ta okunamadı (.s7h yok): {_fmt_list(names, 8)}." if names else ""
+    return f" {len(names)} station'ın HW'si backup'ta okunamadı: {_fmt_list(names, 8)}." if names else ""
+
+
+def display_lib(lib: str) -> str:
+    """Dahili library anahtarı -> kullanıcı etiketi ('custom/unknown' İngilizce-dahili görünmez)."""
+    return {"custom/unknown": "Custom / tanınmayan author"}.get(lib, lib)
+
+
+def display_author(a: str) -> str:
+    return "header'sız" if a == "(no header)" else a
+
+
+def visible_warnings(an: Analysis) -> list[str]:
+    """Ek B'de satır olarak yazılan uyarılar (unknown.log'da olanlar tekrar edilmez); log'daki uyarı sayısı da bunu kullanır."""
+    unk = {(e.path, e.reason) for e in an.unknown.entries if e.path and e.path != "-"}
+    return [w for w in an.warnings if not any(p in w and r in w for p, r in unk)]
 
 
 def _released_all_ok(an: Analysis, tgt: str) -> str:
@@ -881,9 +905,26 @@ def _released_all_ok(an: Analysis, tgt: str) -> str:
     f_note = (f"F-I/O modülleri HW export'ta görünmüyor ({_fmt_list(f_io, 4)}), bu kontrole girmedi. " if f_io else "")
     if unread_hw_stations(an):
         return f"HW'si okunan station'ların tüm modülleri {tgt} Released Modules listesinde [2]. " + f_note
+    if _unsure_hw_stations(an):
+        # .s7h taramasından gelen / eşlenemeyen station: HW kesin değil, 'tüm modüller' denmez (yalnız kesin okunanlar)
+        return f"Kesin okunan station'ların modüllerinin tümü {tgt} Released Modules listesinde [2]. " + f_note
     if f_io:
         return f"HW'de görünen modüllerin tümü {tgt} Released Modules listesinde [2]. " + f_note
     return f"Tüm modüller {tgt} Released Modules listesinde [2]. "
+
+
+def _unsure_hw_stations(an: Analysis) -> list[str]:
+    """HW'si okunmuş ama kesin olmayan station'lar (`quality.station_sure` false; aynı station'ın başka kaynağı kesinse kesin)."""
+    from .quality import station_sure
+    sure_keys, all_keys = set(), {}
+    for st in an.stations:
+        key = ((st.project or "-").lower(), (st.name or "").strip().lower())
+        all_keys.setdefault(key, st.name)
+        if not getattr(st, "hw_unread", False) and (not hasattr(st, "kind") or station_sure(an, st)):
+            sure_keys.add(key)
+    unread = {((s.project or "-").lower(), (s.name or "").strip().lower()) for s in unique_stations(an)
+              if getattr(s, "hw_unread", False)}
+    return sorted((n for k, n in all_keys.items() if k not in sure_keys and k not in unread), key=_natkey)
 
 
 def _as_rows(an: Analysis) -> list[list[str]]:
@@ -935,7 +976,7 @@ def _os_rows(an: Analysis) -> list[list[str]]:
     from types import SimpleNamespace as N
 
     from .licenses import lic_role
-    from .readiness import pc_station_evidence
+    from .readiness import pc_station_evidence, single_pcs
     by_mp: dict[str, list] = defaultdict(list)
     es_any = any(o.in_es for o in an.os_projects)
     for o in an.os_projects:
@@ -954,7 +995,7 @@ def _os_rows(an: Analysis) -> list[list[str]]:
         n_single = sum(1 for s in servers if lic_role(s) == "single")
         for s in servers:
             if lic_role(s) == "single" and not (standby or clients):
-                pcs = pcev["os"]
+                pcs = single_pcs(pcev)            # OS nesneli server PC'si single listesinde görünmez (lisansla aynı kural)
                 if n_single > 1:            # birden çok single projesi: hangi PC'nin hangi projeyi çalıştırdığı bilinmez, PC'ler bir kez
                     last = s is [x for x in servers if lic_role(x) == "single"][-1]
                     parts.append(f"OS single station ({s.info.name})"
@@ -1348,7 +1389,8 @@ def project_line(an: Analysis) -> str:
     if pc.label == "Standart":
         return "**Proje:** Standart."
     if not pc.metrics.get("confirmed"):
-        return ""
+        # teklif / Ek aynı sınıfı yazar: ÖZET'te de sınıf görünür, nedenler yalnız doğrulanmışsa (teyit edilecekler ilgili bölümde)
+        return f"**Proje:** {pc.label}."
     return f"**Proje:** {pc.label} ({'; '.join(pc.reasons)})."
 
 
@@ -1849,7 +1891,7 @@ def _appendix(an: Analysis, doc: list) -> None:
         if not b.counts:
             continue
         for lib, c in b.libraries.items():
-            lib_rows.append([b.as_label, lib, ", ".join(f"{a} ({n})" for a, n in sorted(c.items()))])
+            lib_rows.append([b.as_label, display_lib(lib), ", ".join(f"{display_author(a)} ({n})" for a, n in sorted(c.items()))])
         n_cust += len(b.custom_blocks)
         from .parsers.xutils import callers_text
         cust_rows += [[b.as_label, f"{x.kind}{x.number}", x.name or "(header yok)", x.family or "-", x.author or "-",
@@ -1912,8 +1954,7 @@ def _appendix(an: Analysis, doc: list) -> None:
                           for g in an.client_groups]))
 
     doc.append(Heading(1, "Ek B: Keşif ve uyarılar", fold=True))
-    unk = {(e.path, e.reason) for e in an.unknown.entries if e.path and e.path != "-"}
-    warns = [w for w in an.warnings if not any(p in w and r in w for p, r in unk)]   # unknown.log'da olanlar tekrar edilmez
+    warns = visible_warnings(an)
     items = [f"Kaynak: {an.source} — {d.n_files} dosya, {d.total_bytes / 1e9:.2f} GB",
              f"Block klasörü: {len(d.block_folders)} ({sum(1 for b in d.block_folders if b.is_empty)} boş); "
              f".cfg: {len(d.cfg_exports)}, .s7h: {len(d.s7h_files)}, symbol table: {len(d.symbol_tables)}, "
@@ -1945,7 +1986,7 @@ def render_markdown(an: Analysis, doc: list | None = None, meta: ReportMeta | No
     doc = doc if doc is not None else build_document(an)
     meta = meta or ReportMeta()
     fam = an.pcs7_family or "-"
-    out = [f"# {meta.customer or tr_upper(an.project_name)} | SIMATIC PCS 7 — Upgrade Ön Değerlendirmesi "
+    out = [f"# {meta.customer or title_name(an.project_name)} | SIMATIC PCS 7 — Upgrade Ön Değerlendirmesi "
            f"{fam} → {an.target.replace('SP', ' SP')}", "",
            " | ".join(x for x in (meta.author, meta.department, fmt_date(meta.date)) if x), ""]
     for b in doc:
@@ -2157,7 +2198,7 @@ def render_html(an: Analysis, doc: list | None = None, meta: ReportMeta | None =
         body.append(open_)
     fam = an.pcs7_family or "-"
     who = " | ".join(x for x in (meta.author, meta.department, fmt_date(meta.date)) if x)
-    customer = meta.customer or tr_upper(an.project_name)
+    customer = meta.customer or title_name(an.project_name)
     return f"""<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

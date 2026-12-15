@@ -25,7 +25,7 @@ from .analyze import Analysis, author_version, staged_path_from
 from . import confirm
 from .model import Confidence, Severity
 from .parsers.subblk import lang_name
-from .report import (REFERENCES, SETUP_HEADERS, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows,
+from .report import (display_author, display_lib, REFERENCES, SETUP_HEADERS, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows,
                      decision, manual_items, offer_inputs, prep_list, quote_rows, required_setup_rows, tr_upper,
                      unique_stations, _mlfb_text, os_role_note, cpu_label, setup_unused, hw_status, module_model,
                      is_accessory)
@@ -143,7 +143,8 @@ def _instance_rows(an: Analysis) -> list[list]:
             if len(items) > TOP_INSTANCES:
                 top += f" (+{len(items) - TOP_INSTANCES})"
             note = "detay: Custom_Blocklar" if lib.startswith("custom") or lib == "(header yok)" else ""
-            rows.append([b.as_label, lib, author, author_version(author), len(items), sum(x[0] for x in items), top, note])
+            rows.append([b.as_label, display_lib(lib), display_author(author), author_version(author), len(items),
+                         sum(x[0] for x in items), top, note])
     return rows
 
 
@@ -188,7 +189,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     for k, v in [("Kaynak", an.source), ("Analiz tarihi", an.created), ("Sonuç", title.replace("Sonuç: ", "")),
                  ("Mevcut versiyon", f"PCS 7 {fam}" if fam else "tespit edilemedi"),
                  ("Hedef", an.target.replace("SP", " SP")),
-                 ("İç prosedür yolu", f"{fam or '-'} →{' → '.join(staged_path_from(fam))}"),
+                 ("Geçiş yolu", " → ".join([fam or "-", *staged_path_from(fam)])),
                  ("Multiproject", ", ".join(tr_upper(m) for m in _mps(an))),
                  ("AS", len(unique_stations(an)) or sum(1 for b in an.as_folders if b.counts)),   # rapor 'Mevcut mimari' ile aynı kaynak
                  ("OS projesi (ES içinde)", sum(1 for o in an.os_projects if o.in_es))]:

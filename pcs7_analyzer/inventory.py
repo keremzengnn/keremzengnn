@@ -75,6 +75,8 @@ class Inventory:
     alm_keys: object = None                              # parsers.alm_keys.AlmKeys (export backup'ta varsa)
     os_rows: list = field(default_factory=list)          # [(OsProjectInfo, rol, yer)]
     pc_evidence: dict = field(default_factory=dict)      # readiness.pc_station_evidence (NetPro PC station uygulamaları)
+    os_sheet: object = None                              # 'OS projeleri' Sheet (rol kanıtı sonrası rol sütunu güncellenir)
+    netpro: object = None                                # parsers.netpro sonucu (OS rol kanıtı için; yoksa None)
     symbol_sheets: list = field(default_factory=list)    # semboller.xlsx (envantere girmez)
     os_sigs: dict = field(default_factory=dict)          # {OS proje path: client_signature} (sadece client)
     confirm: list = field(default_factory=list)          # [confirm.ConfirmItem]: doğrulanamayanlar -> 'Teyit edilecekler'
@@ -773,7 +775,6 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
                          "adı '(symbol)' = projenin symbol table'ından.")
     bm = _resolve_blockmap(src, d, inv)
     names = Counter(Path(i.project).name for i in d.block_folders)
-    fb_sets: dict[str, set[int]] = {}
     unv_authors: set = set()
     all_cats: Counter = Counter()
     all_nums: dict = {}
@@ -807,7 +808,6 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             inv.ob_only_n += 1
             ob_only.append(proj)   # H station yedek CPU'sunun yalnız OB içeren S7 programı: AS ikinci kez listelenmez
             continue
-        fb_sets[info.path] = {b.number for b in bf.blocks if b.kind == "FB"}
         old_copy = info.project in stale        # aynı projenin eski kopyası: satırlar sayfada, özet sayımında yok
         # library projesi (.s7l): satırları sayfada, özet sayımına girmez (rapor custom toplamıyla aynı kural)
         no_sum = old_copy or getattr(info, "is_library", False)
@@ -859,7 +859,6 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         for r, cell in zip(folders.rows, chart_cells):
             r.append(cell)
     inv.sheets += [folders, summary, det]
-    return fb_sets
 
 
 def _caller_column(src: Source, d: DiscoveryResult, bm, inv: Inventory, spans: list, log) -> None:
@@ -913,7 +912,7 @@ def _programs(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     _resolve_blockmap(src, d, inv)
 
 
-def _symbols(src: Source, d: DiscoveryResult, inv: Inventory, fb_sets: dict[str, set[int]]) -> None:
+def _symbols(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     sh = Sheet("Semboller", ["Proje", "Sembol", "Operand", "Veri tipi", "Yorum"],
                note="YDBs/SYMLIST.DBF (backup içi) ve .asc export'ları")
     pdirs = _proj_dirs(d)
@@ -977,11 +976,37 @@ def _os(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
                 inv.warnings.append(f"{o.path}: OS dosya listesi okunamadı ({e})")
         sh.rows.append([o.name, role, yer, _mp_of(d, o.project) if in_es else "", wincc_build_label(o.wincc_build),
                         o.custom_pictures, str(o.newest_mtime or "").replace("T", " ")])
+    inv.os_sheet = sh                                    # rol kanıtı (NetPro) sonrası _os_role_evidence günceller + teyit maddesini ekler
+    inv.sheets.append(sh)
+
+
+def _os_role_evidence(inv: Inventory) -> None:
+    """Rolü addan çıkmayan OS projelerine analizle AYNI kanıtla (readiness.apply_role_evidence: NetPro PC station) rol atar;
+    sonra hâlâ rolsüz kalanlar teyit listesine. Rapor ↔ envanter ↔ lisans aynı rol."""
+    from types import SimpleNamespace
+    from .readiness import ROLE_UNSURE_MARK, apply_role_evidence
+    stale, _ = _stale_dirs(inv)
+    ents = []
+    for i, (o, role, yer) in enumerate(inv.os_rows):
+        if o.project in stale or role in ("library", "reference"):
+            continue
+        # analyze._analyze_os ile aynı: rolü belirlenemeyen = client + 'rol proje adından belirlenemedi' notu
+        ents.append((i, SimpleNamespace(info=o, role=role or "client", in_es=(yer == "ES"),
+                                        role_note=ROLE_UNSURE_MARK if role == "" else "", role_source="", role_evidence="")))
+    if inv.netpro is not None and any(not role for _o, role, _y in inv.os_rows):
+        apply_role_evidence(SimpleNamespace(os_projects=[e for _i, e in ents], netpro=inv.netpro))
+        for i, e in ents:
+            if e.role_evidence:
+                o, _r, yer = inv.os_rows[i]
+                inv.os_rows[i] = (o, e.role, yer)
+                sh = getattr(inv, "os_sheet", None)
+                for row in (sh.rows if sh is not None else []):
+                    if row[0] == o.name and row[2] == yer and not row[1]:
+                        row[1] = e.role
     noroll = [o.name for o, role, _y in inv.os_rows if role == ""]
     if noroll:
         inv.add_confirm("OS projeleri", f"{len(noroll)} OS projesinin rolü proje adından belirlenemedi "
                         f"({_short_list(sorted(noroll), 8)}): rolü (server / client / standby) teyit edin", "OS projeleri")
-    inv.sheets.append(sh)
 
 
 def _file_role(src: Source, o) -> str:
@@ -1099,33 +1124,31 @@ def diagnostics(src: Source, log=None) -> str:
              "block author kodları); sembol / block / proje adı YOKTUR.", ""]
     schemas: dict[tuple, list] = defaultdict(list)
     bad: list[str] = []
-    schema_ctx = timer.step("DBF şemaları")
-    schema_ctx.__enter__()
-    for e in src.entries:
-        if not e.name.lower().endswith(".dbf"):
-            continue
-        pattern = mask_path(e.rel)
-        try:
-            head = src.read_head(e.rel, 8192)
-            if len(head) < 32:
+    with timer.step("DBF şemaları"):
+        for e in src.entries:
+            if not e.name.lower().endswith(".dbf"):
                 continue
-            nrec = int.from_bytes(head[4:8], "little")
-            hlen = int.from_bytes(head[8:10], "little")
-            fields = []
-            for i in range(32, min(hlen, len(head)) - 1, 32):
-                if head[i] == 0x0D:
-                    break
-                fname = head[i:i + 11].split(b"\x00", 1)[0].decode("latin1", "replace")
-                tb = head[i + 11]
-                tch = chr(tb) if 0x20 <= tb < 0x7F else "?"
-                flen = (int.from_bytes(head[i + 16:i + 18], "little") if tch == "C"      # C alanı: uzunluk 2 bayt
-                        else head[i + 16])
-                fields.append(f"{fname}:{tch}{flen}")
-            key_name = e.name.upper() if len(e.name) <= 16 else "<dosya>.DBF"
-            schemas[(key_name, tuple(fields))].append((pattern, nrec, e.size))
-        except Exception as ex:  # noqa: BLE001 - tanı dosyasında sayılır
-            bad.append(f"{pattern}: {type(ex).__name__}")
-    schema_ctx.__exit__(None, None, None)
+            pattern = mask_path(e.rel)
+            try:
+                head = src.read_head(e.rel, 8192)
+                if len(head) < 32:
+                    continue
+                nrec = int.from_bytes(head[4:8], "little")
+                hlen = int.from_bytes(head[8:10], "little")
+                fields = []
+                for i in range(32, min(hlen, len(head)) - 1, 32):
+                    if head[i] == 0x0D:
+                        break
+                    fname = head[i:i + 11].split(b"\x00", 1)[0].decode("latin1", "replace")
+                    tb = head[i + 11]
+                    tch = chr(tb) if 0x20 <= tb < 0x7F else "?"
+                    flen = (int.from_bytes(head[i + 16:i + 18], "little") if tch == "C"      # C alanı: uzunluk 2 bayt
+                            else head[i + 16])
+                    fields.append(f"{fname}:{tch}{flen}")
+                key_name = e.name.upper() if len(e.name) <= 16 else "<dosya>.DBF"
+                schemas[(key_name, tuple(fields))].append((pattern, nrec, e.size))
+            except Exception as ex:  # noqa: BLE001 - tanı dosyasında sayılır
+                bad.append(f"{pattern}: {type(ex).__name__}")
     lines.append(f"## DBF şemaları ({len(schemas)} farklı şema)")
     if bad:
         lines.append(f"Okunamayan DBF başlığı: {len(bad)} (" + ", ".join(sorted(set(bad))[:10]) + ")")
@@ -1157,35 +1180,33 @@ def _format_probe(src: Source, max_records: int = 200_000, timer: _StepTimer | N
     timer = timer or _StepTimer()
     out = ["", "## Kod alanı dağılımları (ilk dosya / tür, değerler kod; isim yok)"]
     done = set()
-    code_ctx = timer.step("Kod alanı dağılımları")
-    code_ctx.__enter__()
-    for e in src.entries:
-        name = e.name.upper()
-        kind = ("CT" if name.startswith("CT0") else "BS" if name.startswith("BS0") else "XR" if name.startswith("XR0")
-                else "BAUSTEIN" if name == "BAUSTEIN.DBF" else "SUBBLK" if name == "SUBBLK.DBF" else None)
-        if not kind or not name.endswith(".DBF") or kind in done or e.size < 200:
-            continue
-        try:
-            t = dbfread.DBF(str(src.materialize(e.rel)), encoding="latin1", char_decode_errors="replace",
-                            ignore_missing_memofile=True)
-            fields = [f for f in _PROBE_FIELDS[kind] if f in t.field_names]
-            hist = {f: Counter() for f in fields}
-            n = 0
-            for rec in t:
-                for f in fields:
-                    if f == "USERNAME" and str(rec.get("SUBBLKTYP")).strip() not in ("00008", "00012", "00014"):
-                        continue                    # author: sadece OB/FC/FB ana kayıtları (library tanıma için)
-                    hist[f][str(rec.get(f)).strip()[:8] or "(boş)"] += 1
-                n += 1
-                if n >= max_records:
-                    break
-            done.add(kind)
-            out.append(f"- {kind} ({n} kayıt, {mask_path(e.rel)}):")
-            for f, c in hist.items():
-                out.append(f"    {f}: " + ", ".join(f"{k}×{v}" for k, v in c.most_common(40)))
-        except Exception as ex:  # noqa: BLE001 - tanı bölümü; hata metni yazılır
-            out.append(f"- {kind}: okunamadı ({type(ex).__name__})")
-    code_ctx.__exit__(None, None, None)
+    with timer.step("Kod alanı dağılımları"):
+        for e in src.entries:
+            name = e.name.upper()
+            kind = ("CT" if name.startswith("CT0") else "BS" if name.startswith("BS0") else "XR" if name.startswith("XR0")
+                    else "BAUSTEIN" if name == "BAUSTEIN.DBF" else "SUBBLK" if name == "SUBBLK.DBF" else None)
+            if not kind or not name.endswith(".DBF") or kind in done or e.size < 200:
+                continue
+            try:
+                t = dbfread.DBF(str(src.materialize(e.rel)), encoding="latin1", char_decode_errors="replace",
+                                ignore_missing_memofile=True)
+                fields = [f for f in _PROBE_FIELDS[kind] if f in t.field_names]
+                hist = {f: Counter() for f in fields}
+                n = 0
+                for rec in t:
+                    for f in fields:
+                        if f == "USERNAME" and str(rec.get("SUBBLKTYP")).strip() not in ("00008", "00012", "00014"):
+                            continue                    # author: sadece OB/FC/FB ana kayıtları (library tanıma için)
+                        hist[f][str(rec.get(f)).strip()[:8] or "(boş)"] += 1
+                    n += 1
+                    if n >= max_records:
+                        break
+                done.add(kind)
+                out.append(f"- {kind} ({n} kayıt, {mask_path(e.rel)}):")
+                for f, c in hist.items():
+                    out.append(f"    {f}: " + ", ".join(f"{k}×{v}" for k, v in c.most_common(40)))
+            except Exception as ex:  # noqa: BLE001 - tanı bölümü; hata metni yazılır
+                out.append(f"- {kind}: okunamadı ({type(ex).__name__})")
     out += timer.run("SUBBLK.DBT memo formatı", _memo_format_probe, src)
     from . import probes
     # hw_probe'un bileşenleri (probes.hw_probe ile aynı çıktı / sıra) ayrı ayrı zamanlanır
@@ -1200,17 +1221,15 @@ def _format_probe(src: Source, max_records: int = 200_000, timer: _StepTimer | N
                       ("Plant Hierarchy adayları", probes.ph_probe)):
         out += ["", f"## {title}"] + timer.run(title, fn, src)
     toks = Counter()
-    mcp_ctx = timer.step(".mcp versiyon dizileri")
-    mcp_ctx.__enter__()
-    for e in src.entries:
-        if e.name.lower().endswith(".mcp") and e.size < 50_000_000:
-            try:
-                raw = src.read_bytes(e.rel)
-                for t in set(_VER_TOKEN.findall(raw) + _VER_TOKEN.findall(raw.replace(b"\x00", b""))):
-                    toks[t.decode("latin1")] += 1
-            except Exception as ex:  # noqa: BLE001
-                out.append(f"- .mcp okunamadı ({type(ex).__name__})")
-    mcp_ctx.__exit__(None, None, None)
+    with timer.step(".mcp versiyon dizileri"):
+        for e in src.entries:
+            if e.name.lower().endswith(".mcp") and e.size < 50_000_000:
+                try:
+                    raw = src.read_bytes(e.rel)
+                    for t in set(_VER_TOKEN.findall(raw) + _VER_TOKEN.findall(raw.replace(b"\x00", b""))):
+                        toks[t.decode("latin1")] += 1
+                except Exception as ex:  # noqa: BLE001
+                    out.append(f"- .mcp okunamadı ({type(ex).__name__})")
     out += ["", "## .mcp içindeki versiyon dizileri", ", ".join(f"{k}×{v}" for k, v in toks.most_common(20)) or "-"]
     # PCS 7 sürümü için WinCC dışı kaynak adayları (maskeli yol)
     out += ["", "## Proje dosyalarındaki sürüm yazıları (WinCC hariç)"] + timer.run("version_probe", probes.version_probe, src)
@@ -1373,7 +1392,8 @@ def _os_state_rows(inv: Inventory, stale: set) -> list[list]:
                             for o, y, r in sorted(items, key=lambda x: x[0].name))
             if len(items) > 1:   # index_page rol sayısını değerin başındaki 'N proje' ibaresinden okur
                 val = f"{len(items)} proje: {val}"
-            pcs = inv.pc_evidence.get("os") or []
+            from .readiness import single_pcs         # OS nesneli server PC'si single listesinde yok (lisansla aynı kural)
+            pcs = single_pcs(inv.pc_evidence) if inv.pc_evidence else []
             if title == "OS single station" and len(pcs) > len(items):
                 val += f"; {len(pcs)} OS PC'sinde çalışıyor (PC station: {_join_names(pcs)})"
         rows.append(["OS", title, val])
@@ -1586,6 +1606,7 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     libs: dict = defaultdict(lambda: defaultdict(lambda: [0, set()]))
     unv: set = set()
     custom: dict = defaultdict(Counter)
+    cfb_blocks: list = []                    # custom FB (tür, numara, ad, kategori): toplam analyze.unique_custom_fb ile (rapor / teklif ile tek tanım)
     for info, bf in inv.block_data:
         if info.project in stale:
             continue
@@ -1604,9 +1625,11 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         for r in _special_rows_of(inv, info):
             if len(r) > 3 and r[3] == "FB":
                 key = {subblk.CAT_CUSTOM: "custom", subblk.CAT_UNKNOWN_AUTHOR: "unknown",
-                       subblk.CAT_PROTECTED_NON_SIEMENS: "unknown", subblk.CAT_HEADERLESS: "headerless"}.get(r[2])
+                       subblk.CAT_PROTECTED_NON_SIEMENS: "protected", subblk.CAT_HEADERLESS: "headerless"}.get(r[2])
                 if key and not getattr(info, "is_library", False):      # library projesi custom toplamına girmez (rapor / 'Bloklar' özeti ile aynı kural)
                     custom[key][lab] += 1
+                    if key in ("custom", "protected"):
+                        cfb_blocks.append(("FB", r[4], r[5], r[2]))
     _confirm_author_versions(inv, unv)
     for lib in sorted(libs):
         val = "; ".join(f"{v}: {n} block ({', '.join(sorted(ps))})" for v, (n, ps) in sorted(libs[lib].items(), key=lambda kv: _ver_key(kv[0])))
@@ -1616,10 +1639,14 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
 
     def per(c: Counter) -> str:
         return ", ".join(f"{k} {n}" for k, n in sorted(c.items()) if n)
-    nc, nh, nu = (sum(custom[k].values()) for k in ("custom", "headerless", "unknown"))
-    if nc or nh or nu:
-        rows.append(["Library", "Custom FB", f"{nc} FB integratör author'lu ({per(custom['custom']) or '-'}); "
-                     + (f"{nu} FB tanınmayan author'lu ({per(custom['unknown'])}); " if nu else "") + f"{nh} FB "
+    from .analyze import unique_custom_fb
+    nc = len(unique_custom_fb(cfb_blocks))               # tekil toplam: rapor 'N custom FB' / teklif ile aynı
+    nh, nu = (sum(custom[k].values()) for k in ("headerless", "unknown"))
+    per_cust = Counter(custom["custom"]) + Counter(custom["protected"])
+    if nc or nh or nu or per_cust:
+        rows.append(["Library", "Custom FB", f"{nc} FB integratör " + ("/ şifreli tanınmayan " if custom["protected"] else "")
+                     + f"author'lu (tekil; AS başına: {per(per_cust) or '-'}); "
+                     + (f"{nu} FB tanınmayan author'lu, custom sayılmaz ({per(custom['unknown'])}); " if nu else "") + f"{nh} FB "
                      f"header'sız ({per(custom['headerless']) or '-'}) -> 'Bloklar'"])
     # Kullanılan opsiyon / add-on: tek satır (library author'larından; data/required_setups.json, analiz raporuyla aynı eşleme)
     from .analyze import _load_required_setups
@@ -1689,7 +1716,8 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     n = read_netpro(src, None, sorted(set(_proj_dirs(d)) - stale))
     from .readiness import pc_station_evidence
     inv.pc_evidence = pc_station_evidence(n)
-    rows = [[r[0], r[1], r[2], r[3] + (" (backup dışı)" if r[4] == "Hayır" else "")] for r in netpro_view.rows(n)]
+    inv.netpro = n
+    rows =[[r[0], r[1], r[2], r[3] + (" (backup dışı)" if r[4] == "Hayır" else "")] for r in netpro_view.rows(n)]
     if rows:
         inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS[:4]), rows, widths=[24, 32, 26, 50]))
     for topic, action, where in netpro_view.confirm_items(n):
@@ -1717,16 +1745,17 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
     log("HW (backup içi tarama)...")
     stage("HW (backup içi)", _hw_internal, src, d, inv)
     log("Block klasörleri...")
-    fb_sets = stage("Block klasörleri", _blocks, src, d, inv, log) or {}
+    stage("Block klasörleri", _blocks, src, d, inv, log)
     log("S7 program ↔ AS zinciri...")
     stage("S7 program ↔ AS", _programs, src, d, inv)
     log("Symbol table'lar...")
-    stage("Symbol table", _symbols, src, d, inv, fb_sets)
+    stage("Symbol table", _symbols, src, d, inv)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
     stage("WinCC bağlantıları", _wincc_conn, src, d, inv)
     stage("Kurulu yazılım / lisans export'ları", _software, src, d, inv)
     stage("NetPro bağlantıları", _netpro, src, d, inv)
+    stage("OS rol kanıtı", _os_role_evidence, inv)
     stage("Hardware", _hardware, inv)
     log("Yapı tanısı...")
     inv.diagnostics = stage("Yapı tanısı", diagnostics, src, log) or ""

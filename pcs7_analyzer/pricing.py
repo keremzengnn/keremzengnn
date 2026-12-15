@@ -385,12 +385,14 @@ def _extra_items(an, facts: dict, existing: list[Product], confirm: list, st: di
                             "Katalog ST PCS 7 (2024) V9.x -> V10.0 için OS Server Redundancy upgrade paketi listelemez; tam Redundancy "
                             "lisansı yazıldı. Katalog s. 16/5: redundant operatör istasyonları için iki OS Server / Single Station upgrade "
                             "paketi gerekir; OS Server upgrade satırlarıyla çift sayım olmaması için ekip karar vermeli."))
-    if any(r[2] == "Logic Matrix Viewer" for r in licenses.build_view(an).rows) is False and any(
-            a == "Logic Matrix" and b.startswith("var") for a, b, _ in c.flags):
-        add("logic_matrix_viewer", (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0) or None,
-            "Logic Matrix kullanılıyor (OS istasyonu başına)", cids=("LIB_LOGIC_MATRIX",))
-    if any("Safety Matrix" in (getattr(b, "features", None) or []) for b in an.as_folders):
-        add("safety_matrix_viewer", None, "Safety Matrix tespit edildi")
+    # Logic Matrix Viewer: upgrade modunda paket satırı (view.rows) varsa orada; tam modda view.rows yazılmaz, kalem burada tam lisans olur
+    lm_in_rows = (not tam) and any(r[2] == "Logic Matrix Viewer" for r in licenses.build_view(an).rows)
+    if not lm_in_rows and any(a == "Logic Matrix" and b.startswith("var") for a, b, _ in c.flags):
+        tg = ist.target_counts() if ist is not None else {}
+        n_lm = sum((tg.get(k, cnt.get(k)) or 0) for k in ("os_server", "os_single"))
+        add("logic_matrix_viewer", n_lm or None, "Logic Matrix kullanılıyor (OS istasyonu başına)", cids=("LIB_LOGIC_MATRIX",))
+    if "Safety Matrix" in (getattr(an, "global_features", None) or []):          # kaynak: Installed Software (analyze._software)
+        add("safety_matrix_viewer", None, "Safety Matrix kurulu (Installed Software); Tool / Viewer ayrımı ve adet ekip tarafından seçilir")
     if facts["has_pdm"]:
         add("pdm_pcs7_100", None, "PDM ile parametrelenmiş cihaz var (TAG adedi teyit)", cids=("LIC_PDM_TAGS",))
     return out
@@ -403,9 +405,9 @@ def _redconnect_info(an) -> str:
     from .analyze import proses_stations
     from .report import unique_stations
     h_sys = any(is_h_station(s) for s in proses_stations(an, unique_stations(an)))     # readiness / _params ile aynı proses filtresi
-    n_pc = (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0)
+    n_pc = (cnt.get("os_server") or 0) + (cnt.get("os_single") or 0) + (cnt.get("es") or 0)     # ES de H-AS'e bağlanır (gerçek tekliflerde dahil)
     if h_sys and n_pc:
-        return (f"H-system AS'e bağlanan OS PC sayısı: {n_pc} — her biri için H-AS bağlantı yöntemi (HARDNET-IE / "
+        return (f"H-system AS'e bağlanan OS PC sayısı: {n_pc} (OS server / single + ES) — her biri için H-AS bağlantı yöntemi (HARDNET-IE / "
                 "REDCONNECT ya da IE General) IPC spec'ine göre seçilir")
     return ""
 
@@ -494,6 +496,10 @@ def _full_license_rows(an, lic_fids: list[str], confirm: list, st: dict | None =
     n_ph = _ph_pcs(an)
     if n_ph:                                        # backup'ta Process Historian PC station'ı: PH Basic Package (tam)
         add("ph_basic", 1 if n_ph == 1 else None, f"Process Historian ({n_ph} PC station)")
+        if n_ph > 1:
+            confirm.append(("Adet: Process Historian (tam lisans)",
+                            f"Backup'ta {n_ph} Process Historian PC station'ı var; PH Basic Package adedi (redundant PH çifti / ayrı PH) "
+                            "belirlenemedi, müşteriden teyit et."))
     if rows:
         confirm.append(("Tam lisans modu", FULL_CONFIRM))
     return rows
@@ -568,7 +574,8 @@ def _po_rows(an, st: dict, ist, mode: str, confirm: list, inotes: list, lic_fids
     out: list[Product] = []
     lines: list[str] = []
     tam = mode == "tam"
-    c = licenses.counts_from_analysis(an).counts
+    from .isterler import existing_counts
+    c = existing_counts(an)          # tam lisans satırlarıyla (`_target_full_rows`) aynı 'mevcut' kaynağı: manuel giriş > backup
     tgt = ist.target_counts() if ist is not None else {}
     if tam:
         n_inst = sum((tgt.get(k, c.get(k)) or 0) for k in ("os_server", "os_single"))

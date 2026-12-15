@@ -252,6 +252,7 @@ class OsProject:
     opc_folder: list[str] = field(default_factory=list)  # varsayılan 'opc' klasörü (her WinCC projesinde var): kanıt DEĞİL, sadece bilgi
     cas_packages: list[str] = field(default_factory=list)
     role_note: str = ""
+    role_evidence: str = ""                             # rol NetPro PC station kanıtıyla atandıysa not (readiness.apply_role_evidence)
     role_source: str = ""                               # rol dosyadan okunduysa kaynak (winccom/SETTINGS.OM), adıyla ise boş
     license_role: str = ""                              # lisans sayımı için rol: 'single' (SETTINGS.OM ProjectType=1) / '' = role ile aynı
     apc_typicals: bool = False                         # @PCS7TypicalsAPC.pdl (iç prosedürde silinir)
@@ -1373,6 +1374,13 @@ def opc_in_use(an: Analysis) -> bool:
             or any(f.check_id in ("OS_OPC", "OPC_3RD_PARTY") for f in an.findings))
 
 
+def _apply_role_evidence(an: Analysis) -> None:
+    """Rolü addan çıkmayan OS projelerine NetPro PC station kanıtıyla rol atar (rol-bağımlı aşamalardan ÖNCE; envanter aynı
+    fonksiyonu kullanır). İdempotent: checks.run_checks'teki çağrı zararsız tekrardır."""
+    from .readiness import apply_role_evidence
+    apply_role_evidence(an)
+
+
 def _reconcile_roles(an: Analysis) -> None:
     """ProjectType=1 (single station) görünen ama client / standby olan bir ES'te server yoksa: Single Station'ın client'ı
     olamaz -> server (lisans: OS Server). Lisans sayımının 'Single' yanlış okumasını düzeltir (ÇIKARIM, role_source'a yazılır)."""
@@ -1696,8 +1704,22 @@ def _analyze_required_setups(an: Analysis) -> None:
 def custom_fb_count(an: Analysis) -> int:
     """'N custom FB' sayısının tek kaynağı: pricing.fb_sets (CAT_CUSTOM + CAT_PROTECTED_NON_SIEMENS, FB, AS'ler arası tekil;
     header'sız / tanınmayan author'lu ve F-System (SIS) hariç). Rapor, envanter ve teklif aynı sayıyı kullanır."""
-    from .pricing import fb_sets
-    return len(fb_sets(an)[1])
+    return len(unique_custom_fb((x.kind, x.number, x.name, x.category) for b in an.as_folders for x in b.custom_blocks))
+
+
+def unique_custom_fb(blocks) -> set[tuple]:
+    """Custom FB'lerin AS'ler arası tekil kümesi; blocks = (tür, numara, ad, kategori). pricing.fb_sets ile AYNI kural:
+    yalnız CAT_CUSTOM + CAT_PROTECTED_NON_SIEMENS (header'sız / tanınmayan author'lu / F-System hariç), tekil anahtar (tür, numara, ad)."""
+    from .parsers.subblk import CAT_CUSTOM, CAT_FSYS, CAT_PROTECTED_NON_SIEMENS
+    sis: set = set()
+    cust: set = set()
+    for kind, number, name, cat in blocks:
+        key = (kind, number, re.sub(r"\s*\(symbol\)$", "", name or "").strip().upper())
+        if cat == CAT_FSYS:
+            sis.add(key)
+        elif cat in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS):
+            cust.add(key)
+    return cust - sis
 
 
 def _analyze_project_class(an: Analysis) -> None:
@@ -2025,6 +2047,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "NetPro bağlantıları", log, _analyze_netpro, src, d, an)
     _stage(an, "AS-AS haberleşme parametreleri", log, _analyze_comm, src, d, an, log)
     _stage(an, "OPC kullanım kanıtı", log, _derive_opc, an)
+    _stage(an, "OS rol kanıtı (NetPro PC station)", log, _apply_role_evidence, an)
     _stage(an, "OS rol uzlaştırma", log, _reconcile_roles, an)
     _stage(an, "Versiyon tespiti", log, _versions, an)
     _stage(an, "Gerekli setup / add-on", log, _analyze_required_setups, an)

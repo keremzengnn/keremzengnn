@@ -210,8 +210,9 @@ def lib_apl_v8(c, an):
     sev = None
     try:
         multi = [f for f in lib_apl_multi_as(get_check("LIB_APL_MULTI_AS"), an) if f.confidence == Confidence.HIGH]
-    except Exception:            # noqa: BLE001 - yardımcı kontrol, ana bulguyu düşürmez
+    except Exception as e:       # noqa: BLE001 - yardımcı kontrol ana bulguyu düşürmez, ama hata uyarıya yazılır
         multi = []
+        an.warnings.append(f"LIB_APL_V8: çok-AS ciddiyet eşitlemesi hesaplanamadı ({e}); rutin etki kullanıldı")
     if multi:
         sev = max((f.severity for f in multi), key=lambda s: (s == H, s == M))
     return [_f(c, "APL " + "; ".join(f"{v}: {', '.join(sorted(a))}" for v, a in sorted(vs.items()))
@@ -560,6 +561,7 @@ def lib_masterdata(c, an):
 
 
 def blk_custom(c, an):
+    from .parsers.subblk import CAT_CUSTOM, CAT_FSYS, CAT_PROTECTED_NON_SIEMENS
     out = []
     for b in an.as_folders:
         if not b.custom_blocks:
@@ -567,10 +569,23 @@ def blk_custom(c, an):
         memo = getattr(b, "memo_available", True)          # DBT yoksa instance sayısı bilinmiyor: '[0 inst.]' yazılmaz
         items = [f"FB{x.number} {x.name or '(header yok)'}" + (" STL" if lang_name(x.lang) == "STL" else "")
                  + (f" [{x.instances} inst.]" if memo else "") for x in b.custom_blocks]
-        d = f"{b.as_label}: {len(items)} custom FB: " + _short(items, 6)
+        # Tek tanım (pricing.fb_sets): custom FB = integratör + şifreli tanınmayan author; F-System = SIS FB;
+        # header'sız / tanınmayan author'lu block'lar ayrı kategori (custom FB sayısına girmez).
+        n_cust = sum(1 for x in b.custom_blocks if x.category in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS))
+        n_sis = sum(1 for x in b.custom_blocks if x.category == CAT_FSYS)
+        n_oth = len(items) - n_cust - n_sis
+        parts = [f"{n_cust} custom FB"]
+        if n_sis:
+            parts.append(f"{n_sis} SIS FB (F-System)")
+        if n_oth:
+            parts.append(f"{n_oth} header'sız / tanınmayan author'lu block")
+        d = f"{b.as_label}: " + " + ".join(parts) + ": " + _short(items, 6)
         if b.unknown_authors:
             d += ". Sınıflandırılmamış author kodları: " + ", ".join(b.unknown_authors[:8])
         out.append(_f(c, d, [b.info.dbf], scope=b.as_label))
+    if len(out) > 1:
+        from .analyze import custom_fb_count
+        out[0].detail += f" Toplam custom FB (AS'ler arası tekil): {custom_fb_count(an)}."
     return out
 
 

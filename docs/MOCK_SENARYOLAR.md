@@ -24,3 +24,9 @@ Güncel tablo: `python tools/mock_musteri.py --list`.
 | M16_yalniz_es | V9.0 | 1 tek CPU | yok (yalnız ES PC) | OS'siz backup'ta ES sayımı ↔ Engineering paketi |
 | M17_eski_v71_single_arsiv | V7.1 | 1 H | single + arşiv | V7.1 SP4 sınırı, lisans zinciri yok |
 | M18_buyuk_os | V9.1 | 3 H | 2 red. çift, 24 client (4 grup), ES 2, PH | büyük OS, master data library (OB_DIAG / OR_M_16) |
+| S19_os_nesneli_server_9ref | V9.1 | 1 H | single OS projesi; PC station: 'ENG' adlı 'WinCC Appl.' + OS nesnesi (server), 'ES' adlı 'WinCC Appl.' OS nesnesiz (ES), 9 'WinCC Appl. Ref.', PH | beklenen ES 1 · Server 1 · Single 9 · PH 1; OS nesnesi (HRELATI RELID 86) adı ES gibi PC'yi server yapar |
+| S20_iki_server_pc_biri_nesnesiz | V9.1 | 1 H | server OS projesi; PC station: iki 'WinCC Appl.' (ad ES değil), biri OS nesneli | beklenen ES 1 (NetPro'da ES yok: varsayılan) · Server 2; OS nesnesiz 'WinCC Appl.' ES'e kaymaz |
+| S22_es_uzerinde_os | V9.1 | 1 H | server OS projesi; PC station: tek 'ES' adlı 'WinCC Appl.' + OS nesnesi | beklenen ES 1 (varsayılan) · Server 1 (mevcut kural). **ES üzerinde çalışan OS: kullanıcı kararı bekliyor** |
+
+Not: S19 / S20 / S22 `Spec.pcs` + `Spec.expect_counts` (elle PC station yapısı, OS nesnesi `PcSpec(os_obj=True)`) kullanır; teklif isteği
+katalogunun (`mock_requests`) dışındadır. S21 'yalnız ES' = M16_yalniz_es (aynı yapı; ayrıca eklenmedi).

@@ -18,7 +18,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from .fmt import fmt_date
-from .report import Bullets, Heading, Note, Para, ReportMeta, Table, Topline, badge_class, tr_upper
+from .report import Bullets, Heading, Note, Para, ReportMeta, Table, Topline, badge_class, title_name, tr_upper
 
 W_NS_DOC = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 W_NS_TPL = "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml"
@@ -271,7 +271,7 @@ def render_docx(an, blocks: list, meta: ReportMeta, template: Path, out_path: Pa
     builder = DocxBuilder(template)          # önce template doğrulanır
     fam = an.pcs7_family
     tgt = an.target.replace("SP", " SP")
-    customer = meta.customer or tr_upper(an.project_name)
+    customer = meta.customer or title_name(an.project_name)
     cover = (f"{customer}  |  SIMATIC PCS 7", ["Upgrade Ön", "Değerlendirmesi", f"{fam} → " if fam else "→ "], tgt,
              "Proje backup'ı üzerinden yapılan upgrade edilebilirlik analizi")
     return builder.render(blocks, meta, cover, out_path)

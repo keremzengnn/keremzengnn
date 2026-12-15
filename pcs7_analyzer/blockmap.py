@@ -367,7 +367,7 @@ def _resolve_project(src, pd: str, find, index: dict, bm: BlockMap) -> None:
                           f"{type(e).__name__}: {e}")
     st[f"station -> CPU ikinci yol (RELID {REL_STATION_TO_CPU}) çözülen CPU"] = len(station_cpu_second)
     try:
-        _station_step7(src, pd, files["hOmSave7/s7hstatx/HATTRME1.DBF"], index, stations, bm)
+        _station_step7(src, pd, files["hOmSave7/s7hstatx/HATTRME1.DBF"], stations, bm)
     except Exception as e:  # noqa: BLE001
         bm.unknown.append(f"blockmap | {files['hOmSave7/s7hstatx/HATTRME1.DBF']} | station STEP 7 sürüm memo'su okunamadı: "
                           f"{type(e).__name__}: {e}")
@@ -491,7 +491,7 @@ def _station_cpu_second(src, rel: str | None, stations: dict) -> dict:
     return out
 
 
-def _station_step7(src, pd: str, rel: str | None, index: dict, stations: dict, bm: BlockMap) -> None:
+def _station_step7(src, pd: str, rel: str | None, stations: dict, bm: BlockMap) -> None:
     """s7hstatx/HATTRME1: ATTRIIDM 111853 memo'su (IDM = station ID) -> `bm.station_step7` (confidence low)."""
     if not rel:
         return
