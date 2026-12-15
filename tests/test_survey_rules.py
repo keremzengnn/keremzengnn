@@ -87,8 +87,11 @@ def test_comm_hidden_low_when_mapping_heuristic():
 
 # ---------------------------------------------------------------- proje sınıfı
 
+_CB_NR = iter(range(1000, 100000))
+
+
 def cb(author="BM", category="Custom"):
-    return NS(author=author, category=category, name="X")
+    return NS(kind="FB", number=next(_CB_NR), author=author, category=category, name="X")
 
 
 def test_project_class_standard():
@@ -99,7 +102,7 @@ def test_project_class_standard():
 
 
 def test_project_class_nonstandard_reasons_and_thresholds():
-    f = folder(custom_blocks=[cb()] * 3, counts={"FB": 10}, features=["Modbus TCP / Siemens add-on"])
+    f = folder(custom_blocks=[cb() for _ in range(3)], counts={"FB": 10}, features=["Modbus TCP / Siemens add-on"])
     an = an_([f])
     A._analyze_project_class(an)
     pc = an.project_class
@@ -130,7 +133,7 @@ def test_blk_custom_no_instance_count_without_dbt():
 
 
 def test_project_class_count_threshold_and_ratio_boundary():
-    big = folder(custom_blocks=[cb()] * 26, counts={"FB": 1000})
+    big = folder(custom_blocks=[cb() for _ in range(26)], counts={"FB": 1000})
     an = an_([big])
     A._analyze_project_class(an)
     assert any("custom FB 26 / 1000" in r for r in an.project_class.reasons)
@@ -151,7 +154,7 @@ def test_project_class_only_unconfirmed_reasons_goes_to_confirm():
 
 
 def test_project_class_integrator_motor_is_not_standard_library():
-    own = NS(author="BM", category="Custom", name="MOTOR")
+    own = NS(kind="FB", number=900, author="BM", category="Custom", name="MOTOR")
     an = an_([folder(custom_blocks=[own], block_names=["MOTOR"], counts={"FB": 100})])
     A._analyze_project_class(an)
     assert not any("Standard Library" in r for r in an.project_class.reasons)
@@ -176,7 +179,7 @@ def test_project_class_legacy_library_and_no_data():
 
 
 def test_project_line_text():
-    an = an_([folder(custom_blocks=[cb()] * 30)])
+    an = an_([folder(custom_blocks=[cb() for _ in range(30)])])
     A._analyze_project_class(an)
     assert report.project_line(an).startswith("**Proje:** Standart dışı (")
     ok = an_([folder()])

@@ -205,8 +205,18 @@ def lib_apl_v8(c, an):
     vs = {v: a for v, a in _lib_versions(an, "APL").items() if v.startswith("V8")}
     if not vs:
         return []
+    # Aynı olgu (V8.x APL block'lu AS) LIB_APL_MULTI_AS ile kanıtlıysa (OS birden fazla AS'e bağlı) iki check aynı etkiyi taşır:
+    # rutin library update (Düşük) ile çok-AS kısıtı (Yüksek) aynı AS için ayrı şiddetle çıkmasın.
+    sev = None
+    try:
+        multi = [f for f in lib_apl_multi_as(get_check("LIB_APL_MULTI_AS"), an) if f.confidence == Confidence.HIGH]
+    except Exception:            # noqa: BLE001 - yardımcı kontrol, ana bulguyu düşürmez
+        multi = []
+    if multi:
+        sev = max((f.severity for f in multi), key=lambda s: (s == H, s == M))
     return [_f(c, "APL " + "; ".join(f"{v}: {', '.join(sorted(a))}" for v, a in sorted(vs.items()))
-               + ". V10.0 SP2 faceplate'leri sadece APL V9.0/V9.1 block'larıyla mixed operation destekler -> library update zorunlu.")]
+               + ". V10.0 SP2 faceplate'leri sadece APL V9.0/V9.1 block'larıyla mixed operation destekler -> library update zorunlu.",
+               severity=sev)]
 
 
 def lib_mixed(c, an):
@@ -465,10 +475,23 @@ def comm_id_conflict(c, an):
     out = []
     for label, parts in sorted(_comm_group(an, {ST_OTHER_PARTNER}).items()):
         for partner, rows in sorted(parts.items()):
-            dbs = sorted({_comm_row_txt(m) for m in rows})
-            out.append(_f(c, f"{label}: {_short(dbs, 4)}: ID NetPro'da {partner} bağlantısına ait: block bu ID ile {partner}'a haberleşiyor; "
-                             "karşı taraf AS olmalıysa ID'yi AS-AS bağlantısının Local ID'siyle değiştir.",
-                          _comm_src(an, label), scope=label))
+            # R_ID çifti NetPro'da bağlı başka bir AS'te bulunduysa kanıtlı (Yüksek); yoksa karşı taraf AS olduğu doğrulanmadı: teyit
+            paired = [m for m in rows if m.counterpart]
+            plain = [m for m in rows if not m.counterpart]
+            if paired:
+                dbs = sorted({_comm_row_txt(m) for m in paired})
+                tgt = sorted({m.counterpart.split(" ")[0] for m in paired})
+                ids = sorted({x for m in paired for x in re.findall(r"Local ID: (.+)$", m.detail)})
+                out.append(_f(c, f"{label}: {_short(dbs, 4)}: ID NetPro'da {partner} bağlantısına ait, ama R_ID çifti {', '.join(tgt)}'de: "
+                                 f"muhtemel hedef {', '.join(tgt)}; NetPro'daki {label} -> {', '.join(tgt)} Local ID: {', '.join(ids)}. "
+                                 "Block'un ID'sini bu bağlantının Local ID'siyle değiştir; block çağrılmıyorsa etkisizdir.",
+                              _comm_src(an, label), scope=label))
+            if plain:
+                dbs = sorted({_comm_row_txt(m) for m in plain})
+                out.append(_f(c, f"{label}: {_short(dbs, 4)}: ID NetPro'da {partner} bağlantısına ait; karşı AS'te eşleşen R_ID'li block "
+                                 "bulunamadı, block bu ID ile NetPro'daki partnere haberleşiyor.",
+                              _comm_src(an, label), Confidence.LOW, severity=M, scope=label,
+                              confirm=f"{label}: {_short(dbs, 2)} block'larının {partner} ile haberleşmesinin amaçlanıp amaçlanmadığını kontrol et."))
     return out
 
 
@@ -1198,6 +1221,27 @@ def hw_unsupported_cp(c, an):
                              "Released Modules ile kontrol edilmeli; PROFIBUS plant bus desteklenmez (sadece Industrial Ethernet).",
                           [s.source], Confidence.LOW, scope=s.name,
                           confirm=f"{s.name}: {', '.join(hit)} için güncel Released Modules listesini kontrol et."))
+    # PC station tarafı: AS station'ında görünmez, NetPro bağlantısının partner modülü olarak görünür (aynı kural, yeni kural yok;
+    # CP 1623 bu kuralın kapsamında değil).
+    pc: dict = {}
+    for cn in getattr(getattr(an, "netpro", None), "connections", None) or []:
+        m = pat.search(getattr(cn, "partner_module", "") or "")
+        if m:
+            key = (getattr(cn, "partner_station", "") or getattr(cn, "partner_project", "") or "PC station",
+                   re.sub(r"\s+", " ", m.group(0).upper()))
+            pc.setdefault(key, []).append(cn)
+    by_pc: dict = {}
+    for (pcs, mod), cns in sorted(pc.items()):
+        by_pc.setdefault(pcs, []).append((mod, cns))
+    for pcs, items in by_pc.items():
+        mods = ", ".join(sorted({m for m, _ in items}))
+        owners = sorted({cn.station for _, cns in items for cn in cns if cn.station})
+        src = [cns[0].source for _, cns in items if cns[0].source][:1]
+        out.append(_f(c, f"{pcs} (PC station, NetPro): {mods} partner modülü" + (f" ({', '.join(owners[:4])} bağlantıları)" if owners else "")
+                         + "; eski dönem (V8.1) dokümanında desteklenmeyen CP. Hedef versiyon için Released Modules ile kontrol "
+                           "edilmeli; yeni PC'de SOFTNET / CP seçimi teyit edilmeli.",
+                      src, Confidence.LOW, scope=pcs,
+                      confirm=f"{pcs}: {mods} için güncel Released Modules listesini ve yeni PC'deki CP / SOFTNET seçimini kontrol et."))
     return out
 
 

@@ -132,7 +132,7 @@ def _draft(qty_unknown=True) -> PricingDraft:
          EngRow("b", "Commissioning", None, "Upgrade devreye alma", "AS 2", []),
          EngRow("c", "Travel", None, "Yolculuk", "", [])],
         Technical(["Siemens maddesi 1.", "Siemens maddesi 2."], ["Müşteri maddesi 1."], ["Kapsam dışı 1."]),
-        [("Yolculuk saati", "lokasyon")], [], [("Diğer", "Lisans Gereksinimi", "Modbus lisansı teyit edilmedi; teklif riskine eklendi", None, "neden")])
+        [("Yolculuk saati", "lokasyon")], [], [("Diğer", "Lisans Gereksinimi", "Modbus lisans kalemi: ekip seçer", None, "neden")])
 
 
 def _formulas(path: Path, sheet_file: str) -> list[str]:

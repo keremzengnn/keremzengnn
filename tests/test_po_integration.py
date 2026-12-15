@@ -118,4 +118,4 @@ def test_report_lines_never_say_exact(tmp_path):
     _project(tmp_path)
     an = analyze(tmp_path)
     lines = " ".join(_version_bullets(an)) + " " + " ".join(str(v) for _, v in manual_items(an))
-    assert "12 (Info.LicCount, " in lines and "kesin" not in lines.lower()
+    assert "12 (WinCC lisans sayacı, " in lines and "kesin" not in lines.lower()

@@ -35,7 +35,9 @@ def test_new_checks_have_actions():
 
 
 def test_id_conflict_is_high_and_mismatch_is_medium():
-    an = _an([_m("AS01", 3832, C.ST_OTHER_PARTNER, "OS06"), _m("AS01", 3830, C.ST_OTHER_PARTNER, "OS06", fb=210, name="REC_R"),
+    m1 = _m("AS01", 3832, C.ST_OTHER_PARTNER, "OS06", cp="AS02 DB1 (FB210 REC_R, ID 0x6)")
+    m1.detail = "partner: OS06; muhtemel hedef AS02, NetPro'daki AS01 -> AS02 Local ID: 0x9"
+    an = _an([m1, _m("AS01", 3830, C.ST_OTHER_PARTNER, "OS06", fb=210, name="REC_R", cp="AS02 DB2 (FB209 SEND_R, ID 0x6)"),
               _m("AS02", 5, C.ST_NO_PEER, "AS03"), _m("AS02", 6, C.ST_OK, "AS03")], [_b("AS01"), _b("AS02")])
     f = K.comm_id_conflict(K.get_check("COMM_ID_CONFLICT"), an)
     assert len(f) == 1 and f[0].severity == K.H and f[0].scope == "AS01"

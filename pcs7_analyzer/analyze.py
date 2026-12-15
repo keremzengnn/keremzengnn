@@ -1693,6 +1693,13 @@ def _analyze_required_setups(an: Analysis) -> None:
     an.required_setups = out
 
 
+def custom_fb_count(an: Analysis) -> int:
+    """'N custom FB' sayısının tek kaynağı: pricing.fb_sets (CAT_CUSTOM + CAT_PROTECTED_NON_SIEMENS, FB, AS'ler arası tekil;
+    header'sız / tanınmayan author'lu ve F-System (SIS) hariç). Rapor, envanter ve teklif aynı sayıyı kullanır."""
+    from .pricing import fb_sets
+    return len(fb_sets(an)[1])
+
+
 def _analyze_project_class(an: Analysis) -> None:
     """Proje standart sınıfı: sayılabilir ölçütler (eşikler PROJECT_CLASS_*). Plant hierarchy ölçütü yok (okuyucu yok)."""
     from .checks import std_lib_name_hits
@@ -1735,7 +1742,7 @@ def _analyze_project_class(an: Analysis) -> None:
     if addons:
         reasons.append("add-on library: " + ", ".join(addons))
         confirmed = True
-    custom_fb = sum(len(b.custom_blocks) for b in folders)
+    custom_fb = custom_fb_count(an)          # tek tanım (pricing.fb_sets): yalnız Custom + Şifreli tanınmayan author, tekil
     total_fb = sum(b.counts.get("FB", 0) for b in folders)
     ratio = custom_fb / total_fb if total_fb else 0.0
     if custom_fb > PROJECT_CLASS_CUSTOM_COUNT or ratio > PROJECT_CLASS_CUSTOM_RATIO:

@@ -288,10 +288,37 @@ def match_with_netpro(instances_by_as: dict, netpro, station_of: dict | None = N
                     else:
                         row.status = ST_OTHER_PARTNER
                     row.detail = f"partner: {partner}"
+                    if row.status == ST_OTHER_PARTNER:
+                        _r_id_peer(row, inst, slot, label, instances_by_as, st_of, by_station)
                 else:
                     _match_peer(row, inst, slot, plabel, label, instances_by_as, st_of, partner_of)
                 rows.append(row)
     return rows
+
+
+def _r_id_peer(row, inst, slot, label, instances_by_as, st_of, by_station) -> None:
+    """ID NetPro'da AS dışı partnere gidiyor: aynı R_ID'li karşı rolde block, NetPro'da bu station ile bağlantısı olan başka bir AS'te
+    varsa row.counterpart + detail'e 'muhtemel hedef' ve o AS-AS bağlantısının Local ID'si yazılır (durum değişmez; ÇIKARIM)."""
+    want = _opposite(inst.role)
+    if slot.r_id is None or not want:
+        return
+    mine = by_station.get(_fold(st_of[label]), {})
+    for plabel in sorted(instances_by_as):
+        if plabel == label:
+            continue
+        pst = _fold(st_of.get(plabel, plabel))
+        ids = sorted({cid for cid, cs in mine.items() for c in cs if pst in (_fold(c.partner_station), _fold(c.partner_module))})
+        if not ids:
+            continue
+        for peer in instances_by_as[plabel]:
+            if peer.role != want:
+                continue
+            for ps in peer.ids:
+                if ps.r_id is not None and ps.r_id == slot.r_id and ps.id:
+                    row.counterpart = f"{plabel} DB{peer.db} (FB{peer.fb} {peer.fb_name}, ID 0x{ps.id:X})".replace("  ", " ")
+                    row.detail = (f"partner: {row.partner}; R_ID {slot.r_id} karşı block {row.counterpart}; muhtemel hedef {plabel}, "
+                                  f"NetPro'daki {label} -> {plabel} Local ID: " + ", ".join(f"0x{i:X}" for i in ids))
+                    return
 
 
 def _match_peer(row, inst, slot, plabel, label, instances_by_as, st_of, partner_of) -> None:

@@ -175,6 +175,26 @@ def _fmt_list(items, n=6) -> str:
     return s + (f" … (+{len(items) - n})" if len(items) > n else "")
 
 
+# Kullanıcıya gösterilen metinde dosya / alan adı yerine işlev adı (ana bölümler). Dosya yolu Kaynak sütununda kalır.
+_PLAIN_TERMS = (
+    ("Info.LicCount", "WinCC lisans sayacı"),
+    ("CPU_RT var", "CPU runtime block'u (CPU_RT) kullanılıyor"),
+    ("objects.dat", "SFC chart verisi"),
+    ("iç prosedürümüz gereği", "kademeli geçiş gereği"),
+    ("iç prosedür", "kademeli geçiş"),
+)
+
+
+def _plain(text):
+    """Dahili terimleri sade ifadeyle değiştirir (str değilse olduğu gibi)."""
+    if not isinstance(text, str):
+        return text
+    for a, b in _PLAIN_TERMS:
+        if a in text:
+            text = text.replace(a, b)
+    return text
+
+
 def _more(n_rest: int, sheet: str, what: str = "satır") -> str:
     return f"… +{n_rest} {what} daha: Excel '{sheet}' sayfası"
 
@@ -528,7 +548,7 @@ def _wcap(text: str, n: int = WORD_CELL_MAX) -> str:
 
 
 def _finding_text(f: Finding, group: str, short: bool = False, words: int = WORD_CELL_WORDS) -> str:
-    d = docrefs.with_page(f.detail)
+    d = _plain(docrefs.with_page(f.detail))
     if f.scope and group.startswith(f.scope + " ") and d.startswith(f.scope + ": "):
         d = d[len(f.scope) + 2:]
         d = d[:1].upper() + d[1:]
@@ -553,10 +573,18 @@ def decision(an: Analysis) -> tuple[str, str]:
         return ("Sonuç: AS verisi yok, yalnız OS tarafı değerlendirildi",
                 f"{NO_AS_TEXT} OS tarafında upgrade'i engelleyen bir konu bulunmadı."
                 + (" Yüksek etkili konular aşağıda listelenmiştir." if any(f.severity is Severity.HIGH for f in an.findings) else ""))
+    hw_high = [f for f in an.findings if f.severity is Severity.HIGH and f.check_id in _HW_HIGH_IDS]
+    if hw_high:        # Yüksek etkili hardware bulgusu varken 'hardware engelleyen yok' denmez (çelişki)
+        return ("Sonuç: Proje upgrade edilebilir, zorluklar var",
+                "Upgrade'i engelleyen bir blok veya library bulunmadı; ancak Released Modules listesinde bulunmayan "
+                "hardware var (değişim veya Siemens ile hardware seçimi gerekir); yüksek etkili konular aşağıda listelenmiştir.")
     if any(f.severity is Severity.HIGH for f in an.findings):
         return ("Sonuç: Proje upgrade edilebilir, zorluklar var",
                 "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı; yüksek etkili konular aşağıda listelenmiştir.")
     return ("Sonuç: Proje upgrade edilebilir", "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı.")
+
+
+_HW_HIGH_IDS = ("HW_RELEASED", "HW_RELEASED_DROPPED", "HW_UNSUPPORTED_CP")      # Yüksek etkiyle çıkabilen hardware kontrolleri
 
 
 NO_AS_TEXT = "AS verisi yok, AS kontrolleri yapılmadı (hardware, block, library)."
@@ -611,7 +639,7 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
         direct = ("Manual doğrudan geçişi V7.1 SP4 ve üzeri projeler için tanımlar [1, Bölüm 4.3]; servis paketi SIMATIC "
                   "Manager'dan kontrol edilir."
                   if re.match(r"V[0-7]\.", fam) else "Doğrudan geçiş manual'a göre mümkün [1, Bölüm 4.3].")
-        note = (f"{fam} → {' → '.join(path)} (iç prosedür).\n{direct}"
+        note = (f"{fam} → {' → '.join(path)} (kademeli geçiş).\n{direct}"
                 # yalnız V8.x kaynakta anlamlı (V9.0 proje zaten ≥ V8.2: 'şart' cümlesi yanıltıcı)
                 + (" V9.1 SP2 adımı için projenin V8.2 olması şart [4]."
                    if "V9.1 SP2" in path and re.match(r"V[0-8]\.", fam or "") else ""))
@@ -761,7 +789,7 @@ def _version_bullets(an: Analysis) -> list[str]:
            else "archive tag: eksik"]
     items.append("**Lisans ihtiyacı:** " + "; ".join(lic)
                  + ". V10 update'inde OS RT PO sayısı artabilir [1, Bölüm 4.3]; mevcut ALM key'leri ile karşılaştırılmalı.")
-    return [docrefs.with_page(x) for x in items]
+    return [_plain(docrefs.with_page(x)) for x in items]
 
 
 def _slave_family(order: str, name: str) -> str:
@@ -1125,6 +1153,19 @@ def _pc_station_backup_text(an: Analysis) -> str:
     return f"backup'ta (NetPro): {len(pcs)} PC station" if pcs else "eksik"
 
 
+def _has_redundant_io(an) -> bool:
+    """Backup'ta Redundant IO library block'u (RED_IO52 vb., Siemens) okunduysa 'kullanılıyor mu' sorusu sorulmaz."""
+    return any("Redundant IO library" in (b.libraries or {}) for b in an.as_folders)
+
+
+def _batch_question(an) -> str:
+    """BATCH / Route Control / PH / Information Server sorusu; PH PC station'ı backup'ta (NetPro) görünüyorsa PH sorulmaz."""
+    from .readiness import pc_station_evidence
+    ph = bool(pc_station_evidence(getattr(an, "netpro", None))["ph"])
+    names = "BATCH / Route Control / Information Server" if ph else "BATCH / Route Control / Process Historian / Information Server"
+    return f"{names} varlığı: her biri kendi update bölümüne tabi."
+
+
 def manual_items(an: Analysis) -> list[list[str]]:
     """[konu, durum/değer] — backup'tan okunamayan, kullanıcıdan istenen bilgiler (ek prompt bölüm 11)."""
     from . import licenses
@@ -1154,12 +1195,12 @@ def manual_items(an: Analysis) -> list[list[str]]:
              c.kind == "opc" for w in an.wincc.values() for c in w.connections) else "",
          "TCP/IP OS bağlantısının hangi AS'e gittiğini (redundans) müşteriden öğren." if any(
              c.kind == "tcpip" for w in an.wincc.values() for c in w.connections) else "",
-         "AS bazında izin verilen duruş süreleri",
          "Maintenance Station kullanımı: kullanılıyorsa OS'lara 'Options/Maintenance functions for OS' paketi [1, 4.3]",
-         "BATCH / Route Control / Process Historian / Information Server varlığı: her biri kendi update bölümüne tabi.",
-         "Redundant IO library kullanımı ve sürümü."]
+         _batch_question(an),
+         "" if _has_redundant_io(an) else "Redundant IO library kullanımı ve sürümü."]
+    # 'AS bazında izin verilen duruş süreleri' GENERIC_OPEN_ITEMS'ta (tek yerde)
     rows += [["Müşteri sorusu", x] for x in q if x]
-    return rows
+    return [[k, _plain(v)] for k, v in rows]
 
 
 COMM_STATION_TEXT = "haberleşme station'ı (chart yok)"
@@ -1171,6 +1212,7 @@ def as_kind(b) -> str:
 
 
 def _software_rows(an: Analysis, full: bool = True) -> list[list[str]]:
+    from .parsers.subblk import CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS
     rows = []
     for b in sorted((b for b in an.as_folders if b.counts), key=lambda b: _natkey(b.as_label)):   # library projesi AS değil
         kind = as_kind(b)
@@ -1204,16 +1246,21 @@ def _software_rows(an: Analysis, full: bool = True) -> list[list[str]]:
         if b.standard_blocks:
             lines.append("Siemens standart (isimden): " + _fmt_list(sorted({x.split(" ", 1)[-1] for x in b.standard_blocks}), 6))
         if b.protected:
-            lines.append(f"Know-how protected (tanınmayan author): {_fmt_list(b.protected, 5)}")
+            lines.append(_protected_line(b))
         custom = []
         if b.custom_blocks:
             names = [c.name.replace(" (symbol)", "") or f"FB{c.number}" for c in b.custom_blocks]
-            n_inst = sum(c.instances for c in b.custom_blocks)
+            # etkin instance (c.instances) multi-instance'ı kapsayan FB'ye de yazar: toplamda aynı DB iki kez sayılmasın diye
+            # doğrudan instance DB'leri (her DB bir kez) toplanır
+            n_inst = sum(b.fb_instances.get(c.number, 0) for c in b.custom_blocks)
             inst_txt = f", {n_inst} instance" if b.memo_available else ""
             if full:
                 custom.append(_fmt_list(names, 8) + (f" (toplam {n_inst} instance)" if b.memo_available else ""))
             else:
-                custom.append(f"{len(names)} custom block{inst_txt} (liste: Excel 'Custom_Blocklar')")
+                n_cfb = sum(1 for c in b.custom_blocks if c.category in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS))
+                rest_b = len(names) - n_cfb
+                custom.append(f"{n_cfb} custom FB" + (f" + {rest_b} header'sız / tanınmayan author'lu block" if rest_b else "")
+                              + f"{inst_txt} (liste: Excel 'Custom_Blocklar')")
             for c in b.custom_blocks:
                 if c.headerless:
                     custom.append(f"FB{c.number} {c.name.replace(' (symbol)', '')} header'sız"
@@ -1411,7 +1458,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
     doc.append(Heading(1, title))
     if fam:
         doc.append(Para(f"{_mp_phrase(an)} **PCS 7 {fam}** ailesinde. Software Update manual'ı [1] V7.1 SP4 ve üzeri "
-                        f"projelerin doğrudan {tgt}'ye taşınmasına izin veriyor; iç prosedürümüz gereği geçiş "
+                        f"projelerin doğrudan {tgt}'ye taşınmasına izin veriyor; geçiş "
                         f"**{fam} → {' → '.join(path)}** olacak şekilde kademeli yapılacak. {last}"))
     elif an.stations or an.hw_tree:
         doc.append(Para(f"PCS 7 versiyonu backup'tan otomatik tespit edilemedi (WinCC projesinde build bilgisi "
@@ -1594,6 +1641,21 @@ def _netpro_section(an: Analysis, doc: list) -> None:
     doc.append(Table(netpro_view.HEADERS, rows, widths=[20, 26, 22, 32, 10]))       # eksiksiz liste (S7 connection'lar)
 
 
+def _protected_line(b) -> str:
+    """Know-how protected block'lar: etiket block_category ile aynı kaynaktan (envanterle aynı):
+    integratör (Custom) -> 'Siemens dışı author'; diğerleri 'tanınmayan author'."""
+    from .parsers.subblk import CAT_CUSTOM
+    cat = {f"{c.kind}{c.number}": c.category for c in b.custom_blocks}
+    integ = [x for x in b.protected if cat.get(x) == CAT_CUSTOM]
+    other = [x for x in b.protected if cat.get(x) != CAT_CUSTOM]
+    parts = []
+    if integ:
+        parts.append(f"Know-how protected (Siemens dışı author, integratör): {_fmt_list(integ, 5)}")
+    if other:
+        parts.append(f"Know-how protected (tanınmayan author): {_fmt_list(other, 5)}")
+    return "\n".join(parts)
+
+
 def wincc_conn_rows(an: Analysis) -> list[list[str]]:
     """OS projesi başına bağlantı türü dağılımı + ad listesi (IP / parametre dizesi yok). Boşsa []."""
     from .parsers.wincc_conn import summarize
@@ -1636,7 +1698,7 @@ def _wincc_mdf_section(an: Analysis, doc: list) -> None:
     doc.append(Table(["OS projesi", "WinCC tag", "Alarm (mesaj)", "Text library dili", "Bağlantı",
                       "User Administrator kaydı (kullanıcı + grup)"], rows))
     doc.append(Note("WinCC proje veritabanındaki kayıt sayıları (silinmiş kayıtlar sayılmaz). Archive tag sayısı lisans "
-                    "bölümünde (Info.LicCount)."))
+                    "bölümünde (WinCC lisans sayacı dosyası)."))
 
 
 def _open_section(an: Analysis, doc: list) -> None:
@@ -1671,7 +1733,7 @@ def _readiness_section(an: Analysis, doc: list) -> None:
         doc.append(Table(["Kontrol", "Durum", "Kaynak", "Analize etkisi"], gaps, "Backup yeterliliği",
                          badge_cols=[1], widths=[24, 10, 30, 36]))
     doc.append(Heading(1, "Teklif için girdiler", fold=True))
-    doc.append(Para("Sayılar backup'tan; süre / fiyat üretilmez. 'VERİ YOK' satırları müşteriden istenmeli."))
+    doc.append(Para("Sayılar backup'tan; süre / fiyat üretilmez. Backup'tan okunamayan satırlar müşteriden istenmeli."))
     doc.append(Table(["Girdi", "Değer", "Kaynak"], quote_rows(an)[0], widths=[28, 46, 26]))
 
 
@@ -1754,7 +1816,7 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Heading(2, "Local data (block'ların kendi değeri)"))
         doc.append(Table(["AS", "OB local data (en büyük 3)", "En büyük block local data (byte)"], ld_rows))
         doc.append(Note("SUBBLK LOCDATALEN: block'un kendi local data'sı; iç içe çağrılarla priority class toplamı ve CPU "
-                        "ayarı backup'tan hesaplanmadı (VERİ YOK). V10'da güncellenen block'lar daha fazla local data "
+                        "ayarı backup'tan hesaplanmadı. V10'da güncellenen block'lar daha fazla local data "
                         "isteyebilir -> download öncesi CPU local data ayarı kontrol edilmeli."))
     sure_links = [lk for lk in (an.blockmap.links if an.blockmap is not None else []) if lk.confidence == "KANIT"]
     if sure_links:
@@ -1781,7 +1843,8 @@ def _appendix(an: Analysis, doc: list) -> None:
     if lib_projects:
         doc.append(Note("Library projesi (AS değil; custom / instance toplamlarına girmez): "
                         + _fmt_list([b.info.path for b in lib_projects], 4) + "."))
-    lib_rows, cust_rows, n_cust, extra = [], [], 0, []
+    from .parsers.subblk import CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS
+    lib_rows, cust_rows, n_cust, n_cust_fb, extra = [], [], 0, 0, []
     for b in an.as_folders:            # library projesi (.s7l) custom toplamlarına / AS tablolarına girmez (tek tanım)
         if not b.counts:
             continue
@@ -1806,7 +1869,12 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Heading(2, "Library dağılımı (author: FB/FC sayısı)"))
         doc.append(Table(["AS", "Library", "Author (FB/FC sayısı)"], lib_rows, widths=[14, 30, 56]))
     if cust_rows:
-        doc.append(Heading(2, f"Custom block'lar ({n_cust})"))
+        from .analyze import custom_fb_count
+        n_cust_fb = custom_fb_count(an)           # tek tanım (pricing.fb_sets), AS'ler arası tekil
+        rest = sum(1 for b in an.as_folders if b.counts for x in b.custom_blocks
+                   if x.category not in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS))
+        doc.append(Heading(2, f"Custom block'lar ({n_cust_fb} custom FB"
+                              + (f" + {rest} header'sız / tanınmayan author'lu block" if rest else "") + ")"))
         doc.append(Table(["AS", "Block", "İsim", "Family", "Author", "Dil", "Versiyon", "Instance"],
                          _cap_rows(cust_rows, "Custom_Blocklar")))
     if extra:
@@ -1926,6 +1994,15 @@ SIEMENS_TOKENS = {
     "status-ok": "#00A36E",
     "status-neutral": "#66667E",
 }
+
+
+def _tr_title(text: str) -> str:
+    """Türkçe-güvenli başlık yazımı: her kelimenin ilk harfi büyük, kalanı küçük (``str.title`` 'İ' için birleşik nokta üretir)."""
+    def fix(w: str) -> str:
+        if not w:
+            return w
+        return w[0].replace("i", "İ").replace("ı", "I").upper() + w[1:].replace("İ", "i").replace("I", "ı").lower()
+    return " ".join(fix(w) for w in text.split(" "))
 
 
 def badge_class(v: str) -> str | None:
@@ -2048,7 +2125,7 @@ def render_html(an: Analysis, doc: list | None = None, meta: ReportMeta | None =
                 body.append(open_)
             n += 1
             fold = getattr(b, "fold", False)
-            label = pending_topline.title() if pending_topline else b.text
+            label = _tr_title(pending_topline) if pending_topline else b.text
             toc.append(f'<a href="#s{n}"' + (' class="fold"' if fold else "") + f">{e(label)}</a>")
             top = f'<div class="topline">{e(pending_topline)}</div>' if pending_topline else ""
             if fold:   # ekler: kapalı; ilk ekran Sonuç / envanter / riskler

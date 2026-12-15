@@ -71,6 +71,7 @@ class TreeStation:
     nodes: list = field(default_factory=list)
     cpus: list = field(default_factory=list)            # [(mlfb, fw, ad)]
     cps: list = field(default_factory=list)
+    stale_cpus: list = field(default_factory=list)      # aynı rack / slotta ikinci CPU kaydı (eski / artık nesne; sayılmaz)
     h_sync: int = 0
     f_modules: int = 0
     et200m: Counter = field(default_factory=Counter)    # {'ET 200M (IM 153-2)': n}
@@ -130,6 +131,7 @@ def tree_stations(nodes: list) -> list[TreeStation]:
     for ts in by.values():
         seen_dev: set = set()
         seen_inv: set = set()
+        cpu_pos: set = set()
         check = [n for n in ts.nodes if n.subsys != "PN"]
         heads = {(n.station, n.subsys, n.dp_system, n.slave): n.mlfb for n in ts.nodes
                  if n.role == "head" and n.subsys in ("DP", "PN") and n.mlfb}
@@ -147,9 +149,17 @@ def tree_stations(nodes: list) -> list[TreeStation]:
                 ts.inventory[(n.mlfb, _fw_text(n.fw))] += phys
             if n.subsys == "central" and n.role == "module":
                 if _CPU.match(n.mlfb or ""):
+                    # Bir rack / slotta tek modül olur: aynı konumda ikinci CPU kaydı (eski / artık nesne) CPU sayısını şişirmez
+                    pos = (n.rack, n.slot)
+                    if None not in pos and pos in cpu_pos:
+                        ts.stale_cpus.append((n.mlfb, _fw_text(n.fw), n.family))
+                        continue
+                    cpu_pos.add(pos)
                     ts.cpus.append((n.mlfb, _fw_text(n.fw), n.family))
-                elif (n.mlfb or "").startswith("6GK7"):
+                elif (n.mlfb or "").startswith("6GK7") or _CP_S7.match(n.mlfb or ""):
                     ts.cps.append((n.mlfb, _fw_text(n.fw), n.family))
+            elif n.role == "module" and _CP_S7.match(n.mlfb or ""):
+                ts.cps.append((n.mlfb, _fw_text(n.fw), n.family))      # ET 200M içindeki CP 340 / CP 341 de AS özetine girer
             if _HSYNC.match(n.mlfb or ""):
                 ts.h_sync += 1
             if _F_ORDER.match(n.mlfb or ""):

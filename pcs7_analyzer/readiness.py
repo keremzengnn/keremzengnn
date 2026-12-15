@@ -375,8 +375,9 @@ def quote_inputs(an) -> list[list[str]]:
                          f"Configuration Studio export ({KANIT})"])
     else:
         rows.append(["Tag / alarm sayıları", VERI_YOK, "Configuration Studio export yok"])
-    cust = sum(len(b.custom_blocks) for b in an.as_folders)
-    rows.append(["Custom FB", str(cust), f"block author ({KANIT})"])
+    from .analyze import custom_fb_count          # tek tanım (pricing.fb_sets)
+    cust = custom_fb_count(an)
+    rows.append(["Custom FB", f"{cust} custom FB",f"block author ({KANIT})"])
     gsd = sorted({k for s in sts for k in s.gsd})
     rows.append(["3rd party GSD cihaz tipi", str(len(gsd)), f"HW Config export ({KANIT})" if sts else "-"])
     return rows

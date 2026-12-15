@@ -157,6 +157,9 @@ def _facts(an, has_pkgs: bool, ist=None) -> dict:
         for a in b.libraries.get("APL", {}):
             if (author_version(a) or a).startswith("V8"):
                 change.add(b.as_label)
+    apl_dirs = {b.as_label for b in an.as_folders if b.libraries.get("APL")}
+    apl_n = len(change & apl_dirs)                  # 'Block değişimi (APL)' yalnız APL block'u olan klasörler; kalan = Basis / eski library
+    diger_n = len(change - apl_dirs)
     old_std = bool(_fids(an, "LIB_STD_LIB", "LIB_LEGACY_AUTHOR"))
     if ist.no("apl_gecisi"):
         old_std = False
@@ -177,7 +180,7 @@ def _facts(an, has_pkgs: bool, ist=None) -> dict:
         "has_custom_check": bool(cust), "custom_list": custom_list, "has_logon": logon and bool(an.os_projects),
         "custom_all": ", ".join(cust[:40]) + (f" +{len(cust) - 40}" if len(cust) > 40 else ""),
         "no_f": not has_f, "backup_date": _backup_date(an), "has_backup_date": bool(_backup_date(an)),
-        "always": True, "as_n": as_n, "os_n": os_n, "custom_n": custom_n, "sis_n": len(sis), "klasor_n": len(change),
+        "always": True, "as_n": as_n, "os_n": os_n, "custom_n": custom_n, "sis_n": len(sis), "klasor_n": len(change), "apl_n": apl_n, "diger_n": diger_n,
         "apl_update": apl_old, "has_old_std_lib": old_std, "block_change": bool(change) or apl_old or old_std,
         "has_opc": opc_in_use(an),
         "has_f": any("F-System" in b.features for b in an.as_folders) or bool(_fids(an, "LIB_F_SYSTEM")),
@@ -931,7 +934,10 @@ def _params(an, facts: dict) -> dict:
         "sinif": ("proje sınıfı: " + ("Standart dışı" if nonstd else "Standart")) if known else "",
         "sinif_neden": f"{'; '.join(reasons[:3])}" if known and nonstd and reasons else "",
         "custom": ", ".join(x for x in ((f"custom FB {n_fb}" if n_fb > 0 else ""), (f"SIS FB {sis}" if sis else "")) if x),
-        "klasor": f"değişecek klasör {facts['klasor_n']}" if facts["klasor_n"] else "",
+        "klasor": "; ".join(x for x in (
+            f"değişecek klasör {facts['apl_n']}" if facts.get("apl_n") else "",
+            (f"Basis / diğer library (APL dışı) {facts['diger_n']} klasör" if facts.get("diger_n") else "")) if x)
+        if "apl_n" in facts else (f"değişecek klasör {facts['klasor_n']}" if facts["klasor_n"] else ""),
         "etk_as": f"etkilenen AS {facts['klasor_n']}" if facts["klasor_n"] else "",
         "opc_os": f"OPC: {sum(1 for o in an.os_projects if o.opc)} OS" if any(o.opc for o in an.os_projects) else "",
         "os_n": f"{facts['os_n']} OS" if facts["os_n"] else "",
@@ -1003,7 +1009,7 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
                         "Matrix vb.); sipariş öncesi License Information / ALM ile doğrula."))
     other: list[tuple[str, str, str, int | None, str]] = []
     if any("Modbus TCP / Siemens add-on" in b.features for b in an.as_folders):
-        other.append(("Diğer", "Lisans Gereksinimi", "Modbus TCP / Siemens add-on lisansı teyit edilmedi; teklif riskine eklendi",
+        other.append(("Diğer", "Lisans Gereksinimi", "Modbus TCP / Siemens add-on lisans kalemi: ekip seçer",
                       None, "Block klasöründe Modbus TCP / Siemens add-on block'ları var; lisans durumu backup'tan okunamaz "
                             + ", ".join(_fids(an, "LIB_MODBUS_TCP"))))
         confirm.append(("Add-on lisansı", "Modbus TCP / Siemens add-on lisans durumunu müşteriden teyit et."))
