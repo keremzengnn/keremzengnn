@@ -1,7 +1,7 @@
 # CFC / SFC chart içeriği offline okuma: araştırma bulguları (2026-12-14)
 
-Kapsam: yalnız araştırma, kod değişmedi. Taranan paketler: `tutgu.zip`, `aksa.zip`, `ksf.zip`, `ekic.zip`, `ca.zip`, `4520.zip`
-(SUBBLK / sdb / s7asrcom DBF'leri scratchpad'de açılıp okundu), `soda.zip` (yalnız `_pcs7_manifest.csv`). Aşağıda yalnız şema,
+Kapsam: yalnız araştırma, kod değişmedi. Taranan paketler: P1…P6
+(SUBBLK / sdb / s7asrcom DBF'leri scratchpad'de açılıp okundu), P7 (yalnız `_pcs7_manifest.csv`). Aşağıda yalnız şema,
 alan adı, tip kodu ve sayı var; chart / tag / müşteri adı yok. Bkz. aynı turun PH raporu `docs/gap_ph_findings.md`.
 
 ## Kısa sonuç
@@ -30,21 +30,21 @@ tutması (ACTION = TRANS = FB300 instance = CHAIN_DB) güçlü kanıt; DOTS / GE
 | `ES_LOC/<n>/ENV/DOTS*`, `ES_GLOB/<n>/{UNIT,ENV}/DOTS*` | program-yerel ortam / proje-geneli ES verisi (ÇIKARIM) | yok | hayır |
 | `ES_GLOB/ES.PRO`, `DOTS*.PRO`, `DOTS*.USR` | küçük (≤ 500 B) muhtemelen metin ayar dosyaları | yok | görülmedi |
 | `ES_LOC/<n>/GEN/*.OUT, *.LOG, *.INI, *.RET` | CFC compile / download / driver generator / readback / SFC check logları (adlardan, ÇIKARIM) | yok (`SCLERR.TXT` hariç, `.txt` kuralıyla giriyor) | görülmedi; düz metin olması beklenir |
-| `ES_LOC/<n>/GEN/FB<nnnn>.xml, FC<nnnn>.xml` | CFC'nin ürettiği block'lar için XML (yalnız `ca`: 278 FB + 136 FC xml, 53 MB) | yok | görülmedi |
+| `ES_LOC/<n>/GEN/FB<nnnn>.xml, FC<nnnn>.xml` | CFC'nin ürettiği block'lar için XML (yalnız P5: 278 FB + 136 FC xml, 53 MB) | yok | görülmedi |
 | `XUTILS/listen/CT*.DBF` (call tree) | OB → TASK FC → GROUP FC → FB instance çağrı ağacı | var (`parsers/xutils.py`) | evet; chart adı yok |
 | `sdb/<ID>/list/*.DBF`, `sdb/<ID>/link/*.DBF`, `sdb/S*.DBF` | SDB listesi: `ID, SDBNAME(boş), NUMBER, TYPE (= SDB no: 0,1,2,3,4,7,9,20,91,120,700,2000…3118), SIZE, PRODUCER('STEP 7'), ATTRIBUTE, VERSION, TS1, TS2`; link: `SOT SOI TUT TUI TOT TOI RID`; `S*.DBF`: `ID SDBHNAME MLFB LASTID` | var | evet; **chart değil** (HW'nin ürettiği system data) |
 | `s7asrcom/S*CNTREF.DBF`, `<ID>/S*CONTAI.DBF`, `S*LINKS.DBF` | Source container: `TYPE` 1122309 = STL (.AWL), 1122310 = SCL, 1122312 = SCL compile control (.INP); `FILENAME` | var (DBF), source dosyaları yok | evet; chart değil |
 | `AMOBJS/AMDBase.db`, `AMOBJS/I<n>/S7IEAMAP.INI` | nesne veritabanı (PH raporu) / Import-Export Assistant eşleme dosyaları | yok | görülmedi |
 | `*.chf / *.cfc / *.edf / *.sfc`, `s7cfc/` klasörü | — | 7 / 7 pakette hiç yok (V5 projesinde bu uzantılar kullanılmıyor) | — |
 
-`ES_LOC/<n>` adedi = ES_MAP GROUP FC içeren block klasörü adedi (`ksf`: 5 = 5, ÇIKARIM: `<n>` CFC'li S7 program başına bir).
+`ES_LOC/<n>` adedi = ES_MAP GROUP FC içeren block klasörü adedi (P3: 5 = 5, ÇIKARIM: `<n>` CFC'li S7 program başına bir).
 `<n>` ↔ `ombstx/offline/<ID>` eşlemesi bilinmiyor (DOTS `.PRO` veya bir HOBJECT kaydında olabilir; görülmedi).
 
 ## 2. SUBBLK'tan çıkan chart düzeyi bilgi (pakette var)
 
 ES_MAP / ES_SFC kayıtlarının `BLOCKNAME` değerleri (6 pakette yalnız bunlar görüldü):
 
-| Kayıt | BLOCKNAME | Anlamı (ÇIKARIM, sayılarla tutarlı) | tutgu | aksa | ksf | ekic | ca | 4520 |
+| Kayıt | BLOCKNAME | Anlamı (ÇIKARIM, sayılarla tutarlı) | P1 | P2 | P3 | P4 | P5 | P6 |
 |---|---|---|---|---|---|---|---|---|
 | FC (00012) | `GROUP` | CFC runtime group FC'si | 882 | 1187 | 5941 | 453 | 4032 | 725 |
 | FC | `TASK` | CFC'nin OB başına task FC'si (= ES_MAP OB 00008 sayısı) | 42 | 20 | 85 | 14 | 38 | 18 |
@@ -52,13 +52,13 @@ ES_MAP / ES_SFC kayıtlarının `BLOCKNAME` değerleri (6 pakette yalnız bunlar
 | DB (00010) | `INSTANCE` | CFC block instance DB'si | 4438 | 3401 | 8475 | 1528 | 10373 | 1861 |
 | DB | `CHAIN_DB` | SFC chart (zincir) DB'si; SFC type instance'ları dahil | 66 | 13 | 35 | 6 | 10 | 5 |
 | DB | `POOL` | CFC pool DB'si | 53 | ? | 131 | ? | 199 | ? |
-| DB | `RcvLiDB`, `SendBuDB` … | haberleşme block'larının yardımcı DB'leri (yalnız `ca`) | | | | | 38 | |
+| DB | `RcvLiDB`, `SendBuDB` … | haberleşme block'larının yardımcı DB'leri (yalnız P5) | | | | | 38 | |
 | FB / FC (ES_SFC) | `SFC_RTS` (FB300), `SFC_BZL`, `SFC_ESM`, `SFC_INDC`, `SFC_TYPE`, `SFC_OP*`, `SFC_DTUT` | SFC system block'ları; `SFC_TYPE` = SFC type kullanımı | | | | | var | |
 
 '?' = ayrı sayılmadı.
 
-Çapraz kontrol (6 / 6 pakette): **FB300 (`SFC_RTS`) instance sayısı = ACTION FC = TRANS FC** (tutgu 66, aksa 13, ksf 34,
-ca 5, 4520 5). `CHAIN_DB` = FB300 + SFC type instance'ı (ca: 10 = 5 + 5; ksf 35 = 34 + 1). Kodda bugün SFC = FB300
+Çapraz kontrol (6 / 6 pakette): **FB300 (`SFC_RTS`) instance sayısı = ACTION FC = TRANS FC** (P1 66, P2 13, P3 34,
+P5 5, P6 5). `CHAIN_DB` = FB300 + SFC type instance'ı (P5: 10 = 5 + 5; P3 35 = 34 + 1). Kodda bugün SFC = FB300
 instance sayısı (`checks.py`, `report.py`, `readiness.py`, `pricing.py`); bu doğru, ek doğrulama kaynağı var.
 
 `@SYSTEM` family'li instance DB'ler yalnız driver FB'lerine ait (MOD_*, RACK*, PS, SUBNET*, OB_BEG*, OB_DIAG1, CPU_RT,

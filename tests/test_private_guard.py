@@ -36,6 +36,40 @@ def test_no_unexpected_spreadsheets_or_pdfs_tracked():
     assert not bad, f"repoda beklenmeyen ofis/PDF dosyası (müşteri verisi olabilir): {bad}"
 
 
+TRACKED_OFFICE_ALLOWED: set[str] = set()   # izlenen .xlsx / .docx / .pdf / .xls beklenen listesi (şu an boş)
+FORBIDDEN_TRACKED_NAMES = {
+    "log.txt", "unknown.log", "qa_report.md", "index.html", "findings.json", "report_ir.json", "revizyon.md",
+    "_pcs7_manifest.csv", "kb.sqlite", "semboller.xlsx", "musteri_isterleri_kullanilan.xlsx",
+}
+FORBIDDEN_TRACKED_RX = re.compile(
+    r"^(yapi_tanisi|blockmap_tanisi|envanter|rapor\.|cikti_farki\.|kb_ozet_)|_ground_truth\.json$", re.I)
+FORBIDDEN_TRACKED_EXT = {".dbf", ".dbt", ".s7p", ".sqlite", ".db"}
+
+
+def test_office_files_match_allowed_list():
+    """Müşteri adlı xlsx / docx / pdf de yakalansın: izlenen ofis / PDF dosyaları beklenen listeyle birebir aynı olmalı."""
+    got = {p for p in _tracked() if Path(p).suffix.lower() in {".xlsx", ".xls", ".docx", ".pdf"}}
+    assert got == TRACKED_OFFICE_ALLOWED, f"beklenmeyen izlenen ofis / PDF dosyası: {sorted(got - TRACKED_OFFICE_ALLOWED)}"
+
+
+def test_no_tracked_diagnostic_or_backup_outputs():
+    bad = []
+    for p in _tracked():
+        n = Path(p).name
+        if n.lower() in FORBIDDEN_TRACKED_NAMES or FORBIDDEN_TRACKED_RX.search(n) or Path(p).suffix.lower() in FORBIDDEN_TRACKED_EXT:
+            bad.append(p)
+    assert not bad, f"repoda tanı / çıktı / backup dosyası (müşteri verisi olabilir): {bad}"
+
+
+def test_gitignore_has_diagnostic_and_backup_patterns():
+    lines = {ln.strip() for ln in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()}
+    for pat in ("yapi_tanisi*.txt", "blockmap_tanisi*.txt", "log.txt", "unknown.log", "qa_report.md", "rapor.*",
+                "index.html", "findings.json", "report_ir.json", "envanter*.xlsx", "semboller.xlsx",
+                "musteri_isterleri_kullanilan.xlsx", "cikti_farki.*", "revizyon.md", "_pcs7_manifest.csv",
+                "*.dbf", "*.dbt", "*.s7p", "kb.sqlite", "*_ground_truth.json", "*.pdf", "*.docx", "*.xlsx"):
+        assert pat in lines, f".gitignore'da {pat} yok"
+
+
 def test_gitignore_protects_private_patterns():
     text = (ROOT / ".gitignore").read_text(encoding="utf-8")
     for pat in ("work/", "*katalog*", "*fiyat*", "*price*", "*.xlsm", "10_Offers/", "20_Reports/",

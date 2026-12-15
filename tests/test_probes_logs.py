@@ -53,7 +53,7 @@ def test_ph_probe_xml_and_dbn(tmp_path):
     (m / "AMDBase.dbn").write_bytes(b"\x01\x02\x03\x04" + b"ACME_Corp" + b"\x00" * 31)
     with FolderSource(tmp_path) as src:
         text = "\n".join(ph_probe(src))
-    assert "Item×2" in text and "name×2" in text and "n×2" in text and "<Item> öznitelikleri" in text
+    assert "Item" not in text and "(diğer)×" in text and "<(diğer)> öznitelikleri" in text
     assert "yazdırılabilir ASCII var" in text and "9" in text and "xx" in text
     for s in SECRET + ["MusteriAdi", "ACME"]:
         assert s not in text

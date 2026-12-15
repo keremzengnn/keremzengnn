@@ -1,6 +1,6 @@
 # Açık işler (tek liste)
 
-Güncelleme: 2026-12-07 (bulut oturumu kapanışı; CI yeşil). Bakım: `pcs7-organizer` agent'ı. Yapılınca satır silinmez, "Kapandı" bölümüne taşınır.
+Güncelleme: 2026-12-15 (organizatör taraması, HEAD `3cb2618`; son CI sonucu bu taramada doğrulanamadı: bilinmiyor). Bakım: `pcs7-organizer` agent'ı. Yapılınca satır silinmez, "Kapandı" bölümüne taşınır.
 Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum: önce `docs/HANDOFF.md`, sonra bu dosya.
 
 ## Durum (2026-12-07)
@@ -19,13 +19,44 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 | Ekip anketi | KISMİ (Drive ES, plant hierarchy, safety OB yok) | sentetik |
 | PO | TAMAM, 2. teyit bekliyor | gerçek (2 proje) |
 
+## Güncel açık işler (2026-12-15)
+Kim bekliyor: K = kullanıcı, A = agent / geliştirici, D = dış (Siemens / müşteri). Bu bölüm aşağıdaki eski "Senden / Bende bekleyen" listelerinden yenidir; çelişirse bu geçerlidir.
+
+| # | İş | Bekleyen | Neden | Sonraki somut adım |
+|---|---|---|---|---|
+| 1 | Plant Hierarchy okuyucusu | K, sonra A | `AMObjs/AMDBase.db` örneği + yeni paket yok; PH ağacı mevcut paketlerden çıkmıyor (`gap_ph_findings.md`) | K: C1 sonrası (`1786048`) yeni sürümle PH'li küçük projeyi `--collect` ile paketler. A: `AMDBase.db` şemasını probe ile çıkarır, okuyucu yazar |
+| 2 | LOADREFS / LOADPROT.LOG chart listesi ayrıştırıcısı | K, sonra A | Dosyalar artık pakete giriyor ama ayrıştırıcı yok; format örneği görülmedi | K: yeni paketle örnek gönderir. A: maskeli probe çıktısından format çıkarır |
+| 3 | CPU parametre eşlemesi (clock / OB85 / OB1 PIP; HW_CPU_PROPS) | K | `.cfg` export + aynı backup çifti yok (ideal: tek parametresi değişmiş iki kopya) | K: çifti gönderir. A: `cpu_param_probe` çıktısı ile eşler |
+| 4 | Installed Software ve ALM lisans export'ları | K | Kullanıcı 2026-12-16'da gönderecek (dosya adları `installedsftwexport.csv`, `License keys.csv`). Lisans anahtarı / seri no repoya, teste, docs'a girmez | A: gelince yalnız yapıyı doğrular; gerçek değer fixture'a kopyalanmaz |
+| 5 | Siemens block adı tanıma önerisi | K (karar) | APL / Basis `block_changes` listesiyle block adından Siemens tanıma önerildi; kod değişmedi, karar bekliyor | K: evet / hayır. Evetse A: `block_changes_V10.0SP2.csv` adlarından yalnız kaynaklı tanıma, author kalıbı önceliği korunur |
+| 6 | ES üzerinde OS kuran projede OS durumu riski | A (+K teyit) | OS nesnesi ES PC'sinde: ES ↔ server ayrımı OS nesnesi kanıtına dayanıyor; kanıt yoksa ad kuralı (yanlış ES → server dönüşümü gerilemeye yol açmıştı) | A: bu şekilli ikinci gerçek örnekte `fark` ile bak; K: teklif çiftiyle doğrula |
+| 7 | 'C-Library' teklif kalemi | K | Ürün adı bilinmiyor (`_SC` author'lu müşteri library'si olabilir); ürün adı uydurulmaz | K: kalemin ne olduğunu söyler; yoksa ekip manuel kalır |
+| 8 | ES / PC rol kuralı sınırı: 'OS nesnesi olan ES adlı PC' | A | Ad kuralı ile OS nesnesi kanıtı çatışırsa nesne kazanır; OS nesnesiz 'WinCC Appl.' için ad kuralı korunuyor. Gerçek projede yalnız bir şekil görüldü | A: yeni gerçek projede çatışma görülürse DECISIONS'a ekle |
+| 9 | `kb.py` Ek C alakasız kaynaklar | A (Düşük) | Ek C'de alakasız doküman kaynağı listeleniyor | A: sıralama / süzme; öncelik düşük |
+| 10 | Bir müşteri teklifi (gerçek çift) | K / D | Teklif gelmedi; ölçümde 'yalnız upgrade' çifti sayısı artmadı | K: teklifi + backup'ı yerele koyup `tools/teklif_degerlendir.py --set` ile ölçer. Kural: 'yalnız upgrade' çifti gerilememeli |
+| 11 | Release tag `v1.1.0` + exe doğrulaması | K / A | `__version__` = pyproject = CHANGELOG ilk başlık = 1.1.0 (tutarlı). Tag, son CI ve `D:\Claude_Terminal\PCS7Analyzer_exe` içeriği bu ortamdan görülemiyor: bilinmiyor | A: `git tag` listesi boş; push + CI yeşil sonrası tag. K: exe klasöründeki dosya adı / sürüm `PCS7Analyzer-1.1.0.exe` mi kontrol eder |
+| 12 | Ekran görüntüsü / Eigen araştırması notu | - (bilgi) | Eigen ajanı CFC içeriğini okuyor, biz okumuyoruz. DOTS ikili format açık değil; tersine çözme 2-4 hafta, sonuç belirsiz: ÖNERİLMEZ | Karar değişmedikçe iş yok (`ACIK_KAPATMA_PLANI.md` 'Yapılmayacaklar') |
+| 13 | Müşteri adı sızıntısı (git geçmişi + `gap_*.md`) | K (karar) | `docs/gap_*.md` dosyaları artık P1…P7 ile maskeli (temizlendi); `3cb2618` ve `0d4d335` commit mesajlarında müşteri adı geçiyor (geçmiş, yeniden yazılmaz). Repo public. History rewrite kullanıcı onayı ister | K: commit mesajları için karar (yeniden yazma yapılmaz; sonraki mesajlarda nötr ad) |
+
+## Bu turda kapananlar (2026-12-14 / 15, `cd0b2ae` .. `3cb2618`)
+- Mock müşteri uçtan uca turu (`cd0b2ae`): 18 sentetik senaryo, `tests/mock_customer.py`, 13 genel düzeltme.
+- Boşluk kapatma (`9cb8baa`): S1 CFC / SFC sayaçları (runtime group, ACTION / TRANS, CHAIN_DB) · S2 IM_DRV bulgusu instance'a bağlı · S3 `chart_probe` / `cpu_param_probe` · P-B station → CPU ikinci yol (RELID 1315838) + station sürüm memo'su · C1 `collect` keşif dosyaları · D1 doküman.
+- Karar turu (`0e40741`): rolü belirsiz OS → NetPro PC kanıtı, SEND_R / REC_R etiketi, OS'suz backup'ta ister hedefi tam lisans + teyit, STEP 7 sürümü station kaydından (düşük öncelik, fallback).
+- Envanter (`90e0237`): semboller.xlsx Kaynak / eşleşen block klasörü sütunları; Block klasörleri sayfasından Program boyutu çıktı.
+- Tanı (`97d3292`): adım adım ilerleme + süre, GEN log / s7extref şekil probe'ları.
+- Paketle (`1786048`): `AMObjs/AMDBase.db` ≤ 64 MB ve `LOADREFS.LOG` / `LOADPROT.LOG` ≤ 16 MB pakete alınıyor.
+- Çıktı denetimi düzeltmeleri (`0d4d335`): özet cümlesi ↔ Yüksek HW bulgusu, custom FB tek tanım, PC station modüllerine CP kuralı, COMM_ID_CONFLICT NetPro doğrulaması, teklif APL klasör sayısı.
+- PC rol sayımı (`3cb2618`): OS nesnesi (HRELATI RELID 86) olan 'WinCC Appl.' ad ES olsa da server; Ref. PC'ler single station.
+- `_SC` author / family = custom (kullanıcı teyitli; CLAUDE.md `d37c864`).
+- Doküman düzeltmesi: "hOmSave7 rack/slot çözülmedi" notu eski idi; `hwtree.py` okuyor (.cfg ile doğrulanmış).
+
 ## Gerçek proje turu (2026-12-10)
 - Dört paket analiz edildi, QA geçti; düzeltmeler genel (CLAUDE.md "Gerçek proje turu (2026-12-10)"). OS `.mdf` sayımları
   rapora bağlandı (`COUNT_TABLES` dolu; archive tag hâlâ Info.LicCount'tan).
 - Açık: tag iç / dış ayrımı ·
   PW_USER kullanıcı / grup ayrımı · `--collect` exe komut satırından sessiz döner (pencereli exe), pencerede "Paketle" önerildi.
 
-## Senden bekleyen (kullanıcı)
+## Senden bekleyen (kullanıcı) — 2026-12-07 listesi, eski; güncel liste yukarıda
 - **Yeni sürümle gerçek proje turu:** rapor/envanter/teklif + `yapi_tanisi.txt` → `.mdf` kullanıcı tablo adları (tag/alarm/archive/dil sayımı için `wincc_mdf.COUNT_TABLES`), ikili script (.bac/.pas) format probu, QA sonucu.
 - **İster formu denemesi:** boş form (`isterler-formu`) ile bir projenin isterlerini doldurup teklif taslağını üretmek; geri bildirim.
 - **Kapsama ölçümü (yerel):** `tools/teklif_degerlendir.py <gerçek teklif.xlsx> --backup <backup>`; çıktı repoya girmez.
@@ -33,10 +64,10 @@ Müşteri verisi, fiyat ve gerçek proje adı bu dosyaya yazılmaz. Yeni oturum:
 - **Kararlar:** FAZ 4 seçimi (kod yazılmaz).
 - Temizlik: `D:\Claude_Terminal\Calisma\` altındaki müşteri verili çalışma klasörleri.
 
-## Bende bekleyen (geliştirici / sonraki agent)
+## Bende bekleyen (geliştirici / sonraki agent) — 2026-12-07 listesi, eski; güncel liste yukarıda
 - **WinCC faz 2:** gerçek `.mdf` kullanıcı tablo adları görülünce `COUNT_TABLES` doldurulur (LIC_ARCHIVE_TAGS / OS_LANGUAGE kesinleşir); PDL içerik (ActiveX/CLSID: bir örnekte CLSID=24) ve ikili script formatı.
-- **Teklif:** Single → Server dönüşümü için ConversionPack hesaplanmıyor (teyit); Web / PH/IS / Maintenance / SIDSI / remote service için katalog anahtarı yok (ister cevabı yalnız Teknik madde + teyit); OPC UA kalemi yok.
-- **Açık geliştirme:** Drive ES kalıbı · plant hierarchy okuyucu · Safety Matrix proje tespiti · safety / standart OB kuralı (kaynak yok) · Basis/APL Readme + Released V10.0 SP2 sayfa eşlemesi.
+- **Teklif:** Single → Server dönüşümü için ConversionPack hesaplanmıyor (teyit); Logic Matrix Viewer adedi yalnız projede LM kullanımı varsa yazılır; Web / PH/IS / Maintenance / SIDSI / remote service için katalog anahtarı yok (ister cevabı yalnız Teknik madde + teyit); OPC UA kalemi yok.
+- **Açık geliştirme:** Drive ES kalıbı · plant hierarchy okuyucu (yukarıda #1) · Safety Matrix proje tespiti · safety / standart OB kuralı (kaynak yok) · Basis/APL Readme + Released V10.0 SP2 sayfa eşlemesi.
 - **Gerçek veriyle doğrulanacak:** NetPro subnet tipi 0x145101 ve ART/TYPE · WinCC bağlantı tipleri (OPC / IE) · RELID 1315839 · COMM_HIDDEN · LOCALID (bağlantı ID) · SETTINGS.OM ProjectType · `.mdf` allocation-unit zinciri.
 - Envanter `.mdf`'leri analizden ayrı ikinci kez okur (önbellek yok); `.mdf` 256 MB'a kadar belleğe alınır.
 - `log.txt` ve `compare` etiketleri mutlak yol taşıyor (destek paketi maskeli).

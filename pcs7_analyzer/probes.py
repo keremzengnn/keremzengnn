@@ -1139,6 +1139,15 @@ def chart_probe(src) -> list[str]:
         return [f"- chart_probe: okunamadı ({type(ex).__name__})"]
 
 
+def _mask_printable_hex(d: bytes) -> str:
+    """Hex; >= 4 ardışık yazdırılabilir ASCII bayt (ad / metin olabilir) 'xx' ile maskelenir (`_dbn_shape` ile aynı yöntem)."""
+    masked = [False] * len(d)
+    for m in _PRINTABLE_RUN.finditer(d):
+        for i in range(m.start(), m.end()):
+            masked[i] = True
+    return "".join("xx" if masked[i] else f"{d[i]:02x}" for i in range(len(d)))
+
+
 def _chart_probe(src) -> list[str]:
     entries = list(src.entries)
     dots: dict[tuple, list] = {}
@@ -1176,7 +1185,8 @@ def _chart_probe(src) -> list[str]:
             except Exception as ex:  # noqa: BLE001
                 out.append(f"  - {nm} {e.size} bayt: ilk 32 bayt okunamadı ({type(ex).__name__})")
                 continue
-            out.append(f"  - {nm} {e.size} bayt: ilk 32 bayt (hex) {bytes(head[:32]).hex()}")
+            out.append(f"  - {nm} {e.size} bayt: ilk 32 bayt (hex; xx = maskeli yazdırılabilir ASCII) "
+                       f"{_mask_printable_hex(bytes(head[:32]))}")
     if other:
         out.append("- DOTS dışı dosya sayısı (kind/alt klasör): " + ", ".join(
             f"{k[0]}/{k[1] or '(kök)'}={n}" for k, n in sorted(other.items())[:10]))
@@ -1392,8 +1402,17 @@ _PH_TOTAL_BUDGET = 30 * 1024 * 1024
 _PH_FILE_MAX = 5 * 1024 * 1024
 
 
+# İzin listesi: s7extref şemasında gerçek çıktıda görülen adlar; dışındakiler (veri-güdümlü olabilir) '(diğer)'.
+_XML_KNOWN_TAGS = frozenset({"env", "proxy", "proxy_ref", "udas", "envs", "plants", "plant", "stub",
+                             "proxy_ref_list", "proxies", "stubs"})
+_XML_KNOWN_ATTRS = frozenset({"id", "guid", "obj_type", "host_name", "local_path", "env_name", "version", "last_id",
+                              "link_id", "stub_id", "proxy_id", "env_ref_id", "Netzname", "Projektname"})
+_XML_OTHER = "(diğer)"
+
+
 def _xml_schema(src, es) -> list[str]:
-    """Etiket adları (şema) + her etiketin öznitelik ADLARI ve sayıları; değer yalnız sınıf token şekli (ilk 3)."""
+    """Etiket adları (şema) + her etiketin öznitelik ADLARI ve sayıları; değer yalnız sınıf token şekli (ilk 3).
+    Etiket / öznitelik adı yalnız izin listesindeyse yazılır, diğerleri '(diğer)'."""
     tags: Counter = Counter()
     attrs: dict[str, Counter] = {}
     shapes: dict[tuple, Counter] = {}
@@ -1410,10 +1429,12 @@ def _xml_schema(src, es) -> list[str]:
             continue
         budget -= e.size
         for m in _XML_ELEM.finditer(text):
-            tag = m.group(1)[:40]
+            tag = m.group(1)
+            tag = tag if tag in _XML_KNOWN_TAGS else _XML_OTHER
             tags[tag] += 1
             for am in _XML_ATTR.finditer(m.group(2)):
-                an = am.group(1)[:40]
+                an = am.group(1)
+                an = an if an in _XML_KNOWN_ATTRS else _XML_OTHER
                 attrs.setdefault(tag, Counter())[an] += 1
                 shapes.setdefault((tag, an), Counter())[shape_of(am.group(2)[1:-1], 40)] += 1
     out = [f"  - etiket adları ({len(tags)} farklı): " + ", ".join(f"{t}×{c}" for t, c in tags.most_common(40))]

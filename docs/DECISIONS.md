@@ -203,3 +203,18 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
   sayısının alt kümesi). Tam / hedef konfigte ürün satırı yok; SFC kanıtı (SfcRtBase dolu veya AS'te FB300 instance) varsa
   teyit + Dayanak üst sınırı (client + single). Upgrade modunda kural aynı (Client/SFC upgrade paketi). Ölçümde 'kural yok'.
 - **Ölçüm:** `eslesme.csv` opsiyonel `isterler` sütunu (ister formu; 'Mevcut lisanslar' sayfası manuel girişe uygulanır).
+
+## 2026-12-14/15 — Karar turu ve PC rol kuralları (kullanıcı kararları; `0e40741`, `3cb2618`, `d37c864`)
+- **Rolü belirsiz OS:** NetPro'daki PC station kanıtıyla atanır (`analyze` / `readiness`); kanıt yoksa rol değişmez (belirsiz kalır, teyit); kanıtla atanan rol 'belirsiz OS' teyidine girmez (`apply_role_evidence`, `role_evidence`).
+- **Ref. PC'ler:** 'WinCC Appl. Ref.' server kanıtı varsa single station; 'Ref = client' kuralı yok.
+- **ES / server ayrımı:** OS nesnesi (HRELATI RELID 86 → `PcStation.os_obj`) kanıtı ad kuralından üstündür: OS nesnesi olan 'WinCC Appl.' PC adı ES olsa da server;
+  OS nesnesi olmayan 'WinCC Appl.' için ad kuralı korunur (yanlış ES → server dönüşümü bir gerçek projede gerilemeye yol açtı). Sayım tek kanıttan: `readiness.pc_station_evidence`, `licenses.counts_from_analysis`.
+- **`_SC` author / family** (MOT_SC, VAL_SC, MEAS_SC …) = müşteri / integratör library'si, custom (kullanıcı teyitli 2026-12-15). Gerçek tekliflerdeki 'C-Library' kaleminin hangi ürün olduğu bilinmiyor; ürün adı uydurulmaz.
+- **SEND_R / REC_R etiketi:** 'COMM71' öneki yalnız author'ı gerçekten COMM71 olan block'a yazılır; Basis library'li SEND_R / REC_R 'SEND_R/REC_R' olarak kalır.
+- **OS'suz backup'ta ister hedefi:** `os_mimarisi = değişecek` ama backup'ta OS yoksa mevcut OS adedi 0 kabul edilir (`isterler.backup_has_no_os`), hedef adetlerin tamamı yeni kurulum (tam lisans) yazılır + 'OS yapısı' teyit maddesi; manuel girilen mevcut lisans önceliklidir.
+- **STEP 7 sürümü station kaydından** (s7hstatx/HATTRME1 memo 111853; `.cfg` yoksa) yalnız düşük güvenli fallback, tek başına 'iki kaynak' teyidi sayılmaz; PCS 7 sürüm önceliği değişmedi (Installed Software > AS library > STEP 7 .cfg > WinCC).
+- **Logic Matrix Viewer adedi:** projede karşılığı yoksa (LM kullanımı yok / adet 0 veya bilinmiyor) paket listelenmez; adet yazılmaz, yalnız teyit (`licenses.build_view`).
+- **Sütun kaldırmaları (kullanıcı isteği, `90e0237`):** envanter Block klasörleri sayfasından 'Program boyutu' çıktı; `semboller.xlsx`'e 'Kaynak' ve eşleşen block klasörü sütunları geldi.
+- **Boşluk kapatma kararları:** chart içeriği (DOTS) tersine çözülmez; CFC / SFC kullanıcıya 'chart sayısı' değil 'runtime group' olarak yazılır; CPU belleği DBF'lerde yok (SUBBLK MC5LEN yöntemi doğru); IM_DRV bulgusu block adına değil instance'a bağlıdır (FB var, instance 0 → bulgu yok); hOmSave7 modül ağacı çözülmüş sayılır (`hwtree.py`).
+- **Ölçüm kuralı:** yalnız upgrade çifti gerilememeli; hedef konfigürasyonu değişen çiftlerde düşük kapsama araç hatası sayılmaz.
+- **Bekleyen karar:** Siemens block adı tanıma (APL / Basis `block_changes` listesiyle, yalnız kaynaklı) önerisi; kullanıcı yanıtı yok, kod değişmedi.

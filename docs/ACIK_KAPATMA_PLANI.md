@@ -21,10 +21,12 @@ Kaynak: `docs/gap_ph_findings.md`, `docs/gap_cfc_findings.md`, `docs/gap_hw_find
 | S2 | `checks.py` (yalnız `im_drv`), yeni test | IM_DRV bulgusu block adı yerine instance'a bağlı; FB var instance 0 ise bulgu yok |
 | S3 | `probes.py`, yeni test | `chart_probe` (DOTS ilk 32 bayt hex, GEN log kalıp sayıları, ad yok); `ATTRIIDY` hatası düzelt; maskeli `cpu_param_probe` (111142 yalnız uzunluk + ilk 2 bayt, ham yazılmaz) |
 | P-B | `blockmap.py`, `data/hw_codes.json`, yeni test | Station→CPU ikinci yol (RELID 1315838), station sürüm memo'su 111853 (confirmed=false) |
-| C1 | `collect.py`, `tests/test_collect.py` | PH keşif dosyaları (`s7extref/*.xml`, `S7PPLOMX/layout`, `ES_GLOB/**/ENV/DOTS*` ≤256 KB, `AMDBase.dbn`, `XDBs/*.xdb`, GEN logları ≤1 MB). `AMDBase.db` yalnız probe paketi. DOTS büyük dosyalar alınmaz |
+| C1 | `collect.py`, `tests/test_collect.py` | PH keşif dosyaları (`s7extref/*.xml`, `S7PPLOMX/layout`, `ES_GLOB/**/ENV/DOTS*` ≤256 KB, `AMDBase.dbn`, `XDBs/*.xdb`, GEN logları ≤1 MB). `AMObjs/AMDBase.db` ≤64 MB ve `LOADREFS.LOG` / `LOADPROT.LOG` ≤16 MB her pakete girer (ham; PH / chart adları = tesis verisi). DOTS büyük dosyalar alınmaz |
 | D1 | `CLAUDE.md`, `docs/HANDOFF.md` | "hOmSave7 rack/slot çözülmedi" notu güncelle, boşluk tablosu |
 
-Sıra: mock müşteri ajanı biter ve doğrulanır → S1, S2, S3, P-B, C1 paralel → reviewer → commit.
+**Durum (2026-12-15):** mock müşteri turu `cd0b2ae`; S1, S2, S3, P-B, C1, D1 `9cb8baa`; Paketle AMDBase.db / LOADREFS `1786048`. Kalan: PH okuyucusu, LOADREFS ayrıştırıcısı, CPU parametre eşlemesi (hepsi kullanıcı verisi bekliyor, bkz. ACIK_ISLER "Güncel açık işler"). Not: `gap_*.md` dosyalarında paket adları P1…P7 ile maskeli.
+
+Sıra (tarihsel, tamamlandı): mock müşteri ajanı biter ve doğrulanır → S1, S2, S3, P-B, C1 paralel → reviewer → commit.
 Mock ajan analyze / checks / collect / pricing / report dosyalarını değiştiriyor: çakışma olmasın diye başlatma onun bitişine bağlı.
 
 ## Kullanıcıdan beklenenler

@@ -12,7 +12,8 @@
 ## 3. Diğer işlemler
 - **Sadece envanter:** değerlendirme yapmadan mevcut durumu (versiyon, library, hardware, OS) Excel'e döker.
 - **Karşılaştır:** iki backup'ı karşılaştırır (saha ↔ ES, eski ↔ yeni).
-- **Paketle:** analiz için gereken dosyaları küçük bir zip'e toplar.
+- **Paketle:** analiz için gereken dosyaları küçük bir zip'e toplar. Paketler PH / chart adları ve tesis verisi içerir
+  (`AMDBase.db`, `LOADREFS.LOG`); yalnız yetkili kanalla paylaşılır, repoya girmez.
 - **Release kontrolü (geliştirici):** `python -m pcs7_analyzer release-check` sürüm (`__version__` = pyproject), CHANGELOG ilk başlığı ve demo analiz + QA (0 HATA) kontrolünü yapar; başarısızsa çıkış kodu 1. Backup + `--expected` verilirse `expected_local.json` regresyonu çalışır.
 
 ## 4. Teyit edilecek noktalar

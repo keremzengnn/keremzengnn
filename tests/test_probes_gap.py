@@ -79,4 +79,27 @@ def test_ph_probe(tmp_path):
     assert "AMObjs/AMDBase.db: 1 dosya" in text and "AMDBase.dbn: yok" in text
     assert "etiket sayısı 3, farklı etiket adı sayısı 2" in text
     assert "XDBs/*: 1 dosya" in text and "S7PPLOMX/layout: 1 dosya" in text
-    assert "GIZLI" not in text and "MusteriTesisi" not in text and "Root×1" in text  # etiket adı şemadır, yazılır (2026-12-15)
+    # etiket / öznitelik adları izin listesinde değilse '(diğer)'; veri-güdümlü ad çıktıda görünmez
+    assert "GIZLI" not in text and "MusteriTesisi" not in text and "Root" not in text and "(diğer)×1" in text
+
+
+def test_xml_schema_allowlist(tmp_path):
+    pr = tmp_path / "Proj" / "s7extref"
+    pr.mkdir(parents=True)
+    (pr / "a.xml").write_text(
+        '<envs><env id="1" guid="x" Plant_GIZLI_MUSTERI="5"/><plant id="2" GIZLI_ATTR="v"/>'
+        '<Plant_Name_GIZLIFIRMA id="3"/></envs>')
+    with FolderSource(tmp_path) as src:
+        text = "\n".join(ph_probe(src))
+    assert "envs×1" in text and "env×1" in text and "plant×1" in text and "id×" in text and "guid×1" in text
+    assert "(diğer)" in text and "GIZLI" not in text and "Plant_Name" not in text
+
+
+def test_chart_probe_dots_head_masks_printable_run(tmp_path):
+    p = tmp_path / "Proj" / "ES_LOC" / "1" / "UNIT"
+    p.mkdir(parents=True)
+    (p / "DOTS00.DAT").write_bytes(b"\x01\x02GIZLI\x03\x04ab\x05" + b"\x00" * 30)
+    with FolderSource(tmp_path) as src:
+        text = "\n".join(chart_probe(src))
+    assert "4749" not in text and "GIZLI".encode().hex() not in text
+    assert "0102" + "xx" * 5 + "0304616205" in text.replace(" ", "")   # 'GIZLI' maskeli, 2 harfli 'ab' açık

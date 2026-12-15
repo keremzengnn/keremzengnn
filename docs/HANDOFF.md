@@ -6,9 +6,23 @@
 
 ---
 
-## 0. GÜNCEL DURUM (2026-12-13) — önce bunu oku
+## 0. GÜNCEL DURUM (2026-12-15) — önce bunu oku
 
 Bu bölüm 1-11'den yenidir; çelişirse bu geçerlidir. Çalışma branch'i: `claude/pcs7-parser-cli-setup-xc22u5` (main'e PR ile alınır).
+- **Son commit'ler (2026-12-14/15):** `cd0b2ae` mock müşteri turu (18 senaryo) · `9cb8baa` boşluk kapatma (S1/S2/S3/P-B/C1) · `0e40741` karar turu ·
+  `90e0237` envanter sütun düzeni · `97d3292` tanı ilerleme + probe'lar · `1786048` Paketle: `AMDBase.db` + LOADREFS/LOADPROT.LOG ·
+  `0d4d335` çıktı denetimi düzeltmeleri · `d37c864` `_SC` custom notu · `3cb2618` PC station rolleri (OS nesnesi kanıtı, Ref. PC single).
+- **Test:** ≈1461 geçti (pytest toplama 1466; son tam koşu sayısı bu taramada yeniden doğrulanmadı). Son CI durumu ve `v1.1.0` tag'i: bilinmiyor (tag listesi boş; bkz. ACIK_ISLER #11).
+- **Yeni komut / özellikler:** `tools/mock_musteri.py` + `tests/mock_customer.py` (uçtan uca mock müşteri, ground truth) · `fark` alt komutu (`outdiff.py`) ·
+  `probes.chart_probe` / `cpu_param_probe` / GEN log probe'ları (`yapi_tanisi.txt`) · tanıda adım adım ilerleme ve süre · Paketle PH / chart referans dosyaları ·
+  CFC / SFC sayaçları (runtime group) · station → CPU ikinci yol.
+- **Açık işler tek yerde:** `docs/ACIK_ISLER.md` "Güncel açık işler" (PH okuyucusu, LOADREFS, CPU parametreleri, Installed Software / ALM export'ları beklemede).
+- **Çalışma şekli dersleri (2026-12-14/15):** (1) Paralel agent'lar ortak çalışma ağacında `git stash` / `checkout` / `restore` / `reset` KULLANMAZ (başkasının
+  commit'siz işini siler); yalnız Edit/Write. (2) Ölçümde 'yalnız upgrade' çifti gerilememeli; hedef konfigürasyonu değişen çiftlerde düşük kapsama araç hatası değil.
+  (3) Commit mesajına müşteri / proje adı yazılmaz (`3cb2618`, `0d4d335` mesajlarında müşteri adı geçti; history rewrite kullanıcı kararı bekliyor). (4) Aynı kanıt tek
+  kaynaktan: rol / sayım kuralı değişince `licenses`, `readiness`, `inventory` birlikte güncellenir (PC rol turunda `readiness.pc_station_evidence` ve `licenses.counts_from_analysis` aynı kanıttan).
+  (5) `docs/gap_*.md` paket adları P1…P7 ile maskeli: yeni araştırma dosyalarında da P1..Pn maskesi kullan.
+  (6) Paketler PH / chart adları ve tesis verisi içerir (`AMDBase.db`, `LOADREFS.LOG`); yalnız yetkili kanalla paylaşılır, repoya girmez.
 - **Sürüm 1.1.0** (CHANGELOG). Teknik hafıza: `CLAUDE.md`; son tur kuralları "Gerçek proje turu (2026-12-10)", "Teyit listesi /
   gerçek proje turu", "Station varlığı HOBJECT1'den" bölümlerinde. Açık işler: `docs/ACIK_ISLER.md`; FAZ 2 planı: `docs/FAZ2_IYILESTIRME_PLANI.md`.
 - **Ölçüm odaklı geliştirme:** `python tools/teklif_degerlendir.py --set <klasör>` (klasörde `eslesme.csv`: teklif, backup, kapsam =
@@ -29,7 +43,8 @@ Bu bölüm 1-11'den yenidir; çelişirse bu geçerlidir. Çalışma branch'i: `c
   plan `docs/ACIK_KAPATMA_PLANI.md`. Paketler: S1 (CFC/SFC sayaçları, `subblk` + envanter), S2 (IM_DRV bulgusu instance'a bağlı),
   S3 (`probes.chart_probe`, `cpu_param_probe`), P-B (`blockmap` station→CPU ikinci yol, sürüm memo'su), C1 (`collect` keşif dosyaları:
   PH / chart; DOTS içeriği hâlâ okunmuyor, yalnız paketleniyor), D1 (bu doküman güncellemesi). Chart içeriği (DOTS) ve PH ağacı
-  için PH'li küçük örnek bekleniyor.
+  için PH'li küçük örnek bekleniyor. Durum: S1, S2, S3, P-B, C1, D1 YAPILDI (`9cb8baa`); `AMDBase.db` + LOADREFS paketlemesi `1786048`.
+  DOTS tersine çözme önerilmez (2-4 hafta, belirsiz).
 - **Bilinen sınırlar:** hOmSave7 modül ağacı `hwtree.py` ile okunuyor (PN IO system 1316787 / PN device number açık); archive tag / tag iç-dış
   ayrımı yok; AS-AS bağlantı ID'si bir PC station'a gidiyorsa bulgu Yüksek (AS ↔ OS haberleşmesi olabilir, backup'tan ayrılamıyor).
 
@@ -86,7 +101,7 @@ yazıyor; mesajları dağınık olabilir, niyeti çıkar, belirsizse **tek** net
   - **Yeni:** `pcs7_analyzer/offer/` paketi (FAZ 2, devam ediyor: `xlsxread`, `mlfb_lookup`, `rules` = `OfferInputs` tek kaynak, `excel`, `eval`); çıktılar `teklif_taslak.xlsx` + `teklif_dayanak.xlsx`. Ayrıca `docrefs.py`, `licenses._step_rows`, `an.project_class`, `an.net_structure`.
   - **Yeni veri dosyaları** (`pcs7_analyzer/data/`): `released_modules_V9.1.csv`, `min_po_by_memory.csv`, `doc_pages.json`, `required_setups.json`, `license_items_V10.0.csv` (Katalog ST PCS 7 2024'ten tam/upgrade/opsiyon lisans MLFB'leri, fiyatsız), `pricing_texts.json`, `license_upgrades_V10.0.csv`. Yeni dosya adlarında 'catalog/katalog/price/fiyat' geçmez (.gitignore bunları yok sayar; geçmişte `offer/catalog.py` commit edilmedi ve CI kırıldı).
   - **Yeni kurallar:** OS_LIMITS, LIC_ARCHIVE_TAGS, LIC_PDM_TAGS, AS_MIN_PO_MEMORY, HW_CPU_PROPS, LIB_APL_BASIS_PAIR, HW_RELEASED_DROPPED, OS_LANGUAGE, COMM_HIDDEN, PROJ_STANDARD (CLAUDE.md tablosunda kaynaklarıyla).
-  - **Kullanıcı kararları (teklif):** teklif Excel'ine yeni sayfa eklenmez; mühendislik saatini ekip hesaplar (Hours boş, Description'a parametreler); PO paket adedine dönüştürülmez; lisans modu upgrade/tam; fiyat / halef tahmini / FAT-SAT yok (2026-12-13'ten beri yalnız kaynaklı halef yazılır). Ayrıntı CLAUDE.md "Teklif Excel'i" ve DECISIONS.md.
+  - **Kullanıcı kararları (teklif):** teklif Excel'ine yeni sayfa eklenmez; mühendislik saatini ekip hesaplar (Hours boş, Description'a parametreler); PO paketi: yalnız yeni lisans yazılırken (2026-12-14'te eski 'dönüştürülmez' kararı kalktı, bkz. DECISIONS); lisans modu upgrade/tam; fiyat / halef tahmini / FAT-SAT yok (2026-12-13'ten beri yalnız kaynaklı halef yazılır). Ayrıntı CLAUDE.md "Teklif Excel'i" ve DECISIONS.md.
   - (2026-12-06 notu, artık geçersiz: o tarihteki commit'siz dosyalar commit edildi.) Her oturumda yine `git status` bak.
   - Açık işler: `docs/ACIK_ISLER.md` (Senden / Bende bekleyen).
 - Eski durum notu: tüm testler geçiyor (~444), Windows CI (`.github/workflows/windows.yml`) yeşil, CI `PCS7Analyzer.exe`

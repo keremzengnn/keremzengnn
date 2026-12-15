@@ -9,6 +9,11 @@ Sürüm tek kaynağı `pcs7_analyzer/__init__.py` (`__version__`).
 - `--collect` küçük keşif dosyalarını da paketler (s7extref, S7PPLOMX, ENV/DOTS*, AMDBase.dbn, XDBs, ES_LOC GEN logları; PH / chart keşfi için).
 - OS proje veritabanı (.mdf) sayıları: WinCC tag, alarm, text library dili, bağlantı, User Administrator kaydı (silinmiş kayıtlar hariç).
 - Paket sınırı ana OS .mdf için 512 MB.
+- `--collect` Plant Hierarchy veritabanını (`AMObjs/AMDBase.db` ≤ 64 MB) ve chart referans listelerini (`LOADREFS.LOG` / `LOADPROT.LOG` ≤ 16 MB) paketler.
+- CFC / SFC sayaçları (runtime group, ACTION / TRANS, CHAIN_DB) envanterde; tanı probe'ları (`chart_probe`, `cpu_param_probe`, GEN log / s7extref) ve adım adım ilerleme + süre.
+- Station → CPU ikinci eşleme yolu (blockmap); station kaydından STEP 7 sürümü (düşük güvenli fallback).
+- Uçtan uca mock müşteri testi (`tests/mock_customer.py`, 18 sentetik senaryo, `tools/mock_musteri.py`).
+- Müşteri isterlerinde OS'suz backup: mevcut OS adedi 0, hedef tam lisans + teyit.
 
 ### Değişti
 - Teyit listesi birleştirildi ve aksiyon sahibine göre gruplandı (Müşteri / Siemens / Ekip); aynı konunun maddeleri tek madde.
@@ -20,6 +25,11 @@ Sürüm tek kaynağı `pcs7_analyzer/__init__.py` (`__version__`).
 - Block klasörü kontrolleri yalnız kendi station'ının CPU'suna bakıyor; PC station S7 programı AS sayılmıyor.
 - Library'den sürüm tespiti eski sürümden kalan birkaç block'tan etkilenmiyor; sürüm satırı gerçek kaynağı yazıyor.
 - Envanterde .s7h donanım satırları station adıyla, tekrar sayım yok; NetPro partner metni.
+- IM_DRV bulgusu block adına değil instance'a bağlı (instance 0 ise bulgu yok).
+- PC station rolleri: OS nesnesi olan 'WinCC Appl.' PC server sayılır (adı ES olsa da); Ref. PC'ler single station; rolü belirsiz OS NetPro PC kanıtıyla atanır.
+- Çıktı denetimi: özet cümlesi Yüksek HW bulgusuyla çelişmez, custom FB tek tanım, PC station modüllerine CP kuralı, COMM_ID_CONFLICT NetPro doğrulaması, SEND_R / REC_R etiketi.
+- `_SC` author'lu block'lar custom sayılır.
+- Envanter: `semboller.xlsx`'e Kaynak ve eşleşen block klasörü sütunları; Block klasörleri sayfasından Program boyutu çıktı.
 
 ## [1.0.0] - 2026-11-16
 

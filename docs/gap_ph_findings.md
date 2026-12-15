@@ -1,8 +1,8 @@
 # Plant Hierarchy (PH) okuma: araştırma bulguları (2026-12-14)
 
-Kapsam: yalnız araştırma, kod değişmedi. Taranan paketler: `ksf.zip`, `aksa.zip`, `tutgu.zip` (DBF'ler açılıp okundu),
-`soda.zip`, `ca.zip`, `ekic.zip`, `4520.zip` (yalnız dosya listesi + `_pcs7_manifest.csv`). Aşağıda müşteri adı / tag / IP yok;
-proje adları P1…P3 ile maskeli.
+Kapsam: yalnız araştırma, kod değişmedi. Taranan paketler: P1, P2, P3 (DBF'ler açılıp okundu),
+P4…P7 (yalnız dosya listesi + `_pcs7_manifest.csv`). Aşağıda müşteri adı / tag / IP yok;
+paket adları P1…P7 ile maskeli.
 
 ## Kısa sonuç
 
@@ -26,11 +26,11 @@ diğer dosyalarla orantı var.
 | `S7PPLOMX/layout` | ? | 130 - 134 B (sabit) | "PPL" = plant olabilir, ama sabit boyut = ayar dosyası | çok düşük |
 | `XDBs/pcst_<n>.xdb` | ? | 190 B - 2,5 KB | OS projelerinde ve ES'te var; adı "pcst" (PC station?), PH ile bağı görülmedi | çok düşük |
 | `ES_LOC/<n>/GEN/LOADPROT.LOG`, `LOADREFS.LOG`, `S7MODLOG.OUT`, `GS7PROT.OUT` | düz metin log | 0,5 MB'a kadar | Compile / load logları chart yollarını yazabilir (içerik görülmedi) | çok düşük |
-| `ES_LOC/<n>/GEN/FB<nnn>.XML`, `FC<nnn>.XML` (yalnız P2'de 107 + 39 adet) | XML | ? | CFC'nin ürettiği block'lar; PH yolu içerebilir mi bilinmiyor | çok düşük |
+| `ES_LOC/<n>/GEN/FB<nnn>.XML`, `FC<nnn>.XML` (yalnız P5'te 107 + 39 adet) | XML | ? | CFC'nin ürettiği block'lar; PH yolu içerebilir mi bilinmiyor | çok düşük |
 
 Manifest kanıtı: yukarıdaki dosyaların hepsi 7 paketin `_pcs7_manifest.csv`'sinde **`included=0`** (ES_LOC içinden yalnız
 `GEN/SCLERR.TXT` paketlenmiş). Yani `needed()` bu yolları hiç seçmiyor (`.dbf` / `.dbt` / belirli `.txt` dışındakiler elenir).
-`ekic.zip` (eski proje) `AMOBJS/<n>/*.TXT|XLS|MDB` içeriyor: bunlar kullanıcının projeye eklediği dokümanlar, PH değil.
+P4 (eski proje) `AMOBJS/<n>/*.TXT|XLS|MDB` içeriyor: bunlar kullanıcının projeye eklediği dokümanlar, PH değil.
 
 ## 2. Elenen adaylar (okundu, PH DEĞİL)
 
