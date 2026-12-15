@@ -613,19 +613,37 @@ def _chart_cell(bf) -> str:
     return " · ".join(parts)
 
 
-def _modbus_detail(src: Source, info, proj: str, label: str, detail: list, cat: str) -> None:
-    """Modbus TCON_PAR (IP:port) -> 'Blok detayı' (Modbus kategorisi). Okunamazsa sessizce atlanır (opsiyonel bilgi)."""
+def _modbus_connections(src: Source, info) -> list[str]:
+    """Block klasöründeki TCON_PAR DB'leri -> ['DB11 → 192.0.2.10:502', ...] (yalnız IP'si okunanlar). Okunamazsa boş
+    (opsiyonel bilgi; hata uyarı değil). TCON_PAR DB düzeyindedir: hangi Modbus block'unun kullandığı bilinmez."""
     from .parsers.comm_params import find_tcon_par
     try:
-        pars = find_tcon_par(src.materialize(info.dbf), src.materialize(info.dbt))
+        pars = find_tcon_par(src.materialize(info.dbf), src.materialize(info.dbt) if info.dbt else None)
     except Exception:  # noqa: BLE001
-        return
+        return []
+    out: list[str] = []
     seen = set()
     for t in pars:
         if t.remote_ip and (t.db, t.remote_ip, t.remote_port) not in seen:
             seen.add((t.db, t.remote_ip, t.remote_port))
             port = f":{t.remote_port}" if t.remote_port else ""
-            detail.append((proj, label, cat, "", "", ("TCON_PAR", t.db), f"TCON_PAR DB{t.db} -> {t.remote_ip}{port}"))
+            out.append(f"DB{t.db} → {t.remote_ip}{port}")
+    return out
+
+
+def _modbus_sheet(src: Source, found: list) -> Sheet:
+    """'Modbus' sayfası (yalnız Modbus block'u olan AS'ler): AS | Block | Bağlantı | Instance sayısı. found: [(AS etiketi, info,
+    'Modbus' kategorili 'Bloklar' satırları)]. Block satırları önce, sonra o AS'in TCON_PAR bağlantıları (Block boş). IP / port
+    müşteri verisidir: yalnız çıktı Excel'inde."""
+    rows: list[list] = []
+    for label, info, brows in found:
+        for r in brows:                                  # r: [proj, label, cat, tür, no, isim, author, dil, instance]
+            rows.append([label, f"{r[3]}{r[4]}" + (f" {r[5]}" if r[5] else ""), "", r[8]])
+        for conn in _modbus_connections(src, info):
+            rows.append([label, "", conn, ""])
+    return Sheet("Modbus", ["AS", "Block", "Bağlantı", "Instance sayısı"], rows if any(r[1] for r in rows) else [],
+                 note="Bağlantı: block klasöründeki TCON_PAR DB'lerinden okunan uzak IP:port (DB düzeyinde; hangi Modbus block'unun "
+                      "kullandığı bilinmez). Okunamayan bağlantı yazılmaz.", widths=[22, 28, 40, 16])
 
 
 def _library_cell(bf, unv: set | None = None) -> str:
@@ -801,6 +819,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     no_as: list[str] = []
     ob_only: list[str] = []
     spans = []                                       # [(info, bf, ilk satır, son satır)] -> çağıran sütunu
+    modbus_found: list = []                          # [(AS etiketi, info, Modbus kategorili satırlar)] -> 'Modbus' sayfası
     stale, _ = _stale_dirs(inv)                      # 'Mevcut durum' ile aynı kural: eski kopyalar özet sayımına girmez
     for i, info in enumerate(d.block_folders, 1):
         if info.is_empty:
@@ -847,6 +866,10 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         folder_paths.append(info.path)
         spans.append((info, bf, len(special.rows), len(special.rows) + len(rows)))
         special.rows += rows
+        if not old_copy:
+            mb = [r for r in rows if r[2] == subblk.CAT_MODBUS]
+            if mb:
+                modbus_found.append((label, info, mb))
         if not bf.memo_available:
             inv.warnings.append(f"{info.path}: SUBBLK.DBT yok -> instance sayıları boş")
         if bf.unresolved_instances:
@@ -878,6 +901,11 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         for r, cell in zip(folders.rows, chart_cells):
             r.append(cell)
     inv.sheets += [folders, summary, det]
+    if modbus_found:
+        try:
+            inv.sheets.append(_modbus_sheet(src, modbus_found))      # satır yoksa boş sayfa (_order_sheets atar)
+        except Exception as e:  # noqa: BLE001 - opsiyonel sayfa; envanter devam eder
+            inv.warnings.append(f"Modbus sayfası oluşturulamadı ({type(e).__name__}: {e})")
 
 
 def _caller_column(src: Source, d: DiscoveryResult, bm, inv: Inventory, spans: list, log) -> None:
@@ -1931,7 +1959,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
 
 # Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
-SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Plant hierarchy", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
+SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus", "Plant hierarchy", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
                "Projeler", "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 

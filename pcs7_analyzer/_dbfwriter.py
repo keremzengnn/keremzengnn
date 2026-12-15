@@ -401,22 +401,25 @@ NP_HOMOVERB = [("ID", "N", 11), ("TYPE", "N", 11), ("NAME", "C", 24), ("ART", "N
                ("LOCALID", "N", 11), ("LINKID", "N", 11)]
 NP_HOMTABV4 = [("ID", "N", 11), ("TYPE", "N", 11), ("UN_MODNAME", "C", 25), ("UN_RACKNO", "N", 5), ("UN_SLOTNO", "N", 5),
                ("UN_TNADR", "C", 32), ("PC_VNAME", "C", 32), ("PC_VFDNAME", "C", 32)]
-NP_HOMTABV5 = [("ID", "N", 11), ("TYPE", "N", 11), ("REMPRJNAME", "C", 25), ("REMSSNAME", "C", 11), ("REMSTATUTP", "N", 11),
-               ("REMSTATUID", "N", 11), ("PROJECTCOM", "N", 3)]
+NP_HOMTABV5 = [("ID", "N", 11), ("TYPE", "N", 11), ("REMPRJGUID", "C", 39), ("REMPRJNAME", "C", 25), ("REMSSNAME", "C", 11),
+               ("REMSTATUTP", "N", 11), ("REMSTATUID", "N", 11), ("REMCONNID", "N", 11), ("PROJECTCOM", "N", 3)]
 NP_OBJ_CONN_TABLE = 1331969
 NP_OBJ_PCSTATION = 1315651
 NP_OBJ_H_STATION = 1315650
 
 
 def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str = "PROJ_A",
-                         anz_override: dict | None = None, skip_v5: bool = False, corrupt: tuple = ()) -> dict:
+                         anz_override: dict | None = None, skip_v5: bool = False, corrupt: tuple = (),
+                         subnets: list | None = None) -> dict:
     """
     <proj>/<project_name>.s7p + <proj>/hOmSave7/{s7hstatx,s7hss30x,s7hk41ax,ccs7pcxx}/{HOBJECT1,HRELATI1}.DBF +
     <proj>/CONN/VERBTAB.DBF + <proj>/CONN/CO_<n>/{HOMOVERB,HOMTABV4,HOMTABV5}.DBF.
     stations: [{"name", "type" (station OBJTYP, ops. H = 1315650; PC station = 1315651), "tables": [[conn, ...], ...],
       "apps" (ops., PC station: ccs7pcxx OBJTYP listesi, ör. 17895442 = WinCC Appl. Ref.), "os_obj" (ops.: WinCC Appl. altında OS nesnesi)}]
-      conn = {"name", "partner_project"(ops.), "partner_station"(ops.), "partner_module"(ops.), "type"(ops.), "art"(ops.)}
+      conn = {"name", "partner_project"(ops.), "partner_station"(ops.), "partner_module"(ops.), "type"(ops.), "art"(ops.),
+              "aufbau"(ops., HOMOVERB.AUFBAU), "partner_object"(ops., HOMTABV5.REMPRJGUID), "partner_id"(ops., REMCONNID)}
       Her "tables" öğesi bir CO tablosudur (H station için iki CPU = iki tablo). Tablo no 1'den sıralı verilir.
+      "ifaces" (ops.) + subnets: S7Netze/S7NONFGX.tab/.lnk (bkz. `_write_netze`).
     anz_override: {tablo no: VERBTAB.ANZVERB} (tutarsızlık testi). skip_v5: HOMTABV5.DBF yazma. corrupt: ("homoverb", n) ->
     o tablonun dosyasını bozuk yaz. Döner: {"tables": {n: station adı}, "total": kayıt sayısı, "project_name"}.
     """
@@ -438,6 +441,7 @@ def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str 
 
     tables: dict[int, list] = {}
     owners: dict[int, str] = {}
+    station_tables: dict[int, list] = {}          # station sırası -> [(tablo no, conns)]
     n = 0
     for si, st in enumerate(stations, 1):
         typ = st.get("type", NP_OBJ_H_STATION)
@@ -464,6 +468,7 @@ def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str 
             rel(comp_dir, cid, comp_typ, 52, n, NP_OBJ_CONN_TABLE)
             tables[n] = conns
             owners[n] = st["name"]
+            station_tables.setdefault(si, []).append((n, conns))
     for d, rows in objs.items():
         (hs / d).mkdir(parents=True, exist_ok=True)
         write_dbf(hs / d / "HOBJECT1.DBF", HWT_HOBJECT, rows, memo=None)
@@ -485,7 +490,8 @@ def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str 
             (d / "HOMOVERB.DBF").write_bytes(b"\x03garbage")
         else:
             write_dbf(d / "HOMOVERB.DBF", NP_HOMOVERB,
-                      [{"ID": i, "TYPE": c.get("type", 1332289), "NAME": c["name"], "ART": c.get("art", 0), "AUFBAU": 0,
+                      [{"ID": i, "TYPE": c.get("type", 1332289), "NAME": c["name"], "ART": c.get("art", 0),
+                        "AUFBAU": c.get("aufbau", 0),
                         "MELDUNG": 0, "LFDNR": 16 + i, "SDBNR": 700 + i, "EINSEITIG": 0, "VISIBLE": 1, "COMMENT": "",
                         "LOCALID": i, "LINKID": 512 * i} for i, c in enumerate(conns, 1)], memo=None)
         write_dbf(d / "HOMTABV4.DBF", NP_HOMTABV4,
@@ -495,6 +501,91 @@ def write_netpro_project(proj: Path, stations: list[dict], *, project_name: str 
             write_dbf(d / "HOMTABV5.DBF", NP_HOMTABV5,
                       [{"ID": i, "TYPE": 1332225, "REMPRJNAME": c.get("partner_project", ""),
                         "REMSSNAME": c.get("partner_station", ""), "REMSTATUTP": 0, "REMSTATUID": 0,
+                        "REMPRJGUID": c.get("partner_object", ""), "REMCONNID": c.get("partner_id"),
                         "PROJECTCOM": 1 if c.get("partner_project") else 0} for i, c in enumerate(conns, 1)], memo=None)
         total += len(conns)
+    if subnets is not None or any(st.get("ifaces") for st in stations):
+        _write_netze(proj, stations, subnets or [], station_tables, objs, rels, ho, rel)
+        for d, rows in objs.items():                          # arayüz nesneleri eklendi: hOmSave7 yeniden yazılır
+            (hs / d).mkdir(parents=True, exist_ok=True)
+            write_dbf(hs / d / "HOBJECT1.DBF", HWT_HOBJECT, rows, memo=None)
+        for d, rows in rels.items():
+            write_dbf(hs / d / "HRELATI1.DBF", HW_HRELATI_FIELDS, rows, memo=None)
     return {"tables": owners, "total": total, "project_name": project_name}
+
+
+# S7Netze (S7NONFGX.tab / .lnk) sentetik yazıcı: parsers/netpro.py + parsers/netze.py'nin okuduğu biçim (başlık + attribute +
+# 512 byte lnk sayfası). Değerler uydurma; IP / MAC yazılmaz.
+NZ_SUB_CODE = {"MPI": 1, "PB": 2, "ETH": 3}
+NZ_TYPE_NAME = {"MPI": "MPI", "PB": "PROFIBUS", "ETH": "Industrial Ethernet"}
+
+
+def _nz_attr(aid: int, texts: tuple) -> bytes:
+    b = struct.pack("<II", aid, aid) + b"\x00\x01\x00\x01\x00\x00" + b"\x00" * 5
+    for t in texts:
+        raw = t.encode("latin1")
+        b += bytes([len(raw)]) + raw
+    return b + b"\x00" * 7
+
+
+def _write_netze(proj: Path, stations: list[dict], subnets: list[dict], station_tables: dict, objs, rels, ho, rel) -> None:
+    """subnets: [{"id", "kind" ('ETH'|'PB'|'MPI'), "name", "mp_name"(ops.), "type_name"(ops.: tip metni; çelişki testi)}].
+    station "ifaces": [{"name", "module"(ops.: arayüz bir modülün alt nesnesi), "kind", "subnet"(subnet id | None),
+    "conns": [(station içi tablo sırası 0.., bağlantı sırası 1..)], "slave"(ops.: DP slave head altında -> listelenmez),
+    "no_station_link"(ops.)}]. Her arayüz bir node + bir lnk sayfası."""
+    tab = bytearray(b"S7NZ" + b"\x00" * 24)
+    lnk = bytearray(b"\x00" * 512)
+    for s in subnets:
+        code = NZ_SUB_CODE[s["kind"]]
+        tab += bytes([code]) + b"\x51\x14\x00" + struct.pack("<I", s["id"]) + b"\x00" * 8 + b"\x01\x20\x11\x00" + b"\x53" + b"\x00" * 20
+        tab += _nz_attr(0x1002, (s.get("type_name", NZ_TYPE_NAME[s["kind"]]), "NewType", "NewType"))
+        tab += _nz_attr(0x1001, (s["name"], s["name"], s["name"]))
+        if s.get("mp_name") is not None:
+            tab += _nz_attr(0xA010, (s.get("mp_name", ""), s.get("mp_name", ""), ""))
+    node_id, obj_id = 1000, 500
+    for si, st in enumerate(stations, 1):
+        typ = st.get("type", NP_OBJ_H_STATION)
+        is_pc = typ == NP_OBJ_PCSTATION
+        if is_pc and st.get("ifaces") and not any(o["ID"] == 200 + si for o in objs.get("s7hss30x", [])):
+            ho("s7hss30x", 200 + si, 1315657, "PC", 3, u=(si, typ))
+        rack = (200 + si, 1315657) if is_pc else (100 + si, 1315656)
+        for f in st.get("ifaces", []):
+            obj_id += 1
+            if f.get("slave"):                          # DP master system (OBJLEVEL 4) -> slave head -> arayüz
+                ho("s7hdpssx", obj_id, 1314971, "DP master system", 4)
+                rel("s7hdpssx", obj_id, 1314971, 1315825, si, typ)
+                ho("s7hsl7ax", obj_id, 2365085, "IM head", 3)
+                rel("s7hsl7ax", obj_id, 2365085, 1315833, obj_id, 1314971)
+                ho("s7hk15ax", obj_id, 2365086, f["name"], 2)
+                rel("s7hk15ax", obj_id, 2365086, 1315827, obj_id, 2365085)
+                unit, iface = (2365085, obj_id), (2365086, obj_id)
+            elif f.get("module"):
+                ho("s7hk41ax", obj_id, 2366221, f["module"], 2)
+                rel("s7hk41ax", obj_id, 2366221, 1315827, rack[0], rack[1])
+                ho("s7hkdmax", obj_id, 2363509, f["name"], 1)
+                rel("s7hkdmax", obj_id, 2363509, 1315831, obj_id, 2366221)
+                unit, iface = (2366221, obj_id), (2363509, obj_id)
+            else:
+                ho("s7wb53ax", obj_id, 1338015, f["name"], 2)
+                rel("s7wb53ax", obj_id, 1338015, 1315827, rack[0], rack[1])
+                unit, iface = (rack[1], rack[0]), (1338015, obj_id)
+            links = [(unit[0], unit[1], iface[0], iface[1], 65, 4)]
+            if not f.get("no_station_link"):
+                links.append((1122305, 1, typ, si, 11, 1))
+            if f.get("subnet") is not None:
+                links.append((0, 0, 1331458 if f["kind"] == "PB" else 1331459, f["subnet"], 9, 4))
+            tabs = station_tables.get(si, [])
+            for ti, ci in f.get("conns", []):
+                tno, conns = tabs[ti]
+                links.append((NP_OBJ_CONN_TABLE, tno, conns[ci - 1].get("type", 1332289), ci, 109, 4))
+            node_id += 1
+            page = len(lnk)
+            lnk += struct.pack("<4I", page, 0, len(links), 0) + b"".join(struct.pack("<6I", *e) for e in links)
+            lnk += b"\x00" * (page + 512 - len(lnk))
+            tab += (bytes([{"MPI": 1, "PB": 2, "ETH": 3}[f["kind"]]]) + b"\x52\x14\x00" + struct.pack("<I", node_id)
+                    + b"\x00" * 8 + b"\x01\x20\x11\x00" + struct.pack("<II", 1, 0) + b"\x00" + struct.pack("<I", page // 256)
+                    + b"\x00" * 24)
+    d = proj / "S7Netze"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "S7NONFGX.tab").write_bytes(bytes(tab))
+    (d / "S7NONFGX.lnk").write_bytes(bytes(lnk))

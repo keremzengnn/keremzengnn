@@ -506,7 +506,8 @@ def _netpro_probe(src) -> list[str]:
     if not n_vt and not co_files:
         return ["- CONN klasörü / VERBTAB.DBF / HOMOVERB.DBF yok"]
     out = [f"- VERBTAB.DBF: {n_vt}; CO_n dosyaları: " + _hist(co_files),
-           "- Not: ART / TYPE / REMVWEGTYP kodlarının anlamı belgelenmemiş; yalnız dağılım. Ad, yorum, adres yazılmaz."]
+           "- Not: ART / REMVWEGTYP kodlarının anlamı belgelenmemiş; TYPE yalnız data/hw_codes.json 'netpro' içindeki doğrulanmış "
+           "kodlar için adlandırılır; yalnız dağılım. Ad, yorum, adres yazılmaz."]
     from .unknown import UnknownRecorder
     unk = UnknownRecorder()
     n = npm.read_netpro(src, unk)
@@ -524,6 +525,27 @@ def _netpro_probe(src) -> list[str]:
     out.append(f"- Aynı proje / farklı proje / belirsiz: {same[True]} / {same[False]} / {same[None]}; partner station adı dolu: "
                f"{_pct(sum(1 for c in n.connections if c.partner_station), len(n.connections))}; partner modül (UN_MODNAME) dolu: "
                f"{_pct(sum(1 for c in n.connections if c.partner_module), len(n.connections))}")
+    # NetPro ekranı alanları (data/hw_codes.json "netpro"); yalnız kod / sayı, ad yok
+    codes = npm.load_codes()
+    tdist = Counter(c.type_code for c in n.connections)
+    out.append("- Bağlantı türü (HOMOVERB.TYPE): " + (", ".join(
+        f"{k}={v} ({'doğrulandı' if k in codes.conn_types else 'doğrulanmamış'})" for k, v in tdist.most_common(12)) or "-"))
+    out.append("- Aktif (AUFBAU) evet / hayır / diğer: "
+               f"{sum(1 for c in n.connections if c.active is True)} / {sum(1 for c in n.connections if c.active is False)} / "
+               f"{sum(1 for c in n.connections if c.active is None)}; Partner ID (REMCONNID > 0) dolu: "
+               f"{_pct(sum(1 for c in n.connections if c.partner_id), len(n.connections))}; partner nesne (REMPRJGUID metin) dolu: "
+               f"{_pct(sum(1 for c in n.connections if c.partner_object), len(n.connections))}")
+    sub_kind = Counter(s.kind or "?" for s in n.subnets)
+    out.append(f"- S7Netze subnet: {len(n.subnets)} (tür: {_hist(sub_kind)}); adı okunan: "
+               f"{_pct(sum(1 for s in n.subnets if s.name), len(n.subnets))}; multiproject adı olan: "
+               f"{sum(1 for s in n.subnets if s.mp_name)}")
+    if_kind = Counter(i.kind for i in n.interfaces)
+    out.append(f"- Station arayüzü (DP slave / IO device hariç): {len(n.interfaces)} (tür: {_hist(if_kind)}); subnet'e bağlı değil: "
+               f"{sum(1 for i in n.interfaces if i.subnet_id is None)}; PC station'da: "
+               f"{sum(len(getattr(p, 'interfaces', []) or []) for p in n.pc_stations)}")
+    st = n.stats or {}
+    out.append(f"- Bağlantı subnet'i (lnk rol 109) çözülen / çözülemeyen: {st.get('conn_subnet_resolved', 0)} / "
+               f"{st.get('conn_subnet_unresolved', 0)}; doğrulanmamış tür kodlu bağlantı: {st.get('type_unconfirmed', 0)}")
     # ham kod alanları (HOMOVERB / V4 / V5)
     raw: dict[str, Counter] = {}
     for e in entries:
@@ -531,7 +553,7 @@ def _netpro_probe(src) -> list[str]:
         if not m:
             continue
         kind = m.group(3)
-        fields = {"homoverb": ("AUFBAU", "MELDUNG", "OBKTYP", "UNSPEZ", "EINSEITIG", "VISIBLE"),
+        fields = {"homoverb": ("TYPE", "AUFBAU", "MELDUNG", "OBKTYP", "UNSPEZ", "EINSEITIG", "VISIBLE"),
                   "homtabv4": ("VWEGINIT", "LOCVWEGTYP", "REMVWEGTYP", "PCPGVERB", "SDBGEN"),
                   "homtabv5": ("PROJECTCOM", "REMSTATTYP", "REMMODTYPE", "REMCONNTYP", "OPCCONNENA")}[kind]
         try:

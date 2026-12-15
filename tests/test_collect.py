@@ -148,3 +148,51 @@ def test_needed_discovery_files():
     assert not needed("MP/P1/ES_LOC/2/GEN/LOADREFS.LOG", 20_000_000)
     assert not needed("MP/P1/ES_LOC/2/GEN/S7RDBACK.OUT", 2_000_000)
     assert not needed("MP/P1/ES_LOC/2/GEN/FB100.XML", 1000)
+
+
+def test_deep_needed_off_by_default():
+    assert not needed("MP/P1/ES_LOC/2/UNIT/DOTS00.DAT", 80_000_000)
+    assert needed("MP/P1/hOmSave7/s7hstatx/HATTRME1.DBF", 120_000_000)       # HW tabloları boyut sınırsız
+    assert needed("MP/P1/hOmSave7/x/HATTRME1.DBT", 120_000_000)
+
+
+def test_deep_candidate():
+    from pcs7_analyzer.collect import deep_candidate
+    assert deep_candidate("MP/P1/ES_LOC/2/UNIT/DOTS00.DAT", 1)
+    assert deep_candidate("MP/P1/ES_LOC/2/UNIT/X.RC2", 1)
+    assert deep_candidate("MP/P1/ES_LOC/2/GEN/a.xml", 1000)
+    assert not deep_candidate("MP/P1/ES_LOC/2/GEN/a.xml", 20_000_000)
+    assert deep_candidate("MP/P1/ES_GLOB/1/x.bin", 1000)
+    assert deep_candidate("MP/P1/s7cfc/a.bin", 5)
+    assert not deep_candidate("MP/OS/wincproj/S/x.chf", 5)
+
+
+def test_deep_collect(tmp_path):
+    import csv
+    import io
+    import pcs7_analyzer.collect as c
+    bk = build_demo_project(tmp_path / "d")
+    proj = next(bk.rglob("*.s7p")).parent
+    unit = proj / "ES_LOC" / "2" / "UNIT"
+    unit.mkdir(parents=True)
+    (unit / "DOTS00.DAT").write_bytes(b"x" * 1000)
+    (unit / "DOTS01.DAT").write_bytes(b"y" * 3000)
+    plain = tmp_path / "plain.zip"
+    deepz = tmp_path / "deep.zip"
+    collect(bk, plain)
+    old = c.DEEP_BUDGET
+    c.DEEP_BUDGET = 1500
+    try:
+        st = collect(bk, deepz, deep=True)
+    finally:
+        c.DEEP_BUDGET = old
+    with zipfile.ZipFile(plain) as z:
+        assert not any(n.endswith("DOTS00.DAT") for n in z.namelist())
+    with zipfile.ZipFile(deepz) as z:
+        names = z.namelist()
+        assert any(n.endswith("DOTS00.DAT") for n in names)
+        assert not any(n.endswith("DOTS01.DAT") for n in names)
+        rows = list(csv.reader(io.StringIO(z.read(MANIFEST).decode())))
+    notes = {r[0].rsplit("/", 1)[-1]: r[4] for r in rows[2:] if len(r) > 4 and r[4]}
+    assert notes["DOTS00.DAT"] == "derin" and "bütçe" in notes["DOTS01.DAT"]
+    assert st["deep_files"] == 1

@@ -25,6 +25,12 @@ from .source import NESTED_SEP, Source, open_source
 
 MANIFEST = "_pcs7_manifest.csv"
 MANIFEST_VERSION = "1"
+DEEP_FILE_MAX = 256 * 1024 * 1024        # derin paket: dosya başına sınır
+DEEP_BUDGET = 1_500_000_000              # derin paket: toplam ek bütçe (bayt)
+_DEEP_UNIT_EXT = (".dat", ".idx", ".syc", ".gen", ".ldr", ".log", ".pro", ".rc1", ".rc2", ".rc3", ".usr")
+_DEEP_GEN_EXT = (".xml", ".txt", ".ini", ".out", ".log")
+_DEEP_CHART_EXT = (".chf", ".cfc", ".edf", ".sfc", ".xml")
+_DEEP_SMALL = 16 * 1024 * 1024
 
 _ALWAYS_EXT = (".s7f", ".s7p", ".s7h", ".mcp", ".asc", ".sdf")
 _SCRIPT_EXT = (".bmo", ".bac", ".pas", ".act")
@@ -66,9 +72,9 @@ def needed(rel: str, size: int, wincc_dirs: tuple[str, ...] = ()) -> bool:
         return size <= _MAX_NETZE                     # NetPro nesne deposu (DP adresi): parsers.netze
     if name == "s7hmetadata.umf" and "/global/" in f"/{low}":
         return size <= _MAX_UMF                       # HW katalog (ObjType -> MLFB / FW): parsers.hwtree
+    if "/homsave7/" in f"/{low}" and name.endswith((".dbf", ".dbt")):
+        return True                                   # HW nesne tabloları (HOBJECT1 / HATTRIB1 / HATTRME1 / HATTARY1 / HRELATI1 …): boyut sınırı yok
     if name.endswith(".dbf"):
-        return size <= _MAX_DBF
-    if name.endswith(".dbt") and "/homsave7/" in f"/{low}":
         return size <= _MAX_DBF
     if name.endswith(".cfg") and not in_wincc:
         return size <= _MAX_TEXT                      # HW Config export (discovery başlığa bakar)
@@ -127,44 +133,118 @@ def _discovery_needed(low: str, name: str, size: int) -> bool:
     return False
 
 
-def collect(source: Path, out_zip: Path, log=print) -> dict:
-    """Paketi yazar; özet sözlüğü döndürür. Kaynak sadece okunur."""
+def deep_candidate(rel: str, size: int) -> str:
+    """Derin pakette alınacak dosya türü ('' = derin aday değil): chart içeriği (CFC DOTS deposu), ES_GLOB, GEN, S7 chart dosyaları.
+    Boyut kontrolü çağıran yerde (dosya başına DEEP_FILE_MAX, toplam DEEP_BUDGET). Analiz bu dosyaları şimdilik OKUMAZ (araştırma verisi)."""
+    low = rel.lower().replace(NESTED_SEP, "/")
+    p = f"/{low}"
+    name = low.rsplit("/", 1)[-1]
+    if "/wincproj/" in p:
+        return ""
+    if "/es_loc/" in p and "/unit/" in p and name.endswith(_DEEP_UNIT_EXT):
+        return "chart deposu (UNIT)"
+    if "/es_loc/" in p and "/gen/" in p and name.endswith(_DEEP_GEN_EXT):
+        return "GEN" if size <= _DEEP_SMALL else ""
+    if "/es_glob/" in p:
+        return "ES_GLOB" if size <= _DEEP_SMALL else ""
+    if "/s7cfc/" in p:
+        return "s7cfc"
+    if name.endswith(_DEEP_CHART_EXT) and "/s7extref/" not in p:
+        return "chart dosyası"
+    return ""
+
+
+def _deep_plan(entries, wdirs, deep: bool) -> tuple[set[str], dict[str, str]]:
+    """(derin alınacak rel kümesi, rel -> manifest notu). Küçükten büyüğe bütçe doldurulur; aşılanlar notla dışarıda kalır."""
+    take: set[str] = set()
+    notes: dict[str, str] = {}
+    cands = []
+    for e in entries:
+        if needed(e.rel, e.size, wdirs):
+            continue
+        k = deep_candidate(e.rel, e.size)
+        if not k:
+            continue
+        if not deep:
+            continue
+        if e.size > DEEP_FILE_MAX:
+            notes[e.rel] = f"derin: dosya 256 MB üstü ({k})"
+        else:
+            cands.append(e)
+    used = 0
+    for e in sorted(cands, key=lambda x: x.size):
+        if used + e.size <= DEEP_BUDGET:
+            used += e.size
+            take.add(e.rel)
+            notes[e.rel] = "derin"
+        else:
+            notes[e.rel] = "derin: bütçe aşıldı"
+    return take, notes
+
+
+def _exclusion_note(rel: str, size: int) -> str:
+    """Normal modda HW / konfigürasyon dosyası boyut sınırı yüzünden dışarıda kaldıysa nedeni (manifest notu)."""
+    low = rel.lower().replace(NESTED_SEP, "/")
+    if low.endswith((".dbf", ".dbt", ".cfg")) and "/wincproj/" not in f"/{low}" and size > _MAX_DBF:
+        return f"boyut sınırı aşıldı (> {_MAX_DBF // 1_000_000} MB)"
+    return ""
+
+
+def collect(source: Path, out_zip: Path, log=print, deep: bool = False) -> dict:
+    """Paketi yazar; özet sözlüğü döndürür. Kaynak sadece okunur. deep=True: chart içeriği / CPU verisi dosyaları da alınır (büyük)."""
     out_zip = Path(out_zip)
     out_zip.parent.mkdir(parents=True, exist_ok=True)
-    stats = {"files": 0, "included": 0, "bytes_total": 0, "bytes_included": 0, "errors": []}
+    stats = {"files": 0, "included": 0, "bytes_total": 0, "bytes_included": 0, "errors": [],
+             "deep": deep, "deep_files": 0, "deep_bytes": 0, "deep_skipped": 0}
     with open_source(source, log) as src:
         stats["files"] = len(src.entries)
         rows = []
         from .probes import PDL_PROBE_BYTES, pick_pdl_samples
         pdl_heads = {e.rel for e in pick_pdl_samples(src.entries)}   # yapı prob'u: ilk 3 custom PDL'nin ilk N KB'ı
         wdirs = wincc_roots(e.rel for e in src.entries)
+        deep_take, deep_notes = _deep_plan(src.entries, wdirs, deep)
         with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
             for i, e in enumerate(src.entries, 1):
                 stats["bytes_total"] += e.size
                 head = e.rel in pdl_heads
-                full = needed(e.rel, e.size, wdirs)
+                is_deep = e.rel in deep_take
+                full = needed(e.rel, e.size, wdirs) or is_deep
                 inc = full or head
                 if inc:
                     try:
                         _add(zf, src, e, PDL_PROBE_BYTES if head and not full else None)
                         stats["included"] += 1
-                        stats["bytes_included"] += min(e.size, PDL_PROBE_BYTES) if head else e.size
+                        stats["bytes_included"] += min(e.size, PDL_PROBE_BYTES) if head and not full else e.size
+                        if is_deep:
+                            stats["deep_files"] += 1
+                            stats["deep_bytes"] += e.size
                     except Exception as ex:  # noqa: BLE001 - okunamayan dosya paketi durdurmaz
                         inc = False
                         stats["errors"].append(f"{e.rel}: {type(ex).__name__}: {ex}")
                         log(f"UYARI: pakete eklenemedi: {e.rel} ({ex})")
-                rows.append((e.rel, e.size, f"{e.mtime:.3f}", "1" if inc else "0"))
+                note = deep_notes.get(e.rel, "") if (is_deep or not inc) else ""
+                if is_deep and not inc:
+                    note = "derin: eklenemedi"
+                if not inc and not note:
+                    note = _exclusion_note(e.rel, e.size)
+                if note.startswith("derin:") and not is_deep:
+                    stats["deep_skipped"] += 1
+                rows.append((e.rel, e.size, f"{e.mtime:.3f}", "1" if inc else "0", note))
                 if i % 5000 == 0:
                     log(f"  {i}/{len(src.entries)} dosya")
             buf = io.StringIO()
             w = csv.writer(buf, lineterminator="\n")
-            w.writerow(["#pcs7_manifest", MANIFEST_VERSION, src.label, datetime.now().isoformat(timespec="minutes")])
-            w.writerow(["rel", "size", "mtime", "included"])
+            w.writerow(["#pcs7_manifest", MANIFEST_VERSION, src.label, datetime.now().isoformat(timespec="minutes"),
+                        "deep" if deep else ""])
+            w.writerow(["rel", "size", "mtime", "included", "not"])
             w.writerows(rows)
             zf.writestr(MANIFEST, buf.getvalue().encode("utf-8"))
     log(f"Paket: {out_zip} — {stats['included']}/{stats['files']} dosya içerikli, "
         f"{stats['bytes_included'] / 1e6:.0f} MB / {stats['bytes_total'] / 1e6:.0f} MB "
         f"(zip: {out_zip.stat().st_size / 1e6:.0f} MB)")
+    if deep:
+        log(f"Derin paket: {stats['deep_files']} dosya, {stats['deep_bytes'] / 1e6:.0f} MB; "
+            f"bütçe / boyut nedeniyle alınmayan: {stats['deep_skipped']} (manifest 'not' sütunu)")
     return stats
 
 
@@ -208,4 +288,4 @@ def read_manifest(data: bytes, bad: list[str] | None = None) -> tuple[str, list[
     return (head[2] if len(head) > 2 else ""), out
 
 
-__all__ = ["MANIFEST", "collect", "needed", "read_manifest"]
+__all__ = ["MANIFEST", "collect", "deep_candidate", "needed", "read_manifest"]

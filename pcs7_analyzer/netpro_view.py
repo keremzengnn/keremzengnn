@@ -2,7 +2,11 @@
 
 Tablo: Station · Bağlantı adı · ID (Local ID [→ Partner ID], 'W#16#xxxx') · Partner (station / proje) · Partner backup'ta (partner projesi
 backup'taki bir .s7p; multiproject içindeki bağlantılar "Evet", backup dışındaki partner "Hayır").
-ART / TYPE kodları gösterilmez (anlamı belgelenmemiş). Partner ID yalnız dosyada alan varsa yazılır (değer üretilmez).
+ART kodu gösterilmez. TYPE yalnız data/hw_codes.json "netpro" içinde doğrulanmış koduysa 'Tür' olarak yazılır
+('S7 connection fault-tolerant' / 'S7 connection'); Aktif (AUFBAU), Subnet (S7Netze) ve Partner ID (REMCONNID) de yalnız
+doğrulanmış alandan (değer üretilmez). Ek sütunlar `rows(np, extended=True)` + `ext_headers(np)` ile; HEADERS 5 sütun kalır.
+Partner: NetPro düzeni doğrulanmışsa station = HOMTABV4.UN_MODNAME (`partner_station_of`), NetPro biçimi `partner_netpro`.
+Station arayüz / subnet bağları: `interface_rows`, `interface_summary` (HW sayfası / çizim).
 PC station listesi ana tabloda yok: 'PC station' etiketi doğrulanmadığı için yalnız teyit maddesinde.
 """
 from __future__ import annotations
@@ -87,12 +91,69 @@ def _same(v) -> str:
     return "-" if v is None else ("Evet" if v else "Hayır")
 
 
+def partner_station_of(c) -> str:
+    """Partner station adı: NetPro düzeni doğrulanmışsa (partner_object dolu) HOMTABV4.UN_MODNAME, yoksa eski alan."""
+    return str(getattr(c, "partner_station_name", "") or getattr(c, "partner_station", "") or "")
+
+
 def _partner(c) -> str:
-    st, pr = c.partner_station, c.partner_project
+    st, pr = partner_station_of(c), c.partner_project
     txt = " / ".join(x for x in (st, pr) if x)
     if not txt and getattr(c, "local_project_same", None) is True:
         return "aynı proje (station adı NetPro'da yok)"
     return txt or "-"
+
+
+def partner_netpro(c) -> str:
+    """NetPro 'Partner' sütunu biçimi: 'proje / station / uygulama veya CPU' (H CPU çifti iki parça). Doğrulanmış alan yoksa
+    `_partner` ile aynı."""
+    obj = str(getattr(c, "partner_object", "") or "")
+    st = str(getattr(c, "partner_station_name", "") or "")
+    if not obj or not st:
+        return _partner(c)
+    parts = [c.partner_project, st] + [p.strip() for p in obj.split("/") if p.strip()]
+    return " / ".join(p for p in parts if p)
+
+
+def type_text(c) -> str:
+    return str(getattr(c, "conn_type_name", "") or "")
+
+
+def active_text(c) -> str:
+    a = getattr(c, "active", None)
+    return "" if a is None else ("Evet" if a else "Hayır")
+
+
+def subnet_text(c) -> str:
+    return str(getattr(c, "subnet", "") or "")
+
+
+def _key(c) -> tuple:
+    return (c.project, c.station.lower(), c.name.lower(), partner_station_of(c).lower(), c.partner_project.lower(),
+            getattr(c, "local_id", None))
+
+
+_MERGE = ("conn_type_name", "active", "subnet", "subnet_kind", "partner_id", "partner_object", "partner_station_name")
+
+
+def unique(conns) -> list:
+    """Aynı bağlantı (H CPU'larının iki tablosu gibi) tek kayıt; ilk kayıtta boş kalan doğrulanmış alanlar (subnet …) diğer
+    kopyadan tamamlanır (yeni nesne; kaynak listesi değişmez)."""
+    import copy
+    out: dict = {}
+    for c in conns:
+        k = _key(c)
+        if k not in out:
+            out[k] = c
+            continue
+        cur = out[k]
+        miss = [f for f in _MERGE if getattr(cur, f, None) in (None, "") and getattr(c, f, None) not in (None, "")]
+        if miss:
+            cur = copy.copy(cur)
+            for f in miss:
+                setattr(cur, f, getattr(c, f))
+            out[k] = cur
+    return list(out.values())
 
 
 def _hex(v) -> str:
@@ -115,22 +176,72 @@ def _in_backup(c, names: set) -> str:
     return _same(c.local_project_same)
 
 
-def rows(netpro) -> list[list[str]]:
-    """Bağlantı satırları (station, ad, ID, partner, aynı proje); aynı bağlantı birden çok tabloda ise tek satır."""
+def ext_headers(netpro) -> list[str]:
+    """Doğrulanmış NetPro alanlarından verisi olan ek sütunlar (Tür / Aktif / Subnet); veri yoksa []."""
+    if netpro is None:
+        return []
+    conns = list(getattr(netpro, "connections", None) or [])
+    return [h for h, fn in EXT_FIELDS if any(fn(c) for c in conns)]
+
+
+EXT_FIELDS = (("Tür", type_text), ("Aktif", active_text), ("Subnet", subnet_text))
+EXT_HEADERS = [h for h, _ in EXT_FIELDS]
+
+
+def rows(netpro, extended: bool = False) -> list[list[str]]:
+    """Bağlantı satırları (station, ad, ID, partner, aynı proje); aynı bağlantı birden çok tabloda ise tek satır.
+    extended=True: sona `ext_headers(netpro)` sütunları eklenir (başlık: HEADERS + ext_headers(netpro))."""
     if netpro is None:
         return []
     names = {str(n).casefold() for n in (getattr(netpro, "project_names", None) or [])}
-    seen: set = set()
+    ext = [fn for h, fn in EXT_FIELDS if h in ext_headers(netpro)] if extended else []
     out: list[list[str]] = []
-    for c in netpro.connections:
-        key = (c.project, c.station.lower(), c.name.lower(), c.partner_station.lower(), c.partner_project.lower(),
-               getattr(c, "local_id", None))
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append([c.station or "-", c.name or "-", id_text(c), _partner(c), _in_backup(c, names)])
+    for c in unique(netpro.connections):
+        out.append([c.station or "-", c.name or "-", id_text(c), _partner(c), _in_backup(c, names)] + [fn(c) for fn in ext])
     out.sort(key=lambda r: (r[0].lower(), r[1].lower()))
     return out
+
+
+IFACE_HEADERS = ["Station", "Modül", "Arayüz", "Subnet", "Subnet tipi"]
+_KIND_TEXT = {"ETH": "Industrial Ethernet", "PB": "PROFIBUS", "MPI": "MPI"}
+
+
+def _iface_subnet(i) -> str:
+    """'Ad' ya da multiproject adı farklıysa 'Ad (Ethernet-wide(1))'; bağlı değilse 'bağlı değil'."""
+    if i.subnet_id is None:
+        return "bağlı değil"
+    if not i.subnet:
+        return ""
+    return f"{i.subnet} ({i.mp_subnet})" if i.mp_subnet and i.mp_subnet != i.subnet else i.subnet
+
+
+def interface_rows(netpro) -> list[list[str]]:
+    """Station modüllerinin subnet bağları (HW sayfası için): Station · Modül · Arayüz · Subnet · Subnet tipi.
+    Kaynak S7Netze (lnk rol 65 / 9 / 11); DP slave / IO device arayüzleri yok. IP / MAC / adres yazılmaz."""
+    if netpro is None:
+        return []
+    out = []
+    for i in getattr(netpro, "interfaces", None) or []:
+        out.append([i.station, i.module, i.interface or "-", _iface_subnet(i) or "-", _KIND_TEXT.get(i.kind, i.kind or "-")])
+    out.sort(key=lambda r: (r[0].casefold(), r[1].casefold(), r[2].casefold()))
+    return out
+
+
+def interface_summary(netpro, station: str, limit: int = 6) -> str:
+    """Station kutusu / HW satırı için kısa özet: 'CP_A: NetA · CPU_A DP: PROFIBUS(1)'; yalnız subnet'e
+    bağlı arayüzler. Veri yoksa ''."""
+    if netpro is None or not hasattr(netpro, "station_interfaces"):
+        return ""
+    parts = []
+    for i in netpro.station_interfaces(station):
+        if i.subnet_id is None or not i.subnet:
+            continue
+        lab = f"{i.module} {i.interface}" if i.interface else i.module
+        t = f"{lab}: {i.subnet}"
+        if t not in parts:
+            parts.append(t)
+    s = " · ".join(parts[:limit])
+    return s + (f" (+{len(parts) - limit})" if len(parts) > limit else "")
 
 
 def _names(items) -> str:

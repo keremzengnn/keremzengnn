@@ -5,8 +5,10 @@
 çizimde station + partnerleri vurgulanır ve bağlantı çizgileri çizilir. Dış kütüphane yok (inline CSS + SVG + vanilla JS).
 
 Kaynak alanlar: `inv.netpro` (parsers.netpro.NetPro: connections, pc_stations), `inv.pc_evidence` (PC rolleri),
-`inv.hw_tree_stations` / `inv.hw_stations` (CPU adı). Bağlantıda subnet / tür / aktif alanı yoksa o sütunlar yazılmaz
-(parsers.netpro şu an üretmiyor; alan eklenirse `_OPT_FIELDS` adlarıyla otomatik görünür). Bağlantı yoksa '' döner.
+`inv.hw_tree_stations` / `inv.hw_stations` (CPU adı). Tür / Aktif / Subnet sütunları yalnız parsers.netpro doğrulanmış alanları
+(conn_type_name, active, subnet) doldurduysa yazılır. Bağlantı çizgisi subnet türüne göre (Industrial Ethernet yeşil, PROFIBUS mor)
+ve subnet adıyla etiketlenir; station kutusunda arayüz özeti ve altta 'Subnet bağları' listesi yalnız S7Netze arayüz verisi
+(`NetPro.interfaces`) varsa. Bağlantı yoksa '' döner.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from . import netpro_view
 
 MAX_COLS = 5            # bir satırdaki kutu sayısı
 BOX_W, BOX_H = 180, 46
+BOX_H_IF = 60           # arayüz özeti satırı olan kutu
 GAP_X, GAP_Y = 12, 14
 MARGIN = 10
 BAND_TITLE_H = 26
@@ -65,11 +68,56 @@ def _opt_text(v) -> str:
 
 def _subnet_kind(text: str) -> str:
     t = (text or "").casefold()
+    if "[ie]" in t:
+        return "eth"
     if "profibus" in t or t.startswith("pb"):
         return "pb"
     if "ethernet" in t or "industrial" in t or t.startswith("eth"):
         return "eth"
     return "other" if t else ""
+
+
+_KIND_CLASS = {"eth": "eth", "pb": "pb", "mpi": "other", "ETH": "eth", "PB": "pb", "MPI": "other"}
+
+
+def _link_kind(c, text: str) -> str:
+    k = getattr(c, "subnet_kind", "") or ""
+    return _KIND_CLASS.get(k, "") or _subnet_kind(text)
+
+
+def _link_label(text: str) -> str:
+    """'A [IE] / A [IE]' -> 'A' (çizgi etiketi kısa; tam metin tabloda)."""
+    names = []
+    for p in str(text or "").split(" / "):
+        p = p.rsplit(" [", 1)[0].strip()
+        if p and p not in names:
+            names.append(p)
+    return " / ".join(names)
+
+
+def _subnet_groups(np_) -> list[dict]:
+    """Subnet -> bağlı station modülleri (S7Netze arayüzleri). Multiproject subnet adı (mp_subnet) olanlar projeler arasında
+    birleşir; olmayanlar proje başına ayrı. [{name, sub (multiproject adı), kind, members: [(station, modül)]}]"""
+    groups: dict = {}
+    for i in getattr(np_, "interfaces", None) or []:
+        if i.subnet_id is None or not i.subnet:
+            continue
+        key = ("mp", i.mp_subnet.casefold()) if i.mp_subnet else ("p", str(i.project), i.subnet_id)
+        g = groups.setdefault(key, {"name": i.subnet, "mp": i.mp_subnet, "kind": _KIND_CLASS.get(i.kind, "other"),
+                                    "members": [], "names": set()})
+        g["names"].add(i.subnet)
+        lab = f"{i.module} {i.interface}" if i.interface else i.module
+        if (i.station, lab) not in g["members"]:
+            g["members"].append((i.station, lab))
+    out = []
+    for g in groups.values():
+        names = sorted(g.pop("names"))
+        title = g["mp"] or names[0]
+        g["title"] = title
+        g["alias"] = ", ".join(n for n in names if n != title)
+        out.append(g)
+    out.sort(key=lambda g: ({"eth": 0, "pb": 1}.get(g["kind"], 2), g["title"].casefold()))
+    return out
 
 
 def _cpu_map(inv) -> dict:
@@ -170,10 +218,15 @@ def build_model(inv) -> dict | None:
     for k in pcs:
         add(pcs[k][0])
     rows_src = []
-    for c in conns:
+    for c in netpro_view.unique(conns):
         a = add(getattr(c, "station", ""), "as")
-        b = add(getattr(c, "partner_station", ""))
+        b = add(netpro_view.partner_station_of(c))
         rows_src.append((c, a, b))
+
+    # station kutusundaki arayüz özeti (yalnız S7Netze'den doğrulanmış arayüz / subnet bağı varsa)
+    for v in nodes.values():
+        v["ifs"] = netpro_view.interface_summary(np_, v["name"]) if np_ is not None else ""
+    box_h = BOX_H_IF if any(v["ifs"] for v in nodes.values()) else BOX_H
 
     # yerleşim
     bands = [("as", "AS station'lar"), ("os", "OS PC / PC station'lar"), ("other", "Diğer partnerler")]
@@ -189,29 +242,22 @@ def build_model(inv) -> dict | None:
         for i, k in enumerate(keys):
             r, col = divmod(i, MAX_COLS)
             order[k] = len(order)
-            nodes[k].update(x=MARGIN + col * (BOX_W + GAP_X), y=y + r * (BOX_H + GAP_Y), idx=order[k])
-        y += ((len(keys) - 1) // MAX_COLS + 1) * (BOX_H + GAP_Y) + 6
+            nodes[k].update(x=MARGIN + col * (BOX_W + GAP_X), y=y + r * (box_h + GAP_Y), idx=order[k])
+        y += ((len(keys) - 1) // MAX_COLS + 1) * (box_h + GAP_Y) + 6
     height = y + MARGIN
     ordered = sorted(nodes.values(), key=lambda v: v["idx"])
 
-    seen: set = set()
     table, links = [], []
     names = {str(n).casefold() for n in (getattr(np_, "project_names", None) or [])}
     opt_cols = [(names_, head) for names_, head in _OPT_FIELDS
                 if any(_opt(c, names_) is not None for c, _a, _b in rows_src)]
     for c, a, b in rows_src:
-        key = (getattr(c, "project", ""), str(getattr(c, "station", "")).lower(), str(getattr(c, "name", "")).lower(),
-               str(getattr(c, "partner_station", "")).lower(), str(getattr(c, "partner_project", "")).lower(),
-               getattr(c, "local_id", None))
-        if key in seen:
-            continue
-        seen.add(key)
         sub = ""
         for names_, head in opt_cols:
             if head == "Subnet":
                 sub = _opt_text(_opt(c, names_))
         cells = [netpro_view._hex(getattr(c, "local_id", None)), netpro_view._hex(getattr(c, "partner_id", None)),
-                 netpro_view._partner(c), getattr(c, "name", "") or "-", getattr(c, "station", "") or "-",
+                 netpro_view.partner_netpro(c), getattr(c, "name", "") or "-", getattr(c, "station", "") or "-",
                  netpro_view._in_backup(c, names)]
         cells += [_opt_text(_opt(c, n)) for n, _h in opt_cols]
         ti = len(table)
@@ -219,8 +265,9 @@ def build_model(inv) -> dict | None:
         bi = nodes[b]["idx"] if b else -1
         table.append({"a": ai, "b": bi, "cells": cells})
         if ai >= 0 and bi >= 0 and ai != bi:
-            links.append([ai, bi, _subnet_kind(sub), sub, ti])
-    return {"nodes": ordered, "bands": pos, "height": height, "table": table, "links": links, "opt": [h for _n, h in opt_cols]}
+            links.append([ai, bi, _link_kind(c, sub), _link_label(sub), ti])
+    return {"nodes": ordered, "bands": pos, "height": height, "table": table, "links": links,
+            "opt": [h for _n, h in opt_cols], "box_h": box_h, "subnets": _subnet_groups(np_)}
 
 
 _CSS = """
@@ -261,6 +308,11 @@ font:13px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--npd-fg);margin:12px 0
 .npd tr[hidden]{display:none}
 .npd-leg{display:flex;gap:14px;margin:4px 0;color:var(--npd-mut);font-size:12px}
 .npd-leg i{display:inline-block;width:22px;height:0;border-top:3px solid;vertical-align:middle;margin-right:4px}
+.npd-n .s.i{font-size:10.5px}
+.npd-subs{margin:8px 0;display:flex;flex-direction:column;gap:3px;font-size:12.5px}
+.npd-sub{display:flex;gap:8px;align-items:baseline}
+.npd-sub i{flex:0 0 28px;height:0;border-top:4px solid var(--npd-oth);transform:translateY(-3px)}
+.npd-sub.eth i{border-color:var(--npd-eth)}.npd-sub.pb i{border-color:var(--npd-pb);border-top-style:dashed}
 @media (max-width:640px){
 .npd-svgwrap{display:none}.npd-chips{display:flex}
 .npd thead{display:none}.npd table,.npd tbody,.npd tr,.npd td{display:block;width:100%}
@@ -331,7 +383,7 @@ def render(inv) -> str:
     out = [f"<style>{_CSS}</style>", '<div class="npd" id="npd-root">',
            '<div class="npd-bar"><span class="npd-info"></span>'
            '<button type="button" class="npd-all" hidden>Tümünü göster</button></div>']
-    kinds = {l[2] for l in m["links"] if l[2]}
+    kinds = {l[2] for l in m["links"] if l[2]} | {g["kind"] for g in m["subnets"]}
     if kinds:
         names = {"eth": ("Industrial Ethernet", "var(--npd-eth)"), "pb": ("PROFIBUS", "var(--npd-pb)"), "other": ("Diğer subnet", "var(--npd-oth)")}
         out.append('<div class="npd-leg">' + "".join(
@@ -341,15 +393,26 @@ def render(inv) -> str:
     for b in m["bands"]:
         out.append(f'<text class="npd-band" x="{MARGIN}" y="{b["y"] + 16}">{_e(b["title"])}</text>')
     out.append('<g class="npd-links"></g>')
+    bh = m["box_h"]
     for v in nodes:
-        sub = v["sub"]
+        sub, ifs = v["sub"], v.get("ifs", "")
+        tip = v["name"] + (" · " + sub if sub else "") + ("\n" + ifs.replace(" · ", "\n") if ifs else "")
         out.append(
             f'<g class="npd-n" data-n="{v["idx"]}" tabindex="0" role="button" aria-label="{_e(v["name"])}">'
-            f'<title>{_e(v["name"] + (" · " + sub if sub else ""))}</title>'
-            f'<rect x="{v["x"]}" y="{v["y"]}" width="{BOX_W}" height="{BOX_H}" rx="5"/>'
+            f'<title>{_e(tip)}</title>'
+            f'<rect x="{v["x"]}" y="{v["y"]}" width="{BOX_W}" height="{bh}" rx="5"/>'
             f'<text class="t" x="{v["x"] + 8}" y="{v["y"] + 19}">{_e(_clip(v["name"], 24))}</text>'
-            f'<text class="s" x="{v["x"] + 8}" y="{v["y"] + 35}">{_e(_clip(sub, 30))}</text></g>')
+            f'<text class="s" x="{v["x"] + 8}" y="{v["y"] + 35}">{_e(_clip(sub, 30))}</text>'
+            + (f'<text class="s i" x="{v["x"] + 8}" y="{v["y"] + 51}">{_e(_clip(ifs, 32))}</text>' if ifs else "")
+            + "</g>")
     out.append("</svg></div>")
+    if m["subnets"]:
+        out.append('<div class="npd-subs"><b>Subnet bağları</b>')
+        for g in m["subnets"]:
+            alias = f' ({_e(g["alias"])})' if g["alias"] else ""
+            mem = ", ".join(f"{_e(s)}: {_e(l)}" for s, l in g["members"])
+            out.append(f'<div class="npd-sub {g["kind"]}"><i></i><span><b>{_e(g["title"])}</b>{alias} — {mem}</span></div>')
+        out.append("</div>")
     out.append('<div class="npd-chips">' + "".join(
         f'<button type="button" data-n="{v["idx"]}">{_e(_clip(v["name"], 30))}</button>' for v in nodes) + "</div>")
     heads = ["Local ID", "Partner ID", "Partner", "Bağlantı adı", "Station", "Partner backup'ta"] + m["opt"]
@@ -359,7 +422,7 @@ def render(inv) -> str:
             f'<td data-h="{_e(h)}">{_e(c)}</td>' for h, c in zip(heads, r["cells"])) + "</tr>")
     out.append("</tbody></table>")
     out.append(f'<p class="npd-bar">{_e(netpro_view.SOURCE_NOTE)}</p>')
-    data = {"nodes": [{"name": v["name"], "x": v["x"], "y": v["y"]} for v in nodes], "w": BOX_W, "h": BOX_H, "links": m["links"]}
+    data = {"nodes": [{"name": v["name"], "x": v["x"], "y": v["y"]} for v in nodes], "w": BOX_W, "h": bh, "links": m["links"]}
     out.append(f'<script type="application/json" id="npd-data">{_json(data)}</script>')
     out.append(f"<script>{_JS}</script></div>")
     return "\n".join(out)

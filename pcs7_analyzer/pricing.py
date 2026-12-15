@@ -615,6 +615,51 @@ def _po_rows(an, st: dict, ist, mode: str, confirm: list, inotes: list, lic_fids
     return out
 
 
+ARCHIVE_PACK = 1500           # katalog: 'PCS 7 OS Archive 1 500 tag' (s. 5/9; anahtar archive_1500); en küçük paket
+ARCHIVE_SOURCE = "Katalog ST PCS 7 (2024), s. 5/9 (OS Archive tag paketleri); [7] Licenses V10.0, 5.5 (archive tag OS başına, ≤ 80.000)"
+
+
+def _archive_rows(an, st: dict, ist, mode: str, confirm: list, inotes: list, lic_fids: list[str]) -> list[Product]:
+    """OS Archive tag paketi (kullanıcı kararı 2026-12-15). Backup'tan okunan archive tag (OS projesi başına Info.LicCount
+    ArchiveTags + ArchiveLongTimeTags) varsa:
+    - Yeni lisans yazılırken (tam mod / hedefte yeni OS kurulumu): kurulum başına ceil(tag / 1500) × 'OS Archive 1 500 tag' paketi
+      (rezerv yok; kurulum sayısı PO ile aynı). Gözlem: tek gerçek çift (backup 2596 tag, 4 kurulum -> 8 × 1500) bu formülle birebir.
+    - Upgrade modunda ürün satırı yok: katalogda Archive için upgrade paketi yok, MLFB'de sürüm yok ('00', PO gibi sürümsüz
+      runtime lisans; ÇIKARIM) -> mevcut lisanslar geçerli kalır; yalnız Dayanak bilgi + teyit (mevcut paket adedi bilinmiyor).
+    Paket boyutu 1500'lük (5 000 / 10 000 / 30 000 paketleriyle birleştirmeyi ekip seçer)."""
+    arc = licenses.po_from_backup(an).get("archive_tags")
+    vals = [int(v) for v in ((arc or {}).get("values") or []) if v]
+    if not vals:
+        return []
+    per = max(vals)
+    tam = mode == "tam"
+    from .isterler import existing_counts
+    c = existing_counts(an)
+    tgt = ist.target_counts() if ist is not None else {}
+    if tam:
+        n_inst = sum((tgt.get(k, c.get(k)) or 0) for k in ("os_server", "os_single"))
+    else:
+        n_inst = sum(max((tgt[k] - (c.get(k) or 0)), 0) for k in ("os_server", "os_single") if k in tgt and c.get(k) is not None)
+    packs = -(-per // ARCHIVE_PACK)
+    row = item("archive_1500", _want(st))
+    out: list[Product] = []
+    base = f"OS başına {per} tag (backup, Info.LicCount; OS projesi başına en büyük) → {packs} × {ARCHIVE_PACK}"
+    if n_inst and row:
+        why = f"{base}; {n_inst} {'OS kurulumu (server + standby + single)' if tam else 'yeni OS kurulumu (hedef)'}"
+        out.append(Product(row["mlfb"].strip(), packs * n_inst, row["urun"], f"{why}; MLFB: {_item_source(row)}", lic_fids,
+                           "Lisans (tam)", "tam lisans"))
+        inotes.append(("Archive tag paketi", f"{why} = {packs * n_inst} paket. Rezerv yok; hedefte tag artışı varsa paket adedi ve boyutu "
+                                              f"(1 500 / 5 000 / 10 000 / 30 000) ekip seçer. Kaynak: {ARCHIVE_SOURCE}"))
+        confirm.append(("Archive tag paketi", f"Archive tag paketi backup'taki OS başına {per} tag'e göre yazıldı ({packs * n_inst} × {ARCHIVE_PACK} tag); "
+                                              "hedef tag sayısı ve mevcut archive lisans adedi (PCS 7 License Information) teyit edilmeli."))
+    else:
+        inotes.append(("Archive tag paketi", f"{base}; ürün satırı yazılmadı: upgrade modunda mevcut archive lisansı geçerli kalır (katalogda "
+                                             f"Archive upgrade paketi yok, MLFB sürümsüz; çıkarım). Kaynak: {ARCHIVE_SOURCE}"))
+        confirm.append(("Archive tag paketi", f"Archive tag paketi: OS başına {per} tag için paket seçilecek / mevcut archive lisans adedi "
+                                              "bilinmiyor (PCS 7 License Information'dan teyit et); upgrade paketi yazılmadı."))
+    return out
+
+
 def _target_full_rows(an, ist, st, confirm: list, inotes: list, lic_fids: list[str]) -> list[Product]:
     """Upgrade modunda hedef konfigürasyon farkı: hedef adet mevcuttan fazlaysa fark kadar tam lisans (yeni eklenen istasyon).
     Mevcut (backup) → hedef (ister) ayrımı Dayanak'a yazılır; kaldırılan istasyon için paket yazılmaz (upgrade satırında azaltıldı)."""
@@ -761,6 +806,7 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
             confirm.append((f"MLFB: {r[1]}", "Katalog verisinde bu paket için MLFB yok; elle seç."))
     out.extend(_target_full_rows(an, ist, st, confirm, inotes, lic_fids) if mode == "upgrade" else [])
     out.extend(_po_rows(an, st, ist, mode, confirm, inotes, lic_fids))
+    out.extend(_archive_rows(an, st, ist, mode, confirm, inotes, lic_fids))
     facts = _facts(an, bool(out), ist)
     opts = [("OpenPCS 7", "has_opc", ("OS_OPC", "OPC_3RD_PARTY"), "OS projesinde OPC konfigürasyonu var"),
             ("SFC Visualization", "has_sfc_visu", ("SFC_VISU",), "OS projesinde SFC görselleştirme verisi var")]

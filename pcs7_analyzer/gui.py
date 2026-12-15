@@ -265,6 +265,10 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
     dig_btn.pack(side="left")
     issue_btn = ttk.Button(obtn, text="Sorun bildir…")
     issue_btn.pack(side="left", padx=6)
+    deep_var = tk.BooleanVar(value=False)
+    deep_flag = {"v": False}
+    ttk.Checkbutton(other, text="Derin paket (chart içeriği, CPU verisi; büyük: birkaç GB, uzun sürer)",
+                    variable=deep_var).pack(anchor="w", pady=(4, 0))
     adv_var = tk.BooleanVar(value=False)
     ttk.Checkbutton(obtn, text="Gelişmiş", variable=adv_var).pack(side="left", padx=(6, 0))
     info = ttk.Frame(other)
@@ -421,7 +425,7 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
             exports = [Path(exp_var.get().strip())] if exp_var.get().strip() else []
             p = run(Path(src), out, log=log, author=author_var.get().strip(), department=dept_var.get().strip(),
                     customer=cust_var.get().strip() or None, inventory=job == "inventory", manual=manual_inputs(),
-                    exports=exports, collect=job == "collect",
+                    exports=exports, collect=job == "collect", deep=deep_flag["v"],
                     isterler=Path(ister["path"]) if ister["path"] else None,
                     compare_to=Path(prev_var.get().strip()) if prev_var.get().strip() else None)
             q.put(("done", p))
@@ -520,6 +524,7 @@ def main(mode: str = "analysis", fixed: bool = False) -> int:
         res_frame.grid_remove()
         settings.save({"author": author_var.get().strip(), "department": dept_var.get().strip(),
                        "out_root": out_root_var.get().strip()})
+        deep_flag["v"] = bool(deep_var.get())
         set_busy(True)
         stage_var.set("Başlıyor…")
         threading.Thread(target=worker, daemon=True, args=(job, src, b)).start()

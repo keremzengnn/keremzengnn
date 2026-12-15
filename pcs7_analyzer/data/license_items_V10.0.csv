@@ -55,8 +55,8 @@ PCS 7 OS Runtime License 1 000 PO,OS RT PO,runtime PO,,V10.0,goods,6ES7658-2XB00
 PCS 7 OS Runtime License 1 000 PO,OS RT PO,runtime PO,,V10.0,online,6ES7658-2XB00-0XH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po1000
 PCS 7 OS Runtime License 5 000 PO,OS RT PO,runtime PO,,V10.0,goods,6ES7658-2XC00-0XB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po5000
 PCS 7 OS Runtime License 5 000 PO,OS RT PO,runtime PO,,V10.0,online,6ES7658-2XC00-0XH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",rt_os_po5000
-PCS 7 OS Archive 1 500 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2EA00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
-PCS 7 OS Archive 1 500 tag,Archive,runtime PO,,V10.0,online,6ES7658-2EA00-2YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
+PCS 7 OS Archive 1 500 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2EA00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",archive_1500
+PCS 7 OS Archive 1 500 tag,Archive,runtime PO,,V10.0,online,6ES7658-2EA00-2YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",archive_1500
 PCS 7 OS Archive 5 000 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2EB00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
 PCS 7 OS Archive 5 000 tag,Archive,runtime PO,,V10.0,online,6ES7658-2EB00-2YH0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",
 PCS 7 OS Archive 10 000 tag,Archive,runtime PO,,V10.0,goods,6ES7658-2EC00-2YB0,5/9,"Katalog ST PCS 7 (2024), s. 5/9",

@@ -49,6 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--collect", action="store_true",
                    help="Paketle: sadece analiz için gereken dosyaları küçük bir zip'e topla (paylaşım için); "
                         "paket bu programla orijinal backup gibi analiz edilir")
+    p.add_argument("--deep", action="store_true",
+                   help="--collect ile: derin paket (chart içeriği DOTS deposu, CPU verisi, ES_GLOB; büyük, ek ≤ 1,5 GB)")
     p.add_argument("--no-inventory", action="store_true",
                    help="Analizle birlikte envanter (envanter.xlsx) üretme (büyük backup'ta süreyi kısaltır)")
     p.add_argument("--profile", choices=["teklif", "musteri", "muhendis"], default="teklif",
@@ -140,7 +142,8 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
         discover_only: bool = False, log=print, template: Path | None = None, author: str | None = None,
         department: str | None = None, customer: str | None = None, inventory: bool = False,
         manual=None, exports: list[Path] | None = None, with_inventory: bool = True, collect: bool = False,
-        profile: str = "teklif", compare_to: Path | None = None, isterler: Path | None = None) -> Path:
+        profile: str = "teklif", compare_to: Path | None = None, isterler: Path | None = None,
+        deep: bool = False) -> Path:
     """Analizi (veya envanteri) çalıştırır, çıktıları yazar ve ana HTML dosyasının yolunu döndürür.
     with_inventory: analizle birlikte envanter (envanter.xlsx, Mevcut durum sayfası) de üretilir; kaynak bir kez açılır."""
     from . import settings
@@ -160,7 +163,7 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
         from .collect import collect as do_collect
         name = re.sub(r"[^\w.-]+", "_", source.stem or "backup")
         z = out_dir / f"{name}_paket.zip"
-        do_collect(source, z, log)
+        do_collect(source, z, log, deep=deep)
         log("Paket müşteri verisi içerir (block / symbol adları, HW, script'ler): paylaşmadan önce veri kullanım "
             "kurallarını teyit edin.")
         _index(out_dir, source, "collect", log)
@@ -615,7 +618,7 @@ def _main(argv: list[str] | None = None) -> int:
         out = run(src, args.out_dir, TARGET, args.released, args.discover, log, args.template,
                   args.author, args.department, args.customer, args.inventory, manual, args.exports,
                   with_inventory=not args.no_inventory, collect=args.collect, profile=args.profile,
-                  compare_to=args.compare_to, isterler=args.isterler)
+                  compare_to=args.compare_to, isterler=args.isterler, deep=args.deep)
     except UsageError as e:
         parser.error(str(e))
     except Exception as e:  # noqa: BLE001

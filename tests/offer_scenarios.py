@@ -60,6 +60,7 @@ class Shape:
     others: int = 0                 # header'sız + tanınmayan author'lu FB çifti sayısı (custom FB sayısına GİRMEZ)
     as_po: int = 0                  # AS RT PO (MELDOM mesajlı instance; AS01 projesinde)
     os_po: int = 0                  # OS PO (Info.LicCount; her server / single OS projesinde)
+    archive: int = 0                # OS archive tag (Info.LicCount ArchiveTags; her server / single OS projesinde)
     sfc_os: bool = False            # SfcRtBase/ChartLst dolu (ilk server / single OS projesinde)
     sfc_fb300: int = 0              # AS01'de SFC instance (FB300) sayısı
 
@@ -91,6 +92,7 @@ SHAPES: tuple[Shape, ...] = (
     Shape("S12_buyuk_h_v82", "V8.2", n_as=5, servers=1, redundant=True, clients=14, sfc_fb300=66),
     Shape("S13_iki_es_single_v81", "V8.1", singles=3, es=2, as_po=380, os_po=60),
     Shape("S14_srv_tek_v91_tekcpu", "V9.1", h=False, servers=1),
+    Shape("S15_archive_single_v91", "V9.1", singles=2, as_po=541, os_po=541, archive=2596),
 )
 
 UPGRADE_ONLY = Variant("formsuz")
@@ -166,13 +168,14 @@ def _as(root: Path, mp: str, i: int, s: Shape) -> None:
         write_meldom(root / mp / f"AS{i:02d}" / "meldeom", records=recs_m)
 
 
-def _os(root: Path, rel: str, name: str, single: bool = False, po: int = 0, sfc: bool = False) -> None:
+def _os(root: Path, rel: str, name: str, single: bool = False, po: int = 0, sfc: bool = False, archive: int = 0) -> None:
     _file(root, f"{rel}/{name}.mcp", b"\x00WinCC\x00V08.00.00.00\x00")
     if sfc:                          # SFC görselleştirme verisi (yalnız server / single projesinde olur)
         _file(root, f"{rel}/SfcRtBase/ChartLst", b"V701.CH_A.1500000000.CH_A.0.0.chart.0\r\n")
     _file(root, f"{rel}/GraCS/Overview.pdl", b"pdl")
-    if po:                           # OS PO: WinCC Info.LicCount (OS projesi başına)
-        _file(root, f"{rel}/Info.LicCount", f"ProcessObjects: {po}\r\n".encode())
+    if po or archive:                # OS PO / archive tag: WinCC Info.LicCount (OS projesi başına)
+        txt = (f"ProcessObjects: {po}\r\n" if po else "") + (f"ArchiveTags: {archive}\r\n" if archive else "")
+        _file(root, f"{rel}/Info.LicCount", txt.encode())
     if single:
         _file(root, f"{rel}/winccom/SETTINGS.OM", b"[Properties]\r\nProjectType=1\r\n[SymbolicName]\r\nName=OS\r\n")
 
@@ -187,13 +190,14 @@ def build(root: Path, s: Shape) -> Path:
     _file(bk, f"{mp}/OS/OS.s7p", b"s7p")
     wp = f"{mp}/OS/wincproj"
     for k in range(1, s.servers + 1):
-        _os(bk, f"{wp}/OS_SRV{k}", f"OS_SRV{k}", po=s.os_po, sfc=s.sfc_os and k == 1)
+        _os(bk, f"{wp}/OS_SRV{k}", f"OS_SRV{k}", po=s.os_po, sfc=s.sfc_os and k == 1, archive=s.archive)
         if s.redundant:
             _os(bk, f"{wp}/OS_SRV{k}_StBy", f"OS_SRV{k}_StBy")
     for k in range(1, s.clients + 1):            # client başına bir OS projesi (rol addan: OSCnn)
         _os(bk, f"{wp}/OSC{k:02d}", f"OSC{k:02d}")
     for k in range(1, s.singles + 1):
-        _os(bk, f"{wp}/OS_SS{k}", f"OS_SS{k}", single=True, po=s.os_po, sfc=s.sfc_os and k == 1 and not s.servers)
+        _os(bk, f"{wp}/OS_SS{k}", f"OS_SS{k}", single=True, po=s.os_po, sfc=s.sfc_os and k == 1 and not s.servers,
+            archive=s.archive)
     pcs = [{"name": f"ES{k:02d}", "type": NP_OBJ_PCSTATION, "apps": [17895435]} for k in range(1, s.es + 1)]
     if s.ph:
         pcs.append({"name": "PH01", "type": NP_OBJ_PCSTATION, "apps": [17895449]})
@@ -298,7 +302,12 @@ def expected(s: Shape, v: Variant) -> dict[str, int | None]:
         k1000, k100 = _packs(s.os_po * 1.2 - 100)
         add(PO["os1000"], k1000 * n_inst)
         add(PO["os100"], k100 * n_inst)
+    if s.archive and n_inst:                   # Archive tag: kurulum başına ceil(tag / 1500) × 1500'lük paket (rezerv yok)
+        add(ARCHIVE_1500, -(-s.archive // 1500) * n_inst)
     return out
+
+
+ARCHIVE_1500 = "6ES7658-2EA00-2YH0"
 
 
 PO = {"as1000": "6ES7653-2BB00-0XH5", "as100": "6ES7653-2BA00-0XH5", "os1000": "6ES7658-2XB00-0XH0",

@@ -9,7 +9,12 @@ Dosya yapısı (gerçek projelerin şeması + sayımlarıyla gözlendi; anlamı 
 - <proje>/hOmSave7/<dir>/HRELATI1.DBF : RELID 52: S = bağlantı tablosunun sahibi (CPU / PC station bileşeni),
   T = (TOBJTYP 1331969, TOBJID = n). Sahipten HRELATI/UNITID zinciriyle station'a çıkılır (hwtree ile aynı kural).
 
-Çıkarım yok: ART / TYPE kodlarının anlamı belgelenmemiştir; sayısal kod ve dağılım ham tutulur, etiket verilmez.
+- <proje>/S7Netze/S7NONFGX.tab/.lnk : subnet adları + station arayüzü / bağlantı -> subnet bağları (`_read_topology`).
+
+NetPro ekranıyla doğrulanan alanlar (data/hw_codes.json "netpro", docs/netpro_fields.md): Tür (HOMOVERB.TYPE, iki kod),
+Aktif (HOMOVERB.AUFBAU), Partner ID (HOMTABV5.REMCONNID), Partner (REMPRJNAME / HOMTABV4.UN_MODNAME / REMPRJGUID), Subnet
+(S7Netze lnk rol 109 -> node -> subnet adı). Kod / alan confirmed=false ise alan boş kalır (yalnız prob).
+Çıkarım yok: ART kodunun ve doğrulanmamış TYPE kodlarının anlamı belgelenmemiştir; sayısal kod ve dağılım ham tutulur.
 `local_project_same` (sıra önemli; GUID / REMPRJGUID KULLANILMAZ: gerçek projede hep dolu, 'farklı' sonucu veriyordu):
 1) partner station adı aynı projenin hOmSave7 station adları arasında = aynı proje; 2) REMPRJNAME boş veya .s7p adına eşit =
 aynı proje; 3) projenin station listesi okunmuş ve partner station adı listede yok = farklı proje; 4) diğer = None (belirsiz).
@@ -51,11 +56,19 @@ class Connection:
     one_sided: int | None = None    # HOMOVERB.EINSEITIG (ham)
     station_type_code: int | None = None
     local_id: int | None = None     # HOMOVERB.LOCALID (STEP 7 'Local ID', W#16#xxxx); alan yoksa None
-    partner_id: int | None = None   # partner ID alanı (PARTID / REMID ... adlı sayısal alan); alan yoksa None
+    partner_id: int | None = None   # HOMTABV5.REMCONNID (> 0; doğrulandı) ya da PARTNER_ID_FIELDS; yoksa None
+    # --- NetPro ekranıyla doğrulanan alanlar (data/hw_codes.json "netpro"; doğrulanmayan kod boş kalır) ---
+    conn_type_name: str = ""        # HOMOVERB.TYPE -> 'S7 connection fault-tolerant' / 'S7 connection'; bilinmeyen kod ''
+    active: bool | None = None      # HOMOVERB.AUFBAU 1/0 = 'Active connection' Evet / Hayır; başka değer None
+    subnet: str = ""                # yerel arayüz(ler)in subnet'i: 'Ad [IE]' (fault-tolerant: 'Ad [IE] / Ad [IE]'); çözülemezse ''
+    subnet_kind: str = ""           # 'eth' | 'pb' | 'mpi' | '' (birden çok tür / çözülemedi)
+    partner_object: str = ""        # HOMTABV5.REMPRJGUID: partner uygulama / CPU adı (H çifti 'A/B'); GUID biçimliyse ''
+    partner_station_name: str = ""  # HOMTABV4.UN_MODNAME (NetPro Partner sütununun station kısmı; partner_object doluysa)
 
 
 # Partner ID için aranan alan adları (HOMOVERB / HOMTABV4 / HOMTABV5); standart şemada yoksa partner_id None kalır, değer üretilmez.
 PARTNER_ID_FIELDS = ("PARTNERID", "PARTID", "PARTNER_ID", "REMOTEID", "REMLOCALID", "REMLOCID", "REMID", "REMPARTID", "PID")
+PARTNER_ID_FIELD = "REMCONNID"      # HOMTABV5; karşı projedeki bağlantının LOCALID'si (gerçek projede iki yönde simetrik)
 
 
 def _first_int(rows: tuple, names: tuple) -> int | None:
@@ -79,6 +92,37 @@ class PcStation:
     # 'WinCC Appl.' altında OS nesnesi: True = var (server / single), False = yok (ES), None = projede bu bilgi okunamadı
     # (hiçbir 'WinCC Appl.' için OS ilişkisi yok -> tahmin yok, ad kuralı)
     os_obj: bool | None = None
+    interfaces: list = field(default_factory=list)   # [StationIface] bu PC station'ın subnet arayüzleri (CP 1613 …)
+
+
+@dataclass
+class SubnetInfo:
+    """S7Netze subnet nesnesi (adlar dosyanın kendi attribute metinlerinden; IP / MAC okunmaz)."""
+    project: str
+    subnet_id: int
+    kind: str                        # 'ETH' | 'PB' | 'MPI' | '' (tip metni tanınmadı)
+    type_name: str                   # attribute 0x1002: 'Industrial Ethernet' / 'PROFIBUS' / 'MPI'
+    name: str                        # attribute 0x1001: NetPro'daki subnet adı
+    mp_name: str = ""                # attribute 0xA010: multiproject geneli (birleştirilmiş) subnet adı; yoksa ''
+    source: str = ""
+
+
+@dataclass
+class StationIface:
+    """Station modülünün subnet arayüzü (S7Netze node: rol 65 HW arayüzü, rol 9 subnet, rol 11 station)."""
+    project: str
+    station: str
+    module: str                      # modül adı (CPU / CP / PC CP)
+    interface: str                   # modülün arayüz alt nesnesi ('DP', 'MPI/DP', 'PN-IO-X5'); modülün kendisi ise ''
+    kind: str                        # node türü 'ETH' | 'PB' | 'MPI'
+    subnet_id: int | None            # bağlı değilse None
+    subnet: str = ""                 # subnet adı ('' = bağlı değil / ad çözülemedi)
+    mp_subnet: str = ""              # multiproject subnet adı (varsa)
+    source: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{self.module} · {self.interface}" if self.interface and self.interface != self.module else self.module
 
 
 @dataclass
@@ -91,6 +135,14 @@ class NetPro:
     type_dist: dict = field(default_factory=dict)
     consistent: bool = True                                  # tüm tablolarda ANZVERB == kayıt sayısı
     notes: list = field(default_factory=list)
+    subnets: list = field(default_factory=list)             # [SubnetInfo] (tüm projeler)
+    interfaces: list = field(default_factory=list)          # [StationIface] AS + PC station arayüzleri (DP slave / PN device hariç)
+    stats: dict = field(default_factory=dict)               # prob sayaçları (ad yok)
+
+    def station_interfaces(self, name: str) -> list:
+        """Station adına (büyük/küçük harf duyarsız) göre arayüzler."""
+        k = str(name or "").casefold()
+        return [i for i in self.interfaces if i.station.casefold() == k]
 
 
 def _unk(unknown, path: str, reason: str, where: str = "", raw="") -> None:
@@ -155,6 +207,135 @@ def _pc_code() -> int:
     return _PC_STATION_FALLBACK
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# NetPro alan / kod tabloları: data/hw_codes.json "netpro". Yalnız confirmed=true olanlar kullanıcı alanlarına yazılır.
+# ---------------------------------------------------------------------------------------------------------------
+@dataclass
+class Codes:
+    conn_types: dict                 # {TYPE kodu: ad} (confirmed)
+    conn_types_all: dict             # {TYPE kodu: ad} (doğrulanmamışlar dahil; yalnız prob)
+    fields: set                      # confirmed alan anahtarları: active, partner_id, partner_object, conn_subnet ...
+    abbr: dict                       # {tip adı casefold: kısaltma} (confirmed)
+
+
+def load_codes() -> Codes:
+    d = hwtree._load_codes().get("netpro") or {}
+    ct = d.get("connection_types") or []
+    conf = {int(e["code"]): str(e["name"]) for e in ct if e.get("confirmed") and str(e.get("code", "")).isdigit()}
+    allc = {int(e["code"]): str(e["name"]) for e in ct if str(e.get("code", "")).isdigit()}
+    flds = {k for k, v in (d.get("fields") or {}).items() if isinstance(v, dict) and v.get("confirmed") is True}
+    abbr = {str(e.get("type_name", "")).casefold(): str(e.get("abbr", "")) for e in d.get("subnet_abbr") or []
+            if e.get("confirmed") is True and e.get("abbr")}
+    return Codes(conf, allc, flds, abbr)
+
+
+_GUIDISH = re.compile(r"^\{?[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12}\}?$")
+
+
+def _text_field(v) -> str:
+    """Basılabilir metin (kontrol karakteri / GUID biçimi -> '')."""
+    s = _s(v)
+    if not s or _GUIDISH.match(s) or any(ord(ch) < 32 for ch in s):
+        return ""
+    return s
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# S7Netze (S7NONFGX.tab / .lnk): subnet adları + node bağları. Biçim (gerçek STEP 7 V5.5 projeleri, NetPro ekranıyla eşleşti):
+# - nesne başlığı: <alt tip> <0x51 subnet | 0x52 node> 14 00 <id u32> 00*8 01 20 11 00 ...; node: ... <u32><u32> 00 <linkref u32>
+#   subnet alt tipi 1 MPI / 2 PROFIBUS / 3 Industrial Ethernet (tip metni ayrıca attribute 0x1002'de); node 1 MPI / 2 DP / 3 ETH.
+# - attribute: <id u32><id u32> 00 01 00 01 00 <0|1> 00*5 ve uzunluk önekli 3 metin; 0x1001 ad, 0x1002 tip adı,
+#   0xA010 multiproject subnet adı. Nesnenin attribute'ları bir sonraki nesne başlığına kadar.
+# - lnk sayfası (parsers.netze._page): rol 9 subnet, rol 11 station, rol 65 HW arayüzü, rol 109 bağlantı
+#   (unit 1331969 = bağlantı tablosu no, objtyp = HOMOVERB.TYPE, objid = HOMOVERB.ID).
+# ---------------------------------------------------------------------------------------------------------------
+_OBJHDR = re.compile(rb"([\x01-\x0f])([\x51\x52])\x14\x00(.{4})\x00{8}\x01\x20\x11\x00", re.S)
+_NODEHDR = re.compile(rb"([\x01-\x03])\x52\x14\x00(.{4})\x00{8}\x01\x20\x11\x00(.{4})(.{4})\x00(.{4})", re.S)
+_ATTR = re.compile(rb"(.{4})\1\x00\x01\x00\x01\x00[\x00\x01]\x00{5}", re.S)
+A_NAME, A_TYPE, A_MPNAME = 0x1001, 0x1002, 0xA010
+ROLE_SUBNET, ROLE_STATION, ROLE_HW_IF, ROLE_CONN = 9, 11, 65, 109
+NODE_KIND = {1: "MPI", 2: "PB", 3: "ETH"}
+_SUB_CODE_KIND = {2: "PB", 3: "ETH"}           # parsers.netze ile aynı (1331458 / 1331459); 1 = MPI yalnız tip metniyle
+_TYPE_KIND = {"industrial ethernet": "ETH", "profibus": "PB", "mpi": "MPI"}
+_MAX_NETZE = 64_000_000
+
+
+def _u32(b: bytes) -> int:
+    return int.from_bytes(b, "little")
+
+
+def _attr_strings(blob: bytes) -> dict[int, str]:
+    """Nesne bloğundaki 0x1001 / 0x1002 / 0xA010 attribute'larının ilk metni (basılabilir değilse alınmaz)."""
+    out: dict[int, str] = {}
+    for m in _ATTR.finditer(blob):
+        aid = _u32(m.group(1))
+        if aid not in (A_NAME, A_TYPE, A_MPNAME) or aid in out:
+            continue
+        p = m.end()
+        if p >= len(blob):
+            continue
+        n = blob[p]
+        raw = blob[p + 1:p + 1 + n]
+        if len(raw) != n or any(b < 32 or b == 127 for b in raw):
+            continue
+        out[aid] = raw.decode("latin1").strip()
+    return out
+
+
+@dataclass
+class _Topo:
+    subnets: dict                     # subnet id -> SubnetInfo
+    nodes: list                       # [(kind, node_id, links | None)]
+    source: str = ""
+
+
+def _read_topology(src, prefix: str, index: dict, unknown) -> _Topo | None:
+    base = f"{prefix}/" if prefix else ""
+    trel, lrel = index.get(f"{base}s7netze/s7nonfgx.tab".lower()), index.get(f"{base}s7netze/s7nonfgx.lnk".lower())
+    if not trel or not lrel:
+        return None
+    try:
+        tp, lp = src.materialize(trel), src.materialize(lrel)
+        if tp.stat().st_size > _MAX_NETZE or lp.stat().st_size > _MAX_NETZE:
+            _unk(unknown, trel, "S7Netze dosyası çok büyük, subnet bilgisi okunmadı")
+            return None
+        tab, lnk = tp.read_bytes(), lp.read_bytes()
+    except Exception as e:                     # okunamazsa subnet alanları boş kalır
+        _unk(unknown, trel, f"S7Netze okunamadı: {type(e).__name__}", "", str(e)[:60])
+        return None
+    from . import netze
+    heads = [(m.start(), m.group(1)[0], m.group(2)[0], _u32(m.group(3))) for m in _OBJHDR.finditer(tab)]
+    subs: dict[int, SubnetInfo] = {}
+    for i, (off, sub, cls, oid) in enumerate(heads):
+        if cls != 0x51 or oid in subs:
+            continue
+        end = heads[i + 1][0] if i + 1 < len(heads) else len(tab)
+        a = _attr_strings(tab[off:end])
+        tname = a.get(A_TYPE, "")
+        kind = _TYPE_KIND.get(tname.casefold(), "")
+        code_kind = _SUB_CODE_KIND.get(sub)
+        if kind and code_kind and kind != code_kind:            # tip metni ile başlık kodu çelişiyor: tür yazılmaz
+            _unk(unknown, trel, "subnet tip metni ile tip kodu çelişiyor", f"subnet {oid}", f"0x{0x145100 | sub:06X}")
+            kind = ""
+        if not a.get(A_NAME):
+            _unk(unknown, trel, "subnet adı okunamadı", f"subnet {oid}", f"0x{0x145100 | sub:06X}")
+        subs[oid] = SubnetInfo(prefix, oid, kind, tname, a.get(A_NAME, ""), a.get(A_MPNAME, ""), f"{trel}: subnet {oid}")
+    nodes = []
+    for m in _NODEHDR.finditer(tab):
+        links, why = netze._page(lnk, _u32(m.group(5)))
+        if links is None:
+            _unk(unknown, lrel, why, f"node {_u32(m.group(2))}")
+        nodes.append((NODE_KIND[m.group(1)[0]], _u32(m.group(2)), links))
+    return _Topo(subs, nodes, trel)
+
+
+def _subnet_text(s: SubnetInfo | None, codes: Codes) -> str:
+    if s is None or not s.name:
+        return ""
+    ab = codes.abbr.get(s.type_name.casefold(), "")
+    return f"{s.name} [{ab}]" if ab else s.name
+
+
 class _Hw:
     """Bir projenin hOmSave7 nesneleri: sahip nesne -> station zinciri."""
 
@@ -196,6 +377,24 @@ class _Hw:
         if p is None:
             p = self.objs.get(self.rel_sub.get(k))
         return p
+
+    def via_subsystem(self, key) -> bool | None:
+        """Nesneden station'a çıkarken OBJLEVEL 4 (DP master system / PN IO system) geçiliyor mu (slave / IO device
+        arayüzü). Station'a ulaşılamazsa None."""
+        cur = self.objs.get(key)
+        seen = set()
+        while cur is not None:
+            k = (_int(cur.get("OBJTYP")), _int(cur.get("ID")))
+            if k in seen:
+                return None
+            seen.add(k)
+            lvl = _int(cur.get("OBJLEVEL"))
+            if lvl == hwtree.LVL_SUBSYS:
+                return True
+            if lvl == hwtree.LVL_STATION:
+                return False
+            cur = self._parent(cur)
+        return None
 
     def station_of(self, key) -> dict | None:
         """Nesneden zincirle OBJLEVEL 5 (station) nesnesine; çözülemezse None."""
@@ -240,21 +439,125 @@ def read_netpro(src, unknown=None, project_dirs: list[str] | None = None) -> Net
             hw.setdefault(pre, {})[m.group(2)] = rel
     out.project_names = sorted(set(stems.values()))
     pc_code = _pc_code()
+    codes = load_codes()
     art, typ = Counter(), Counter()
     for prefix in sorted(set(conn) | set(hw)):
         if project_dirs is not None and prefix not in project_dirs:
             continue
         try:
             _project(src, prefix, conn.get(prefix), hw.get(prefix), index, stems.get(prefix, ""), pc_code, out, art, typ,
-                     unknown)
+                     unknown, codes)
         except Exception as e:                           # proje bazında yalıtım
             _unk(unknown, prefix or "-", f"NetPro okunamadı: {type(e).__name__}", "", str(e)[:60])
     out.art_dist, out.type_dist = dict(art), dict(typ)
     return out
 
 
-def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, art: Counter, typ: Counter, unknown) -> None:
+def _interfaces(topo: _Topo, h: "_Hw | None", prefix: str, out: NetPro) -> None:
+    """Station modüllerinin subnet arayüzleri (rol 65 + rol 11 + rol 9). DP slave / IO device arayüzleri (OBJLEVEL 4
+    üzerinden station'a bağlanan) alınmaz. HW nesnesi hOmSave7'de yoksa alınmaz (ad uydurulmaz)."""
+    if h is None:
+        return
+    seen = set()
+    for kind, nid, links in topo.nodes:
+        if not links:
+            continue
+        hwif = next((e for e in links if e[4] == ROLE_HW_IF), None)
+        if hwif is None:
+            continue
+        okey = (hwif[2], hwif[3])
+        obj, unit = h.objs.get(okey), h.objs.get((hwif[0], hwif[1]))
+        if obj is None or h.via_subsystem(okey) is not False:
+            continue
+        st = next((h.objs.get((e[2], e[3])) for e in links if e[4] == ROLE_STATION and h.objs.get((e[2], e[3]))), None)
+        if st is None:
+            st = h.station_of(okey)
+        if st is None or not _s(st.get("NAME")):
+            continue
+        if _int(obj.get("OBJLEVEL")) == hwtree.LVL_SUB and unit is not None and _int(unit.get("OBJLEVEL")) == hwtree.LVL_MODULE:
+            module, iface = _s(unit.get("NAME")), _s(obj.get("NAME"))
+        else:
+            module, iface = _s(obj.get("NAME")), ""
+        if not module:
+            continue
+        sid = next((e[3] for e in links if e[4] == ROLE_SUBNET), None)
+        s = topo.subnets.get(sid) if sid is not None else None
+        key = (_s(st.get("NAME")).casefold(), module.casefold(), iface.casefold(), sid)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.interfaces.append(StationIface(prefix, _s(st.get("NAME")), module, iface, kind, sid, s.name if s else "",
+                                           s.mp_name if s else "", f"{topo.source}: node {nid}"))
+
+
+def _conn_subnets(topo: _Topo | None) -> dict:
+    """{(tablo no, HOMOVERB.TYPE, HOMOVERB.ID): [subnet id | None, ...]} yerel arayüz node'larından (rol 109), node sırasıyla."""
+    out: dict = {}
+    for _kind, _nid, links in (topo.nodes if topo else []):
+        if not links:
+            continue
+        sid = next((e[3] for e in links if e[4] == ROLE_SUBNET), None)
+        for e in links:
+            if e[4] == ROLE_CONN and e[0] == OBJ_CONN_TABLE:
+                out.setdefault((e[1], e[2], e[3]), []).append(sid)
+    return out
+
+
+def _netpro_fields(c: Connection, r: dict, r4: dict, r5: dict, table: int, rid, csub: dict, topo, codes: Codes,
+                   stats: dict, unknown, rel: str) -> None:
+    """NetPro ekranı alanları (Type / Active connection / Partner ID / Partner / Subnet); yalnız doğrulanan kod / alanlar."""
+    def bump(k):
+        stats[k] = stats.get(k, 0) + 1
+    if c.type_code in codes.conn_types:
+        c.conn_type_name = codes.conn_types[c.type_code]
+    elif c.type_code is not None:
+        bump("type_unconfirmed")
+    if "active" in codes.fields and "AUFBAU" in r:
+        a = _int(r.get("AUFBAU"))
+        c.active = {1: True, 0: False}.get(a)
+        if c.active is None:
+            bump("active_unknown_value")
+    if "partner_id" in codes.fields:
+        pid = _int(r5.get(PARTNER_ID_FIELD)) if r5 else None
+        if pid is not None and pid > 0:
+            c.partner_id = pid
+    if "partner_object" in codes.fields:
+        c.partner_object = _text_field(r5.get("REMPRJGUID")) if r5 else ""
+        if c.partner_object and "partner_station" in codes.fields:
+            c.partner_station_name = _text_field(r4.get("UN_MODNAME")) if r4 else ""
+    if topo is None or "conn_subnet" not in codes.fields:
+        return
+    sids = csub.get((table, c.type_code, rid))
+    if not sids:
+        bump("conn_subnet_unresolved")
+        return
+    subs = [topo.subnets.get(s) for s in sids if s is not None]
+    texts = [_subnet_text(s, codes) for s in subs]
+    if not subs or not all(texts):
+        bump("conn_subnet_unresolved")
+        _unk(unknown, rel, "bağlantının subnet adı çözülemedi", f"CO_{table}", rid)
+        return
+    c.subnet = " / ".join(texts)
+    kinds = {s.kind for s in subs}
+    c.subnet_kind = {"ETH": "eth", "PB": "pb", "MPI": "mpi"}.get(next(iter(kinds)), "") if len(kinds) == 1 else ""
+    bump("conn_subnet_resolved")
+
+
+def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, art: Counter, typ: Counter, unknown,
+             codes: Codes | None = None) -> None:
+    codes = codes or load_codes()
     h = _Hw(src, prefix, hwdirs, index, unknown) if hwdirs else None
+    topo = None
+    try:
+        topo = _read_topology(src, prefix, index, unknown)
+    except Exception as e:                               # subnet bilgisi okunamazsa bağlantılar yine okunur
+        _unk(unknown, prefix or "-", f"S7Netze çözülemedi: {type(e).__name__}", "", str(e)[:60])
+    if topo is not None:
+        out.subnets += sorted(topo.subnets.values(), key=lambda s: s.subnet_id)
+        if "station_interfaces" in codes.fields:
+            _interfaces(topo, h, prefix, out)
+    csub = _conn_subnets(topo) if "conn_subnet" in codes.fields else {}
+    st_stats = out.stats
     # PC station'lar (hOmSave7 OBJLEVEL 5, station OBJTYP = "PC station")
     pcs: dict[tuple[int, int], PcStation] = {}
     wincc_apps: list[tuple[PcStation, bool]] = []
@@ -276,6 +579,8 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
         if any(has for _, has in wincc_apps):               # ilişki bu projede okunabiliyor: OS'siz 'WinCC Appl.' = ES
             for pc, has in wincc_apps:
                 pc.os_obj = bool(has) or bool(pc.os_obj)
+    for pc in pcs.values():
+        pc.interfaces = [i for i in out.interfaces if i.project == prefix and i.station.casefold() == pc.name.casefold()]
     if conn is None:
         out.pc_stations += sorted(pcs.values(), key=lambda p: p.name)
         return
@@ -348,6 +653,7 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
                 partner_module=_s(r4.get("UN_MODNAME")), one_sided=_int(r.get("EINSEITIG")), station_type_code=st_type,
                 local_id=_first_int((r,), ("LOCALID", "LOKID", "LID")),
                 partner_id=_first_int((r, r5, r4), PARTNER_ID_FIELDS))
+            _netpro_fields(c, r, r4, r5, n, rid, csub, topo, codes, st_stats, unknown, files["homoverb"])
             if rid not in v4 and "homtabv4" in files or rid not in v5 and "homtabv5" in files:
                 _unk(unknown, files["homoverb"], "HOMOVERB ID'si HOMTABV4/V5'te yok (partner bilgisi eksik)", f"CO_{n}", rid)
             out.connections.append(c)
@@ -362,4 +668,5 @@ def _project(src, prefix, conn, hwdirs, index, proj_name, pc_code, out: NetPro, 
     out.pc_stations += sorted(pcs.values(), key=lambda p: p.name)
 
 
-__all__ = ["APP_KINDS", "Connection", "PcStation", "NetPro", "read_netpro", "REL_CONN_OWNER", "OBJ_CONN_TABLE"]
+__all__ = ["APP_KINDS", "Connection", "PcStation", "NetPro", "SubnetInfo", "StationIface", "Codes", "load_codes",
+           "read_netpro", "REL_CONN_OWNER", "OBJ_CONN_TABLE"]

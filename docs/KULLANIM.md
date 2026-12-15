@@ -14,6 +14,13 @@
 - **Karşılaştır:** iki backup'ı karşılaştırır (saha ↔ ES, eski ↔ yeni).
 - **Paketle:** analiz için gereken dosyaları küçük bir zip'e toplar. Paketler PH / chart adları ve tesis verisi içerir
   (`AMDBase.db`, `LOADREFS.LOG`); yalnız yetkili kanalla paylaşılır, repoya girmez.
+- **Derin paket:** chart içeriği (adlar, yorumlar, çalışma grupları, F-ilgili) ve CPU verisi için ek dosyaları da alır; büyük ve uzundur
+  (ek bütçe en çok 1,5 GB, dosya başına 256 MB; aşanlar manifest'te `not` sütununda yazılır). Adımlar:
+  1. Backup'ı seçin, **Diğer** bölümünde **Derin paket** kutusunu işaretleyin.
+  2. **Paketle (göndermek için)** düğmesine basın (komut satırı: `--collect --deep`). Bitince çıktı klasöründe `*_paket.zip` oluşur.
+  3. Zip'i yalnız yetkili kanalla gönderin (müşteri verisi içerir; analiz araştırma amaçlı, paket bu sürümde yalnız veri toplar).
+  - İsteğe bağlı ek bilgi (doğrulama / ground truth sağlar): SIMATIC Manager'da bir station için HW Config -> Station -> Export
+    (.cfg, parametreler dahil) ve CPU Özellikleri ekran görüntüleri (Cycle/Clock memory, OB'ler; Interfaces DP / PN-IO).
 - **Release kontrolü (geliştirici):** `python -m pcs7_analyzer release-check` sürüm (`__version__` = pyproject), CHANGELOG ilk başlığı ve demo analiz + QA (0 HATA) kontrolünü yapar; başarısızsa çıkış kodu 1. Backup + `--expected` verilirse `expected_local.json` regresyonu çalışır.
 
 ## 4. Teyit edilecek noktalar

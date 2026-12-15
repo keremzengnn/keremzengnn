@@ -53,5 +53,26 @@
     "OBJTYP": "Global/S7hMetaData.umf ObjType= -> MLFB, FW_VERSION (MLFB / FW nesne bazında DBF'te yok; CEXTTYPE sadece GSD için dolu)",
     "HATTRIB ATTRIID 4098": "24 karaktere kısaltılmış katalog anahtarı ('~' ile biter); aynı ObjType'ta birden çok MLFB varsa eleme için",
     "UNITID/UNITTYP": "güvenilmez: bazı projelerde mevcut nesneye işaret etmez; üst nesne HRELATI'den"
+  },
+  "netpro": {
+    "_comment": "NetPro bağlantı tablosu / subnet alanları (parsers/netpro.py). confirmed=true: gerçek projenin NetPro ekranı (Local ID | Partner ID | Partner | Type | Active connection | Subnet) satırlarıyla ve karşı projenin kaydıyla (simetri) eşleşti. confirmed=false olan kod / alan kullanıcı çıktısına girmez (yalnız yapi_tanisi prob'u). Ayrıntı: docs/netpro_fields.md",
+    "connection_types": [
+      {"code": 1332289, "name": "S7 connection fault-tolerant", "confirmed": true, "evidence": "HOMOVERB.TYPE; ekranda 'S7 connection fault-tolerant' olan satırların hepsi (OS PC'ler + H-AS) bu kod; karşı projelerdeki aynı bağlantılar da bu kod"},
+      {"code": 1332225, "name": "S7 connection", "confirmed": true, "evidence": "HOMOVERB.TYPE; ekranda 'S7 connection' olan H-AS <-> S7-300 CPU satırları bu kod; S7-300 projesindeki karşı kayıtlar da bu kod"}
+    ],
+    "fields": {
+      "active": {"field": "HOMOVERB.AUFBAU", "values": {"1": true, "0": false}, "confirmed": true, "evidence": "ekranda Active connection 'Yes' olan satırlar AUFBAU 1, 'No' olanlar 0; karşı projedeki kayıt her zaman ters değer (bir uç aktif)"},
+      "partner_id": {"field": "HOMTABV5.REMCONNID", "confirmed": true, "evidence": "karşı projedeki bağlantının LOCALID'sine eşit (AS<->AS, AS<->OS iki yönde simetrik); 0 = boş"},
+      "partner_object": {"field": "HOMTABV5.REMPRJGUID", "confirmed": true, "evidence": "alan adına rağmen GUID değil: ekrandaki Partner sütununun son kısmı (uygulama / CPU adı; H CPU çifti '/' ile)"},
+      "partner_station": {"field": "HOMTABV4.UN_MODNAME", "confirmed": true, "evidence": "ekrandaki Partner sütununun station kısmı; Partner = REMPRJNAME / UN_MODNAME / REMPRJGUID"},
+      "conn_subnet": {"field": "S7Netze/S7NONFGX.lnk rol 109", "confirmed": true, "evidence": "yerel arayüz node'unun lnk sayfası: (1331969, tablo no, HOMOVERB.TYPE, HOMOVERB.ID); node'un rol 9 subnet'i ekrandaki Subnet sütunuyla aynı (fault-tolerant: iki node, 'ad [IE] / ad [IE]')"},
+      "subnet_names": {"field": "S7Netze/S7NONFGX.tab subnet attribute 0x1001 (ad), 0x1002 (tip adı), 0xA010 (multiproject subnet adı)", "confirmed": true, "evidence": "ekrandaki Subnet sütunu adı = 0x1001 ilk metin; NetPro çiziminde multiproject geneli subnet adı = 0xA010; tip metni dosyanın kendisinden"},
+      "station_interfaces": {"field": "S7Netze/S7NONFGX.lnk rol 65 (HW arayüzü), rol 9 (subnet), rol 11 (station)", "confirmed": true, "evidence": "NetPro çizimindeki station modülleri (CPU DP, MPI/DP, PN-IO X5 / X8, CP 443-1, PC CP) ve bağlı oldukları subnet'ler ile eşleşti"}
+    },
+    "subnet_abbr": [
+      {"type_name": "Industrial Ethernet", "abbr": "IE", "confirmed": true, "evidence": "ekranda Subnet sütunu 'ad [IE]'"},
+      {"type_name": "PROFIBUS", "abbr": "PROFIBUS", "confirmed": false, "evidence": "PROFIBUS üzerinden bağlantı ekranda görülmedi"},
+      {"type_name": "MPI", "abbr": "MPI", "confirmed": false, "evidence": "MPI üzerinden bağlantı ekranda görülmedi"}
+    ]
   }
 }
