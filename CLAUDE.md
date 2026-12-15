@@ -416,6 +416,11 @@ ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadec
   harness'i kuralların kendi şartnamesiyle tutarlılığını ölçer; gerçek doğruluk ölçüsü yalnız gerçek çiftlerdir (`eslesme.csv` isteğe bağlı
   `isterler` sütunu). 'Yalnız upgrade' çifti gerilememeli (upgrade paketleri birebir, fazla 0).
 
+- `_SC` author / family kodlu block'lar (MOT_SC, VAL_SC, MEAS_SC …) = müşteri / integratör library'si, custom sayılır (kullanıcı teyitli, 2026-12-15).
+  Gerçek teklifteki 'C-LIBRARY UPGRADE' kalemi bu library'ye ait olabilir (hangi ürün olduğu bilinmiyor; ürün adı uydurulmaz).
+  Siemens author / library kodlarının tam resmi listesi elde yok: tanıma `subblk.classify_author` kalıpları + `data/known_integrators.json`;
+  dokümanlarda (APL / Basis Readme, katalog) ürün adları var, author kodu yok.
+
 ## Uçtan uca mock müşteri (2026-12-14)
 - `tests/mock_customer.py` (Spec / AsSpec / OsSpec -> gerçek STEP 7 V5 yapısı + GroundTruth, `check_outputs`), 18 senaryo
   (`docs/MOCK_SENARYOLAR.md`); `tests/test_e2e_mock_customer.py`: paket = orijinal (`fark`), QA 0 hata, ground truth; `tools/mock_musteri.py`.
