@@ -105,7 +105,8 @@ def needed(rel: str, size: int, wincc_dirs: tuple[str, ...] = ()) -> bool:
 
 
 def _discovery_needed(low: str, name: str, size: int) -> bool:
-    """Küçük KEŞİF dosyaları (PH / chart prob'u okur; analiz içeriklerini kullanmaz). AMDBase.db ve UNIT/DOTS*.DAT alınmaz."""
+    """Küçük KEŞİF dosyaları (PH / chart prob'u okur; analiz içeriklerini kullanmaz). AMObjs/AMDBase.db (≤ 64 MB) ve LOADREFS / LOADPROT.LOG (≤ 16 MB) hiyerarşi / chart
+    listesi çıkarımı için alınır; UNIT/DOTS*.DAT alınmaz."""
     p = f"/{low}"
     if "/s7extref/" in p and name.endswith(".xml"):
         return size <= 16 * 1024
@@ -113,10 +114,14 @@ def _discovery_needed(low: str, name: str, size: int) -> bool:
         return size <= 16 * 1024
     if name == "amdbase.dbn":
         return size <= 1024
+    if name == "amdbase.db" and "/amobjs/" in p:
+        return size <= 64 * 1024 * 1024               # Plant Hierarchy / nesne veritabanı: hiyerarşi ağacı çıkarımı için
     if name.endswith(".xdb") and "/xdbs/" in p:
         return size <= 8 * 1024
     if name.startswith("dots") and "/env/" in p and ("/es_glob/" in p or "/es_loc/" in p):
         return size <= 256 * 1024                     # UNIT altındaki büyük DOTS depoları bu kurala girmez
+    if "/es_loc/" in p and "/gen/" in p and name in ("loadrefs.log", "loadprot.log"):
+        return size <= 16 * 1024 * 1024               # chart referans listesi (chart adları / hiyerarşi yolu)
     if "/es_loc/" in p and "/gen/" in p and name.endswith((".log", ".out", ".ini", ".ret")):
         return size <= 1_000_000
     return False

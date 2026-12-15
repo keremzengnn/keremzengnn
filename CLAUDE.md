@@ -299,7 +299,7 @@ PN device number eşlemesi; CPU parametreleri (clock / OB85 / OB1 PIP) eşlenmed
 - Gerçek müşteri backup'ı geliştirmede OKUNMAZ; sadece sentetik fixture (`_dbfwriter.write_project_links` vb.).
 
 ## Paketle (`collect.py`, `--collect`)
-`needed(rel, size)` içeriği okunan dosyaları seçer (+ küçük keşif dosyaları, `_discovery_needed`: s7extref/*.xml, S7PPLOMX/layout, ES_GLOB|ES_LOC ENV/DOTS* ≤256 KB, AMDBase.dbn, XDBs/*.xdb, ES_LOC GEN logları; `AMDBase.db` ve UNIT/DOTS alınmaz; probe okur); diğerleri `_pcs7_manifest.csv` (rel, size, mtime .3f, included).
+`needed(rel, size)` içeriği okunan dosyaları seçer (+ küçük keşif dosyaları, `_discovery_needed`: s7extref/*.xml, S7PPLOMX/layout, ES_GLOB|ES_LOC ENV/DOTS* ≤256 KB, AMDBase.dbn, XDBs/*.xdb, ES_LOC GEN logları; `AMObjs/AMDBase.db` ≤ 64 MB ve `LOADREFS.LOG` / `LOADPROT.LOG` ≤ 16 MB Plant Hierarchy / chart listesi çıkarımı için alınır; UNIT/DOTS alınmaz; probe okur); diğerleri `_pcs7_manifest.csv` (rel, size, mtime .3f, included).
 Zip'te manifest varsa `open_source` -> `source.PackageSource` (entries manifest'ten) -> analiz/envanter orijinalle aynı
 (`tests/test_collect.py`). Analiz yeni bir dosyanın İÇERİĞİNİ okumaya başlarsa `needed`'e eklenmeli, yoksa pakette eksik kalır.
 
