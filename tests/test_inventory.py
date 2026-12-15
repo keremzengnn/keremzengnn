@@ -81,11 +81,11 @@ def test_diagnostics_field_type_and_length(tmp_path):
 
 def test_blocks_and_instances(inv_out):
     inv, _ = inv_out
-    rows = [r for r in inv.sheet("Blok detayı").rows if r[0] == "DEMO_MP/AS01"]
-    txt = " · ".join(r[5] for r in rows)
+    rows = inv.sheet("Blok detayı").rows
+    txt = " · ".join(r[2] for r in rows)
     assert "FB1827" not in txt                            # APL (Intlk16) tek tek listelenmez
-    assert "FB1990 SINAMICS_G120 (1 inst.)" in txt
-    assert next(r for r in rows if "FB1990" in r[5])[2] == "Custom"
+    assert "FB1990 SINAMICS_G120" in txt and "inst." not in txt
+    assert next(r for r in rows if "FB1990" in r[2])[0] == "BM"
 
 
 def test_symbols_full_list_from_backup(inv_out):

@@ -399,6 +399,7 @@ def _scan_by_project(inv: Inventory, stale: set) -> dict:
 # Standart library block'ları (APL, Basis, Industry Library, ELEMENTA, CFC'nin ürettiği FC/DB, SFC system, SIMATIC
 # system, isimden tanınan IEC standart block'ları) tek tek listelenmez: sayıları 'Block klasörleri' -> "Library'ler".
 _OTHER_SIEMENS_LIBS = {"CFC ELEMENTA", "CFC generated", "SFC system", "SIMATIC system / Standard Library"}
+_LIB_SHORT = {"Basis Library": "Basis", "Redundant IO library": "Redundant IO"}      # 'Library'ler' hücresinde kısa ad
 def _cat_order() -> dict:
     """'Bloklar' sıralaması (risk önce); kategori tanımı parsers.subblk.block_category'de."""
     S = subblk
@@ -587,16 +588,16 @@ def _confirm_author_versions(inv: Inventory, unv: set) -> None:
 
 
 def _chart_cell(bf) -> str:
-    """'CFC 882 runtime group · 4438 instance · SFC 66 (SFC type 0)'; ES_MAP kaydı yoksa ''."""
+    """'1866 runtime group · 3236 instance · SFC 2'; ES_MAP kaydı yoksa ''. ACTION / TRANS / CHAIN_DB / SFC type ayrıntısı
+    hücrede değil (uyarı notlarında: `subblk.chart_counters` 'notes')."""
     c = subblk.chart_counters(bf)
     if not c:
         return ""
     parts = []
     if c["runtime_groups"] or c["cfc_instances"]:
-        parts.append(f"CFC {c['runtime_groups']} runtime group · {c['cfc_instances']} instance")
+        parts.append(f"{c['runtime_groups']} runtime group · {c['cfc_instances']} instance")
     if c["sfc_charts"] or c["sfc_actions"] or c["chain_db"]:
-        parts.append(f"SFC {c['sfc_charts']} (ACTION {c['sfc_actions']} · TRANS {c['sfc_trans']} · CHAIN_DB {c['chain_db']}"
-                     f"; SFC type {c['sfc_types']})")
+        parts.append(f"SFC {c['sfc_charts']}")
     return " · ".join(parts)
 
 
@@ -616,41 +617,33 @@ def _modbus_detail(src: Source, info, proj: str, label: str, detail: list, cat: 
 
 
 def _library_cell(bf, unv: set | None = None) -> str:
-    """'APL V9.1 – 57 block tipi; Basis Library V8.1 – 4 block tipi; diğer Siemens: 12' (sıralı).
-    custom hariç; ES_MAP / ELEMENTA / SIMATIC system / SFC system hücrede yok, sadece sonda 'diğer Siemens: N'."""
-    parts, other = [], 0
+    """'Basis V7.1 · PCS 7 Library V7.1 · Redundant IO' (yalnız ad + sürüm; sayı yok). Karışık sürüm 'APL V8.1 / V9.1'.
+    custom hariç; ES_MAP / ELEMENTA / SIMATIC system / SFC system hücrede yok."""
+    parts = []
     for lib, cnt in sorted(library_summary(bf).items()):
-        if lib in ("custom", "custom/unknown"):
+        if lib in ("custom", "custom/unknown") or lib in _OTHER_SIEMENS_LIBS:
             continue
-        if lib in _OTHER_SIEMENS_LIBS:
-            other += sum(cnt.values())
-            continue
-        vers: Counter = Counter()
-        for a, n in cnt.items():
-            vers[_author_ver(a, unv)] += n
-        labels: Counter = Counter()                 # aynı etiket (ör. 'PCS 7 Library V7.1' + sürümsüz author) tek satır
-        for v, n in sorted(vers.items(), key=lambda kv: _ver_key(kv[0])):
-            labels[lib + " " + v if v and v not in lib else lib] += n
-        for label, n in labels.items():
-            parts.append(f"{label} – {n} block tipi")
-        if sum(1 for v in vers if re.match(r"V\d", v)) > 1:
-            parts.append(f"({lib}: karışık versiyon)")
-    if other:
-        parts.append(f"diğer Siemens: {other}")
-    return "; ".join(parts)
+        vers: set = set()
+        for a in cnt:
+            v = _author_ver(a, unv)
+            if v and v not in lib:
+                vers.add(v)
+        name = _LIB_SHORT.get(lib, lib)
+        parts.append(name + (" " + " / ".join(sorted(vers, key=_ver_key)) if vers else ""))
+    return " · ".join(parts)
 
 
 def _short_list(xs: list[str], k: int = 6) -> str:
     return ", ".join(xs[:k]) + (f" … (+{len(xs) - k})" if len(xs) > k else "")
 
 
-def _block_text(kind: str, nr, name: str, n) -> str:
-    """'FB1990 SINAMICS_G120 (1 inst.)' (instance sayısı yoksa / 0 ise eklenmez)."""
-    return f"{kind}{nr}" + (f" {name}" if name else "") + (f" ({n} inst.)" if isinstance(n, int) and n else "")
+def _block_text(kind: str, nr, name: str) -> str:
+    """'FB1990 SINAMICS_G120' (instance sayısı yok: 'Blok detayı' toplu liste)."""
+    return f"{kind}{nr}" + (f" {name}" if name else "")
 
 
 def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = None,
-                  detail: list | None = None) -> tuple[list[list], Counter, set]:
+                  detail: list | None = None, where: str = "") -> tuple[list[list], Counter, set]:
     """Bir block klasörünün 'Bloklar' satırları + kategori başına block sayısı + tanınmayan author'lar.
     F-System author başına tek satır (özet). nums verilirse {kategori: ["FB1990", ...]} doldurulur (özet sayfası)."""
     from .checks import STD_COMM_SFB
@@ -670,9 +663,9 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
             unk_authors.add(b.author.strip())        # şifreli olsun olmasın: tanınmayan her author kodu sorulur (rapor ile aynı küme)
         n = subblk.effective_instances(bf, ("FB", b.number)) if b.kind == "FB" and bf.memo_available else ""
         name = b.name or (f"{sym} (symbol)" if sym else "")
-        if detail is not None:        # 'Blok detayı': (proje, AS, kategori, author, dil, sıra, metin)
-            detail.append((proj, label, cat, b.author, "" if cat == subblk.CAT_FSYS else b.language,
-                           (b.kind, b.number), _block_text(b.kind, b.number, name, n)))
+        if detail is not None and cat in subblk.CUSTOM_LIKE:   # 'Blok detayı': (nerede, author, dil, sıra, metin); yalnız özel library
+            detail.append((where or label, b.author, b.language, (b.kind, b.number),
+                           _block_text(b.kind, b.number, b.name or sym)))
         if cat == subblk.CAT_FSYS:
             f_groups[b.author or "(header yok, symbol adından)"].append((b, n))
             continue
@@ -686,9 +679,6 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
     for (kind, nr), n in sorted(bf.instances_per_fb.items()):
         if kind == "SFB" and nr in STD_COMM_SFB and n:
             rows.append([proj, label, subblk.CAT_COMM, "SFB", nr, STD_COMM_SFB[nr], "SIMATIC (system)", "", n])
-            if detail is not None:
-                detail.append((proj, label, subblk.CAT_COMM, "SIMATIC (system)", "", ("SFB", nr),
-                               _block_text("SFB", nr, STD_COMM_SFB[nr], n)))
             cats[subblk.CAT_COMM] += 1
             if nums is not None:
                 nums.setdefault(subblk.CAT_COMM, []).append(f"SFB{nr}")
@@ -697,14 +687,20 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
 
 
 def _attention_cell(cats: Counter) -> str:
-    """'Custom 5 · şifreli-tanınmayan author 0 · tanınmayan author 2 · Modbus 1' (risk kategorileri hep, diğerleri sıfır değilse)."""
-    if not any(cats.values()):
-        return "-"
+    """'Custom 13 · V7.1 13' — yalnız sıfır olmayan kategoriler (risk kategorileri önce); hiç yoksa '-'."""
     S, lab = subblk, _cat_labels()
     risk = (S.CAT_CUSTOM, S.CAT_PROTECTED_NON_SIEMENS, S.CAT_UNKNOWN_AUTHOR)
     order = _cat_order()
-    keys = list(risk) + sorted((c for c in cats if c not in risk and cats[c]), key=lambda c: order.get(c, 99))
-    return " · ".join(f"{lab.get(c, c)} {cats.get(c, 0)}" for c in keys)
+    keys = [c for c in risk if cats.get(c)] + sorted((c for c in cats if c not in risk and cats[c]),
+                                                    key=lambda c: order.get(c, 99))
+    return " · ".join(f"{lab.get(c, c)} {cats[c]}" for c in keys) or "-"
+
+
+def _as_short(lk, verified: bool) -> str:
+    """'AS01 · CPU 417-4H-AL' (S7 program adı / rack-slot / station tipi yok); doğrulanmamışsa '-'."""
+    if lk is None or not verified:
+        return "-"
+    return f"{lk.label} · {lk.cpu_name}" if getattr(lk, "cpu_name", "") else lk.label
 
 
 SPECIAL_SUMMARY_NUMBERS = 15   # özet satırında listelenen block numarası sayısı
@@ -738,19 +734,30 @@ def _special_summary(cats: Counter, nums: dict) -> list[list]:
     return out
 
 
-SPECIAL_DETAIL_HEADERS = ["Proje", "Klasör / AS", "Kategori", "Author", "Dil", "Block'lar"]
+SPECIAL_DETAIL_HEADERS = ["Library (author)", "Dil", "Block'lar", "Nerede"]
+NO_HEADER_AUTHOR = "(header'sız)"
+_KIND_RANK = {"FB": 0, "FC": 1, "SFB": 2, "DB": 3, "OB": 4}
+
+
+def _where_sort(w: str) -> tuple:
+    return w.endswith("(library)"), w.lower()
 
 
 def _special_detail_rows(detail: list) -> list[list]:
-    """(Proje, AS, Kategori, Author, Dil) başına tek satır; block'lar tek hücrede 'FB1 ad (n inst.) · FB2 ...' (kesme yok)."""
-    order = _cat_order()
-    groups: dict[tuple, list] = {}
-    for proj, lab, cat, author, lang, key, text in detail:
-        groups.setdefault((proj, lab, cat, author or "", lang or ""), []).append((key, text))
+    """TOPLU 'Blok detayı': (author, dil) başına tek satır; Block'lar = o author'un TÜM AS / projelerindeki block'ların
+    birleşimi (her block bir kez, kesme yok), Nerede = block'ların bulunduğu AS / proje adları.
+    detail öğesi: (nerede, author, dil, (tür, no), 'FB1990 ad')."""
+    groups: dict[tuple, dict] = {}
+    for where, author, lang, key, text in detail:
+        g = groups.setdefault(((author or "").strip(), (lang or "").strip()), {"blocks": {}, "where": set()})
+        g["blocks"][(key, text)] = key
+        g["where"].add(where)
     res = []
-    for g, items in sorted(groups.items(), key=lambda kv: (order.get(kv[0][2], 99), kv[0])):
-        items.sort(key=lambda kt: (kt[0][0], kt[0][1] if isinstance(kt[0][1], int) else -1))
-        res.append(list(g) + [" · ".join(t for _, t in items)])
+    for (author, lang), g in sorted(groups.items(), key=lambda kv: (not kv[0][0], kv[0][0].lower(), kv[0][1])):
+        items = sorted(g["blocks"], key=lambda kt: (_KIND_RANK.get(kt[0][0], 9), kt[0][1] if isinstance(kt[0][1], int) else -1,
+                                                    kt[1]))
+        res.append([author or NO_HEADER_AUTHOR, lang, " · ".join(t for _, t in items),
+                    ", ".join(sorted(g["where"], key=_where_sort))])
     return res
 
 
@@ -762,8 +769,7 @@ def _count_cell(counts: dict) -> str:
 
 def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, set[int]]:
     """Kompakt block envanteri: dolu klasör başına bir satır + sadece dikkat edilecek block'lar tek tek (standart library'ler sayı)."""
-    folders = Sheet("Block klasörleri", ["Proje", "AS / S7 program", "Block sayısı", "Library'ler",
-                                         "Dikkat edilecek block"])
+    folders = Sheet("Block klasörleri", ["Proje", "AS", "Block sayısı", "Library'ler", "Dikkat edilecek block"])
     folder_paths: list[str] = []
     chart_cells: list[str] = []                      # folders.rows ile paralel; hiç ES_MAP kaydı yoksa sütun eklenmez
     unknown_auth: set = set()
@@ -788,8 +794,8 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             continue
         pname = Path(info.project).name
         proj = pname if names[pname] < 2 or info.project == "-" else info.project   # aynı isimli kopyalar ayrışsın
-        as_lab = inv.folder_as.get(info.path, "-")
         lk = bm.for_folder(info.path)
+        as_lab = _as_short(lk, _verified(lk))
         label = lk.label if _verified(lk) else info.label          # kısa etiket (station / S7 program adı)
         if lk is None and not info.is_library:        # library (.s7l) projesi AS değil: bağlantı sorulmaz
             no_as.append(proj)
@@ -811,8 +817,9 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         old_copy = info.project in stale        # aynı projenin eski kopyası: satırlar sayfada, özet sayımında yok
         # library projesi (.s7l): satırları sayfada, özet sayımına girmez (rapor custom toplamıyla aynı kural)
         no_sum = old_copy or getattr(info, "is_library", False)
+        where = label + (" (library)" if info.is_library and not label.endswith("(library)") else "")
         rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info),
-                                        None if no_sum else all_nums, detail)
+                                        None if no_sum else all_nums, None if old_copy else detail, where)
         if not no_sum:
             all_cats.update(cats)
             unknown_auth |= unk
@@ -822,9 +829,6 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         chart_cells.append(_chart_cell(bf))
         for n in subblk.chart_counters(bf).get("notes", ()):
             inv.warnings.append(f"{info.path}: {n}")
-        mb_cat = subblk.CAT_MODBUS if cats.get(subblk.CAT_MODBUS) else subblk.CAT_ADDON if cats.get(subblk.CAT_ADDON) else ""
-        if mb_cat and info.dbt:
-            _modbus_detail(src, info, proj, label, detail, mb_cat)
         folder_paths.append(info.path)
         spans.append((info, bf, len(special.rows), len(special.rows) + len(rows)))
         special.rows += rows
@@ -853,7 +857,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     summary = Sheet("Bloklar", ["Kategori", "Adet", "Block numaraları"], _special_summary(all_cats, all_nums),
                     note=special.note + (" Adet: aynı projenin eski kopyaları hariç (en yeni kopya sayılır)." if stale else ""))
     det = Sheet("Blok detayı", list(SPECIAL_DETAIL_HEADERS), _special_detail_rows(detail),
-                widths=[22, 22, 20, 18, 8, 100], wrap_cols=[5])
+                widths=[22, 8, 90, 36], wrap_cols=[2, 3])
     if any(chart_cells):
         folders.headers = list(folders.headers) + ["CFC / SFC"]
         for r, cell in zip(folders.rows, chart_cells):
@@ -1868,6 +1872,17 @@ def render_html(inv: Inventory) -> str:
         table = ("<div class='tw'><table><thead><tr>" + "".join(f"<th>{e(h)}</th>" for h in s.headers) + "</tr></thead><tbody>"
                  + "".join("<tr>" + "".join(f"<td>{e(str(v))}</td>" for v in r) + "</tr>" for r in rows)
                  + "</tbody></table></div>")
+        if s.name == "Bağlantılar":          # etkileşimli NetPro görünümü (ayrı modül); yoksa / hata verirse tablo
+            try:
+                from . import netpro_diagram
+                fn = getattr(netpro_diagram, "render", None)
+                diagram = fn(inv) if fn else None
+                if isinstance(diagram, str) and diagram.strip():
+                    table, more = diagram, ""
+            except ImportError:
+                pass
+            except Exception:  # noqa: BLE001 - görünüm opsiyonel
+                pass
         body.append(f'<section id="{sid}"><h2>{e(title)}</h2>' + (f'<div class="note">{e(s.note)}</div>' if s.note else "")
                     + table + more + "</section>")
     return f"""<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">

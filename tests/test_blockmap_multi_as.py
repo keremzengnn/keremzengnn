@@ -107,7 +107,7 @@ def test_inventory_hides_ob_only_h_spare_and_pc_program_is_no_as(an):
     rows = inv.sheet("Block klasörleri").rows
     ases = [str(r[1]) for r in rows]
     assert sum(x.startswith("AS_H") for x in ases) == 1         # yedek program ikinci kez listelenmez
-    assert any(x.startswith("AS_S") and "S7-300" in x for x in ases)
+    assert any(x.startswith("AS_S · CPU") and "S7-300" not in x for x in ases)     # AS hücresi kısa: 'AS · CPU …'
     assert not any("PC_ES" in x for x in ases)                  # PC station programı AS satırı olarak eşlenmez
     assert "listelenmedi" in inv.sheet("Block klasörleri").note
     # her klasör satırı kendi station'ıyla: AS_H satırının block sayısı ana programınki (3 FB)

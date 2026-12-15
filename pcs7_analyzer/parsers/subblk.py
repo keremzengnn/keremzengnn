@@ -93,7 +93,7 @@ STANDARD_LIBRARY = "Siemens Standard Library (isimden)"
 # IK_RTSYS, AdvLibMK …) BİLEREK yok: Siemens sayılmaz -> "Tanınmayan author".
 _AUTHOR_PATTERNS = [
     # DRIVER60 = eski PCS 7 Library V6.x (Basis Library DEĞİL): DRIV(ER|R)\d{2,3} kalıbından önce gelmeli
-    (re.compile(r"^(BASIS|TECHN|CHN|COMM|DRIVER)6\d$", re.I), "PCS 7 Library V6.x"),   # eski PCS 7 Library (Siemens)
+    (re.compile(r"^(BASIS|TECHN|CHN|COMM|DRIVER)6\d\w*$", re.I), "PCS 7 Library V6.x"),   # eski PCS 7 Library (Siemens)
     (re.compile(r"^AdvLibLM\w*$", re.I), "Logic Matrix"),
     (re.compile(r"^AdvLibIL\w*$", re.I), "PCS 7 Industry Library"),
     (re.compile(r"^AdvLi?b\d{2,3}$", re.I), "APL"),
@@ -101,7 +101,8 @@ _AUTHOR_PATTERNS = [
     (re.compile(r"^(ELEMENTA|ELEM_[34]00)$", re.I), "CFC ELEMENTA"),
     (re.compile(r"^ES_MAP\w*$", re.I), "CFC generated"),
     (re.compile(r"^ES_SFC\w*$", re.I), "SFC system"),
-    (re.compile(r"^(COMM71|BASIS7\w*|CHN71|TECHN7\d)\w*$", re.I), "PCS 7 Library V7.1"),   # TECHN71: DIG_MON, RATIO_P …
+    # BASIS71 / TECHN71 / CHN71 / COMM71 (CHN71: CH_AI / CH_AO / CH_DI / CH_DO kanal block'ları) = PCS 7 Library V7.1
+    (re.compile(r"^(BASIS|TECHN|CHN|COMM)7\d\w*$", re.I), "PCS 7 Library V7.1"),
     (re.compile(r"^RED_IO\d{2}$", re.I), "Redundant IO library"),     # RED_IN / RED_OUT / RED_DIAG / RED_STAT (Siemens)
     (re.compile(r"^DRVPCS7\w*$", re.I), "Drive ES PCS 7 library"),       # SINAMICS / MICROMASTER block'ları (Siemens add-on)
     (re.compile(r"^F_SAFE\w*$", re.I), "S7 F Systems Failsafe Blocks"),

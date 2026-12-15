@@ -57,5 +57,6 @@ def test_no_es_map_empty(tmp_path):
 def test_inventory_cell_and_wording(tmp_path):
     bf = subblk.parse_subblk(_build(tmp_path / "d"))
     cell = I._chart_cell(bf)
-    assert "5 runtime group" in cell and "SFC 3" in cell and "SFC type 1" in cell
+    assert "5 runtime group" in cell and "SFC 3" in cell
+    assert "SFC type" not in cell and "ACTION" not in cell and "CHAIN_DB" not in cell      # ayrıntı hücrede değil
     assert "chart sayısı" not in cell.lower()
