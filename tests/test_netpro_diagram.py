@@ -3,7 +3,7 @@ import re
 from types import SimpleNamespace
 
 from pcs7_analyzer import netpro_diagram
-from pcs7_analyzer.parsers.netpro import Connection, NetPro, PcStation
+from pcs7_analyzer.parsers.netpro import Connection, NetPro, PcStation, StationIface
 
 
 def _conn(station, name, partner, lid, pid=None, proj="PrjA"):
@@ -60,6 +60,46 @@ def test_empty():
     assert netpro_diagram.render(SimpleNamespace(netpro=None)) == ""
     assert netpro_diagram.render(SimpleNamespace()) == ""
     assert netpro_diagram.render(SimpleNamespace(netpro=NetPro())) == ""
+
+
+def _inv_bus():
+    inv = _inv()
+    ifs = []
+    for a in ("AS01", "AS02"):
+        ifs += [StationIface("p", a, "CPU 417-4H", "DP", "PB", 2, "PROFIBUS(1)", "PROFIBUS(1)"),
+                StationIface("p", a, "CP 443-1", "", "ETH", 1, "PlantBus", "Ethernet-wide(1)"),
+                StationIface("p", a, "CPU 417-4H", "MPI", "MPI", None, "")]
+    ifs.append(StationIface("p", "OS_SRV1", "CP 1613", "", "ETH", 1, "PlantBus", "Ethernet-wide(1)"))
+    inv.netpro.interfaces = ifs
+    return inv
+
+
+def test_bus_layout():
+    inv = _inv_bus()
+    m = netpro_diagram.build_model(inv)
+    bus = m["bus"]
+    assert bus is not None and [ln["kind"] for ln in bus["lanes"]] == ["eth", "pb"]
+    # her station ayrı x aralığı (kablolar başka kutudan geçmez); PC'ler AS kutularının altında değil
+    spans = sorted((g["x"], g["x"] + g["w"]) for g in bus["nodes"].values())
+    assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))
+    h = netpro_diagram.render(inv)
+    assert '"mode":"bus"' in h and 'class="npd-svgwrap bus"' in h
+    assert "Ethernet-wide(1)" in h and "PROFIBUS(1)" in h and "Industrial Ethernet" in h
+    # AS01: 2 bağlı arayüz -> 2 kablo; bağlı olmayan MPI kartı kablosuz; 3 kart
+    g = re.search(r'<g class="npd-n" data-n="\d+"[^>]*aria-label="AS01">(.*?)</g>', h, re.S).group(1)
+    assert g.count('class="npd-c ') == 2 and g.count('class="npd-card"') == 3
+    assert 'class="npd-card"' in h and "CP 1613" in h
+    # bağlantı tablosu başlangıçta kapalı, Kapat düğmesi var
+    assert 'class="npd-tp"' in h and "npd-close" in h and "Tümünü göster" in h
+    assert h.count("</script>") == 2
+
+
+def test_fallback_to_grid_without_subnet_data():
+    inv = _inv_bus()
+    inv.netpro.interfaces = [StationIface("p", "AS01", "CPU 417-4H", "MPI", "MPI", None, "")]
+    h = netpro_diagram.render(inv)
+    assert '"mode":"grid"' in h and "npd-svgwrap bus" not in h
+    assert netpro_diagram.build_model(inv)["bus"] is None
 
 
 def test_many_stations():

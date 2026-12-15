@@ -679,7 +679,9 @@ def _summary_rows(an: Analysis, by_group: list[tuple[str, list[Finding]]]) -> li
                      "HW verisi backup'ta okunamadı, hardware kontrolü yapılmadı." + unread_note(an)])
     else:
         rows.append(["AS hardware (CPU, CP, I/O)", STATUS_OK,
-                     _released_all_ok(an, tgt) + "Değişim gerekmiyor." + unread_note(an)])
+                     _released_all_ok(an, tgt)
+                     + ("" if any("FW okunamadı" in (m.status or "") for m in an.hw_matches if m.kind == "modül")
+                        else "Değişim gerekmiyor.") + unread_note(an)])
 
     if no_as_data(an):
         rows.append(["AS block / library", STATUS_NOT_CHECKED, NO_AS_TEXT])
@@ -785,7 +787,11 @@ def _version_bullets(an: Analysis) -> list[str]:
             for mp in sorted(set(mps) | set(st_by_mp))) or
                      "**Multiproject'ler:** " + _fmt_list([Path(m).stem for m in an.discovery.multiprojects]))
     pdm = [s.pdm_used for s in an.stations if s.pdm_used is not None]
-    if pdm:
+    n_no_export = max(0, len(unique_stations(an)) - len(pdm)) if pdm else 0
+    if pdm and not any(pdm) and n_no_export:
+        items.append(f"**PDM:** export'u olan station'larda tespit edilmedi (PDM_PARAM 0); {n_no_export} station'ın HW export'u yok, "
+                     "orada kontrol edilmedi.")
+    elif pdm:
         items.append("**PDM:** " + ("kullanılmıyor (tüm HW export'larında PDM_PARAM 0)." if not any(pdm) else
                                     "PDM ile parametrelenmiş cihaz var: " + ", ".join(s.name for s in an.stations if s.pdm_used) + "."))
     m = an.manual
@@ -897,6 +903,17 @@ def visible_warnings(an: Analysis) -> list[str]:
 
 
 def _released_all_ok(an: Analysis, tgt: str) -> str:
+    """'Tüm modüller ... listesinde' cümlesi; FW'si okunamayan modül varsa 'okunan FW'li modüllerin tümü ...; N modülün FW'si okunamadı'."""
+    s = _released_all_ok_base(an, tgt)
+    n = sum(m.count for m in (getattr(an, "hw_matches", None) or []) if m.kind == "modül" and "FW okunamadı" in (m.status or ""))
+    if not n:
+        return s
+    s = s.replace("Tüm modüller ", "FW'si okunan modüllerin tümü ", 1) if s.startswith("Tüm modüller ") else \
+        s.replace("modüllerin tümü", "FW'si okunan modüllerin tümü", 1).replace("tüm modülleri", "FW'si okunan tüm modülleri", 1)
+    return s.rstrip() + f" {n} modülün FW'si okunamadı (HW Config'ten teyit edin). "
+
+
+def _released_all_ok_base(an: Analysis, tgt: str) -> str:
     """'Tüm modüller ... listesinde' cümlesi yalnız HW'si okunan station'lar için; okunamayan varsa kapsam yazılır."""
     # F-block var ama export'ta F-I/O yok (F Configuration Pack'siz export): F-I/O bu kontrole girmedi, 'tüm modüller' denmez
     # doğrulanmamış (teyit listesindeki) bulgu da kapsamı daraltır: verified_view'da all_findings
@@ -1695,7 +1712,9 @@ def _comm_section(an: Analysis, doc: list) -> None:
 def _netpro_section(an: Analysis, doc: list) -> None:
     """HTML / MD (full): NetPro bağlantıları. Word'de yok (Tablo numaraları değişmez); tablo numarasız. Tamamı Excel 'Baglantilar'."""
     from . import netpro_view
-    rows = netpro_view.rows(getattr(an, "netpro", None))
+    np_ = getattr(an, "netpro", None)
+    rows = netpro_view.rows(np_, extended=True)
+    ext = netpro_view.ext_headers(np_)                        # Tür / Aktif / Subnet: yalnız doğrulanmış veri varsa
     struct = getattr(an, "net_structure", None)
     netpro_view.record_unknown(struct, an.unknown)            # çözülemeyen tip kodu -> unknown.log (kullanıcı tablosunda yok)
     srows = netpro_view.structure_rows(struct)
@@ -1705,7 +1724,9 @@ def _netpro_section(an: Analysis, doc: list) -> None:
     if not rows:
         return
     doc.append(Heading(1, "Bağlantılar"))
-    doc.append(Table(netpro_view.HEADERS, rows, widths=[20, 26, 22, 32, 10]))       # eksiksiz liste (S7 connection'lar)
+    wd = {"Tür": 18, "Aktif": 6, "Subnet": 18}
+    doc.append(Table(list(netpro_view.HEADERS) + ext, rows,
+                     widths=[20, 26, 22, 32, 10] + [wd.get(h, 12) for h in ext]))       # eksiksiz liste (S7 connection'lar)
 
 
 def _protected_line(b) -> str:
@@ -1850,12 +1871,14 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Para("Released Modules listesi (data/released_modules_<versiyon>.csv) yok: eşleştirme yapılmadı."))
     elif an.hw_matches:
         ok = [m for m in an.hw_matches if m.status == "listede"]
+        fwu = [m for m in an.hw_matches if m.kind == "modül" and "FW okunamadı" in (m.status or "")]
         bad = sorted((m for m in an.hw_matches if m.status != "listede"),
                      key=lambda m: (is_accessory(m), m.kind != "modül", "bulunamadı" not in m.status, m.order))
         acc = [m for m in bad if is_accessory(m)]
         ext = [m for m in bad if not is_accessory(m) and m.kind != "modül"]
-        miss = len(bad) - len(acc) - len(ext)
-        extra = ", ".join(x for x in (f"{len(acc)} aksesuar (listede yer almaz)" if acc else "",
+        miss = len(bad) - len(acc) - len(ext) - len(fwu)
+        extra = ", ".join(x for x in (f"{len(fwu)} MLFB'de FW okunamadı" if fwu else "",
+                                      f"{len(acc)} aksesuar (listede yer almaz)" if acc else "",
                                       f"{len(ext)} GSD / 3rd party (liste kapsamı dışı)" if ext else "") if x)
         doc.append(Para(f"{Path(an.released_list).name}: {len(an.hw_matches)} MLFB / GSD, **{len(ok)} listede**, "
                         f"{miss} listede değil" + (f", {extra}" if extra else "") + ". Tam liste: Excel 'HW_Moduller'."))

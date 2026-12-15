@@ -31,7 +31,7 @@ from .parsers.wincc_export import (
     alarms, assign_os, by_os, compare_exports, connections, lm_usage, looks_like_export, parse_export, sfc_struct_tags,
     tag_totals,
 )
-from .released_modules import ReleasedModules, fw_matches
+from .released_modules import MatchStatus, ReleasedModules, fw_matches
 from .source import Source, open_source
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -204,6 +204,7 @@ class BlockFolderResult:
     bad_records: int = 0
     truncated_records: int = 0                            # kesik SUBBLK.DBF: header'a göre dosyada olmayan kayıt
     dbt_missing_in_package: bool = False                  # paket manifestinde listeli SUBBLK.DBT'nin içeriği pakette yok
+    fb_no_interface: int = 0                              # plaintext interface kaydı (SUBBLKTYP 00004) olmayan FB sayısı: multi-instance çağrısı taranamaz
     sfb_instances: dict = field(default_factory=dict)     # {SFB no: instance DB sayısı}
     other_types: dict = field(default_factory=dict)       # {SUBBLKTYP kodu: kayıt sayısı} (bilinmeyen alt kayıt)
     standard_blocks: list = field(default_factory=list)  # header'sız, isimden Siemens standart block (ÇIKARIM)
@@ -739,7 +740,7 @@ def _analyze_released(an: Analysis, released_csv: Path | None) -> None:
         listed = sorted({e.fw for e in r.entries if e.fw})
         if not r.entries:
             fws = "listede yok"
-        elif not fw:
+        elif r.status is MatchStatus.LISTED_FW_UNKNOWN:
             fws = "FW okunamadı"
         elif not listed:
             fws = "listede FW belirtilmemiş"
@@ -780,6 +781,13 @@ def _symbol_tables(src: Source, d: DiscoveryResult, an: Analysis) -> list[tuple[
 def _not_in_package(e: BaseException) -> bool:
     """`source.PackageSource`: dosya manifest'te listeli ama içeriği pakette yok (FileNotFoundError 'pakette içerik yok')."""
     return isinstance(e, FileNotFoundError) and "pakette içerik yok" in str(e)
+
+
+def fb_without_interface(bf) -> int:
+    """Plaintext interface kaydı olmayan, Siemens DIŞI author'lu FB sayısı (multi-instance çağrısı taranamayan olası çağıranlar).
+    Siemens library FB'si (APL / Basis / V7.1 …) müşteri block'unu multi-instance çağırmaz: sayılmaz."""
+    return len({b.number for b in bf.blocks if b.kind == "FB" and b.number not in bf.interface_fbs
+                and block_category(b, (b.kind, b.number) in bf.protected) in CUSTOM_LIKE})
 
 
 def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolderResult:
@@ -845,6 +853,7 @@ def _analyze_block_folder(src: Source, info: BlockFolderInfo, log) -> BlockFolde
     res.sfb_instances = {nr: n for nr, n in res.sfb_instances.items() if n}
     res.fb_instances_eff = {b.number: effective_instances(bf, ("FB", b.number)) for b in bf.blocks if b.kind == "FB"}
     res.fb_instances_eff = {nr: n for nr, n in res.fb_instances_eff.items() if n}
+    res.fb_no_interface = fb_without_interface(bf)
     res.multi_instances = {f"{k}{n}": sorted({f"{ck}{cn}" for ck, cn in cs})
                            for (k, n), cs in sorted(bf.multi_instances.items())}
     res.code_bytes = int(getattr(bf, "code_bytes", 0) or 0)
@@ -1475,6 +1484,11 @@ def _analyze_wincc_scripts(src: Source, d, an: Analysis) -> None:
 def _lm_status(an: Analysis) -> None:
     """Logic Matrix: kurulu (block var) / kullanılıyor (instance veya WinCC'de LM tag/mesajı). Faceplate kanıt değil."""
     wincc_refs = sum(w.lm_refs for w in an.wincc.values())
+    # 'kullanılmıyor' yalnız export'lar tüm server / single / ES OS projelerini kapsıyorsa kesinleşir (tek OS'in export'u yetmez)
+    # (client / reference / standby / library hariç: standby server'ın eşi, client'lar ayrı proje değil)
+    need = {o.info.name for o in an.os_projects if o.role in ("server", "es", "single", "?") and not o.info.is_library}
+    wincc_cover = bool(an.wincc) and bool(need) and need <= set(an.wincc)
+    n_exp = len(need & set(an.wincc))
     for b in an.block_folders:
         lm = {n: nr for n, nr in b.fb_by_name.items() if n.upper() in LM_BLOCKS}
         has_lib = "Logic Matrix" in b.features
@@ -1483,8 +1497,11 @@ def _lm_status(an: Analysis) -> None:
         inst = sum((b.fb_instances_eff or b.fb_instances).get(nr, 0) for nr in lm.values())
         if inst or wincc_refs:
             status = "kullanılıyor"
-        elif an.wincc:
+        elif wincc_cover:
             status = "kurulu, kullanılmıyor"
+        elif an.wincc:
+            status = (f"kurulu, AS'te instance yok (WinCC export'u {n_exp} / {len(need)} OS projesinde; "
+                      "kullanılmadığı kesinleşmez)")
         else:
             status = "kurulu, AS'te instance yok (WinCC export'u olmadan kesinleşmez)"
         an.lm_status[b.as_label] = {"blocks": len(lm) or len(b.libraries.get("Logic Matrix", {})),

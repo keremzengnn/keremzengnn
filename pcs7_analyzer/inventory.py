@@ -1350,6 +1350,21 @@ def _hw_line(items: Counter, extra: list[str]) -> str:
     return head + (f"; {tail}" if tail else "") + "".join(f"; {x}" for x in extra)
 
 
+def _iface_tail(inv: Inventory, station: str, limit: int = 3) -> str:
+    """' · Arayüz: DP, MPI/DP, PN-IO': station'ın subnet'e bağlı CPU / CP arayüz adları (NetPro S7Netze); veri yoksa ''."""
+    n = getattr(inv, "netpro", None)
+    if n is None or not hasattr(n, "station_interfaces"):
+        return ""
+    names: list[str] = []
+    for i in n.station_interfaces(station):
+        lab = i.interface or i.module
+        if i.subnet_id is not None and lab and lab not in names:
+            names.append(lab)
+    if not names:
+        return ""
+    return " · Arayüz: " + ", ".join(names[:limit]) + (f" (+{len(names) - limit})" if len(names) > limit else "")
+
+
 def _rack_ps_parts(items) -> list[str]:
     """Rack ve güç kaynağı (HW ağacında / export'ta okunduysa): ['Rack UR2', 'PS 405 10A ×2']; okunmadıysa boş liste.
     CPU üzerindeki arayüzler (DP / PN-IO portları) burada YOK: backup'ta MLFB'den kesin çıkmıyor."""
@@ -1742,14 +1757,14 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     # 3) Hardware: station başına tek satır (export); export'u olmayan proje -> backup taraması (çıkarım)
     for st in sorted(inv.hw_stations, key=lambda s: s["name"].lower()):
         extra = (["F-capable"] if st["f_capable"] else []) + (["PDM kullanımı var"] if st["pdm"] else [])
-        rows.append(["Hardware", st["name"], _hw_line(st["items"], extra + _rack_ps_parts(st["items"]))])
+        rows.append(["Hardware", st["name"], _hw_line(st["items"], extra + _rack_ps_parts(st["items"])) + _iface_tail(inv, st["name"])])
     from .hw_view import tree_items
     for ts in sorted((t for t in inv.hw_tree_stations if t.project not in stale), key=lambda t: t.name.lower()):
         rp = _rack_ps_parts(tree_items(ts.nodes).get(ts.name) or {})
-        rows.append(["Hardware", ts.name, ts.line + "".join(f" · {x}" for x in rp)])
+        rows.append(["Hardware", ts.name, ts.line + "".join(f" · {x}" for x in rp) + _iface_tail(inv, ts.name)])
     scan_sts = _scan_stations(inv, stale)
     for name, items in sorted(scan_sts.items(), key=lambda x: x[0].lower()):
-        rows.append(["Hardware", name, _scan_line(items)])
+        rows.append(["Hardware", name, _scan_line(items) + _iface_tail(inv, name)])
     from .hw_view import HW_UNREAD
     unread = _unread_stations(inv, stale)
     for name, _pd, _t in sorted(unread, key=lambda x: x[0].lower()):
@@ -1881,9 +1896,16 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     from .readiness import pc_station_evidence
     inv.pc_evidence = pc_station_evidence(n)
     inv.netpro = n
-    rows =[[r[0], r[1], r[2], r[3] + (" (backup dışı)" if r[4] == "Hayır" else "")] for r in netpro_view.rows(n)]
+    ext = netpro_view.ext_headers(n)                 # Tür / Aktif / Subnet: yalnız doğrulanmış veri varsa
+    rows = [[r[0], r[1], r[2], r[3] + (" (backup dışı)" if r[4] == "Hayır" else "")] + r[5:]
+            for r in netpro_view.rows(n, extended=True)]
     if rows:
-        inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS[:4]), rows, widths=[24, 32, 26, 50]))
+        wd = {"Tür": 30, "Aktif": 8, "Subnet": 34}
+        inv.sheets.append(Sheet("Bağlantılar", list(netpro_view.HEADERS[:4]) + ext, rows,
+                                widths=[24, 32, 26, 50] + [wd.get(h, 20) for h in ext]))
+    irows = netpro_view.interface_rows(n)            # CPU / CP arayüzleri + subnet (S7Netze); veri yoksa sayfa yazılmaz
+    if irows:
+        inv.sheets.append(Sheet("Arayüzler", list(netpro_view.IFACE_HEADERS), irows, widths=[24, 30, 16, 40, 22]))
     for topic, action, where in netpro_view.confirm_items(n):
         inv.add_confirm(topic, action, where)
 
@@ -1959,7 +1981,7 @@ def build_inventory_source(src: Source, log=None) -> Inventory:
 
 # Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
-SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus", "Plant hierarchy", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar",
+SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus", "Plant hierarchy", None, "OS projeleri", "WinCC bağlantıları", "Bağlantılar", "Arayüzler",
                "Projeler", "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 

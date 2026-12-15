@@ -78,7 +78,7 @@ def test_inventory_sheet(tmp_path):
     inv = build_inventory(_fixture(tmp_path))
     assert inv.has("Bağlantılar") and "Bağlantılar" in SHEET_ORDER
     sh = inv.sheet("Bağlantılar")
-    assert sh.headers == netpro_view.HEADERS[:4] and len(sh.rows) == 4 and not sh.note     # 'Partner backup'ta' sütunu yok
+    assert sh.headers == netpro_view.HEADERS[:4] + netpro_view.ext_headers(inv.netpro) and len(sh.rows) == 4 and not sh.note     # 'Partner backup'ta' sütunu yok; Tür / Aktif / Subnet yalnız veri varsa
     assert any(r[3].endswith(" (backup dışı)") for r in sh.rows) and all(r[2].startswith("W#16#") for r in sh.rows)
     assert [c for c in inv.confirm if c.topic == "PC station"]
 

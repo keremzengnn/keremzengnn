@@ -127,7 +127,8 @@ def hw_released(c, an):
         out.append(_f(c, "Hedef versiyonda desteklenmeyen modüller: " + _short(
             f"{m.order} {m.fw} ×{m.count} ({', '.join(m.stations)}; {m.note})" for m in blocked) + " -> değişim gerekli.",
             [an.released_list], blocking=True))
-    bad = [m for m in an.hw_matches if m not in blocked and m.kind == "modül"
+    fw_unknown = [m for m in an.hw_matches if m not in blocked and m.kind == "modül" and "FW okunamadı" in m.status]
+    bad = [m for m in an.hw_matches if m not in blocked and m.kind == "modül" and m not in fw_unknown
            and ("bulunamadı" in m.status or "FW" in m.status)]
     # Aksesuar (ör. H-Sync) bulgu değildir; Hardware tablosundaki V10.0 SP2 sütununda gösterilir.
     bad = [m for m in bad if "aksesuar" not in m.note.lower()]
@@ -152,6 +153,13 @@ def hw_released(c, an):
         sev = None if keys & AS_SIDE_CLASSES else Severity.LOW
         out.append(_f(c, f"{len(bad)} MLFB/FW Released Modules listesinde bulunamadı. " + "; ".join(parts) + ".",
                       [an.released_list], severity=sev))
+    if fw_unknown:
+        # MLFB listede ama listede FW kısıtı var ve gerçek FW okunamadı: 'uyumlu' denmez; teyit maddesi (Düşük)
+        n = sum(m.count for m in fw_unknown)
+        items = _short((f"{m.order} ×{m.count} ({', '.join(m.stations)})" for m in fw_unknown), 4)
+        out.append(_f(c, f"{n} modülün firmware'i okunamadı; Released Modules listesinde FW kısıtı var, FW uyumu doğrulanamadı: {items}.",
+                      [an.released_list], Confidence.LOW, severity=Severity.LOW,
+                      confirm=f"{n} modülün firmware'i okunamadı, HW Config'ten teyit edin: {items}."))
     return out
 
 
@@ -596,6 +604,17 @@ def blk_unused(c, an):
             continue
         unused = [f"FB{x.number} {x.name}" for x in b.custom_blocks if x.instances == 0]
         if unused or b.unused_library_fbs:
+            n_noif = getattr(b, "fb_no_interface", 0)
+            if n_noif:
+                # Çağıran FB'lerin bir kısmında plaintext interface kaydı yok (korumalı / PLC'den yüklenmiş): multi-instance
+                # taranamadı; 'kullanılmıyor' denmez, teyit maddesi.
+                txt = (f"{b.as_label}: instance DB'si bulunamadı: custom: {_short(unused, 5) or '-'}; library: "
+                       f"{_short(b.unused_library_fbs, 5) or '-'}; multi-instance kullanımı {n_noif} FB'de (interface kaydı yok) "
+                       "doğrulanamadı")
+                out.append(_f(c, txt, [b.info.dbf], Confidence.LOW, scope=b.as_label,
+                              confirm=f"{b.as_label}: instance DB'si bulunamayan block'ların multi-instance olarak kullanılıp "
+                                      f"kullanılmadığını teyit et ({n_noif} FB'de interface kaydı yok)."))
+                continue
             out.append(_f(c, f"{b.as_label}: instance DB'si olmayan custom: {_short(unused, 5) or '-'}; library: "
                              f"{_short(b.unused_library_fbs, 5) or '-'} (multi-instance kullanımı hariç)", [b.info.dbf],
                           scope=b.as_label))      # multi-instance kontrolü ACTIONS['BLK_UNUSED'] aksiyonunda (teyit değil)
@@ -661,6 +680,12 @@ def _hidden_comm_hits(b) -> list[str]:
     return hits
 
 
+def _partner_names(cn) -> set:
+    """Bağlantının partner station adı adayları (küçük harf): UN_MODNAME tabanlı alanlar + eski REMSSNAME alanı (geri dönüş)."""
+    return {str(getattr(cn, f, "") or "").strip().lower()
+            for f in ("partner_station_name", "partner_module", "partner_station")} - {""}
+
+
 def comm_hidden(c, an):
     """PUT/GET/BSEND/BRCV/USEND/URCV block'u var ama o station / CPU için NetPro bağlantısı yok -> tanımsız haberleşme."""
     out = []
@@ -683,7 +708,9 @@ def comm_hidden(c, an):
         read = any(d.get("project") == b.info.project for d in n.per_station_counts.values())
         if station:
             low = station.lower()
-            if any(x.station.strip().lower() == low or x.partner_station.strip().lower() == low for x in proj):
+            # partner_station = REMSSNAME (arayüz adı, station değil); gerçek partner station adı UN_MODNAME
+            # (partner_station_name / partner_module). Eski alan geri dönüş olarak korunur.
+            if any(x.station.strip().lower() == low or low in _partner_names(x) for x in proj):
                 continue                                         # bu station için bağlantı var
             sure = (b.mapping_confidence == Confidence.HIGH.value and n.consistent and read
                     and all(x.station for x in proj))
@@ -1242,7 +1269,8 @@ def hw_unsupported_cp(c, an):
     for cn in getattr(getattr(an, "netpro", None), "connections", None) or []:
         m = pat.search(getattr(cn, "partner_module", "") or "")
         if m:
-            key = (getattr(cn, "partner_station", "") or getattr(cn, "partner_project", "") or "PC station",
+            from .netpro_view import partner_station_of
+            key = (partner_station_of(cn) or getattr(cn, "partner_project", "") or "PC station",
                    re.sub(r"\s+", " ", m.group(0).upper()))
             pc.setdefault(key, []).append(cn)
     by_pc: dict = {}
@@ -1886,7 +1914,7 @@ CHECKS: list[Check] = [
     Check("CAS_PH", "Arşiv (CAS / PH)", "CAS desteklenmiyor, PH/IS OS gereksinimi", M,
           f"{SW_UPDATE}, 4.2 / 4.3 / 9.8.2", cas_ph),
     Check("BLK_CUSTOM", "Custom block'lar", "Custom block'lar (CFC kontrolü gerekli)", H, "-", blk_custom),   # en zor kalem (kullanıcı)
-    Check("BLK_UNUSED", "Kullanılmayan block'lar", "Instance'sız custom/library FB'ler", L, "-", blk_unused),
+    Check("BLK_UNUSED", "Instance DB'si bulunamayan block'lar", "Instance'sız custom/library FB'ler", L, "-", blk_unused),
     Check("BLK_SYMBOL_MISMATCH", "Symbol ↔ block", "Symbol'de olup block'u olmayan block'lar", M, "-", blk_symbol),
     Check("PROJ_MIN_VERSION", "Proje versiyonu", "Proje en az PCS 7 V7.1 SP4 olmalı", H, f"{SW_UPDATE}, 4.3",
           proj_min_version),

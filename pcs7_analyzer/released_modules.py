@@ -15,6 +15,7 @@ from pathlib import Path
 class MatchStatus(str, Enum):
     LISTED = "listede"
     LISTED_FW_DIFFERS = "listede, FW listede yok"
+    LISTED_FW_UNKNOWN = "listede, FW okunamadı"      # MLFB listede, listede FW kısıtı var, gerçek FW okunamadı: uyumlu denmez
     NOT_FOUND = "bulunamadı, teyit edilmeli"
 
 
@@ -59,7 +60,11 @@ class ReleasedModules:
         entries = tuple(self._by_mlfb.get(normalize_mlfb(mlfb), ()))
         if not entries:
             return MatchResult(mlfb, fw, MatchStatus.NOT_FOUND, (), accessory_note(mlfb))
-        if not fw or any(not e.fw for e in entries) or any(fw_matches(fw, e.fw) for e in entries):
+        if any(not e.fw for e in entries):            # listede FW kısıtsız satır var: FW'den bağımsız listede
+            return MatchResult(mlfb, fw, MatchStatus.LISTED, entries)
+        if not (fw or "").strip():                    # FW kısıtı var ama gerçek FW okunamadı: 'listede' sayılmaz
+            return MatchResult(mlfb, fw, MatchStatus.LISTED_FW_UNKNOWN, entries)
+        if any(fw_matches(fw, e.fw) for e in entries):
             return MatchResult(mlfb, fw, MatchStatus.LISTED, entries)
         return MatchResult(mlfb, fw, MatchStatus.LISTED_FW_DIFFERS, entries)
 

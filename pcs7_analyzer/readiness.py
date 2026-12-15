@@ -340,6 +340,15 @@ def _extra_coverage(an) -> list[list[str]]:
     return rows
 
 
+def folder_read_gaps(an) -> tuple[int, int]:
+    """(sağlıklı okunamayan, toplam) dolu AS block klasörü: okuma hatası / DBT yok (memo okunamadı) / kesik DBF.
+    Boş klasör (0 kayıt) normaldir, sayılmaz. 'yok' hükmü yalnız bu sayı 0 iken verilir."""
+    fs = [b for b in an.as_folders if not getattr(b.info, "is_empty", False)]
+    bad = [b for b in fs if getattr(b, "error", "") or not b.memo_available
+           or getattr(b, "truncated_records", 0) or getattr(b, "dbt_missing_in_package", False)]
+    return len(bad), len(fs)
+
+
 def quote_inputs(an) -> list[list[str]]:
     """[girdi, değer, kaynak / güven] — teklif hazırlığı için sayılar. Süre / fiyat üretilmez."""
     from .report import unique_stations       # rapor 'Mevcut mimari' ile aynı station kümesi
@@ -389,16 +398,35 @@ def quote_inputs(an) -> list[list[str]]:
     rows.append(["Lisans upgrade istasyon sayıları (ES / OS single station / OS server / OS client)",
                  " / ".join(str(cnt[k]) if cnt.get(k) is not None else "-" for k in ("es", "os_single", "os_server", "os_client")),
                  "wincproj rolleri; '-' = manuel giriş"])
+    n_bad, n_all = folder_read_gaps(an)
+    if not n_all:
+        n_bad = 1
+        gap_txt = "tespit edilmedi (dolu block klasörü okunamadı / yok)"
+    else:
+        gap_txt = f"tespit edilmedi ({n_bad} / {n_all} block klasörü okunamadı, DBT yok veya kesik)"
     fb300 = sum(b.fb_instances.get(300, 0) for b in an.as_folders if "SFC" in b.features)
     charts = sum(o.sfc.get("charts", 0) for o in os_pool if o.role in ("server", "es"))
-    rows.append(["SFC", f"FB300 instance {fb300}; OS'te görselleştirilen chart {charts}" if fb300 or charts else "yok",
+    rows.append(["SFC", f"FB300 instance {fb300}; OS'te görselleştirilen chart {charts}" if fb300 or charts
+                 else (gap_txt if n_bad else "yok"),
                  f"SUBBLK + SfcRtBase/ChartLst ({KANIT})"])
     rows.append(["SFC visualization lisansı", "runtime station başına (chart başına değil); chart'lar OS RT PO'ya sayılır"
                  if charts else "-", "PCS 7 manual [1]" if charts else "-"])
     f_as = [b.as_label for b in an.as_folders if "F-System" in b.features]
-    rows.append(["F-System", ", ".join(f_as) if f_as else "yok", f"F-block / F-driver ({KANIT})" if f_as else "-"])
+    f_export = any(f.check_id == "HW_F_EXPORT_MISSING"
+                   for f in (getattr(an, "all_findings", None) or an.findings))
+    f_hw = any(getattr(s, "f_modules", 0) for s in all_sts)       # HW'de F-I/O var ama block klasöründe F-System görünmüyor
+    if f_as:
+        f_val = ", ".join(f_as)
+    elif n_bad:
+        f_val = gap_txt
+    elif f_export or f_hw:
+        f_val = "tespit edilmedi (HW export'ta F-I/O modülleri görünmüyor / HW ile block klasörü uyuşmuyor)" if f_export \
+            else "tespit edilmedi (HW'de F-I/O var, block klasöründe F-block görünmüyor)"
+    else:
+        f_val = "yok"
+    rows.append(["F-System", f_val, f"F-block / F-driver ({KANIT})" if f_as else "-"])
     lm = [k for k, v in an.lm_status.items() if not str(v.get("status", "")).startswith("kurulu, kullanılmıyor")]
-    rows.append(["Logic Matrix (kullanılan)", ", ".join(lm) or "yok / kullanılmıyor", "instance + WinCC"])
+    rows.append(["Logic Matrix (kullanılan)", ", ".join(lm) or (gap_txt if n_bad else "yok / kullanılmıyor"), "instance + WinCC"])
     if an.wincc:
         for name, w in sorted(an.wincc.items()):
             rows.append([f"WinCC {name}: tag / alarm / connection", f"{fmt_num(w.total_tags)} / {fmt_num(w.alarms)} / {len(w.connections)}",
