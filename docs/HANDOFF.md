@@ -6,6 +6,9 @@
 
 ---
 
+> **2026-12-16 devri: önce `docs/DEVIR_2026-12-16.md` oku** (son commit `5427406`; çalışma kuralları, yapılanlar, kullanıcıdan istenen veriler,
+> bekleyen kararlar, sıradaki paketler A–I). Aşağıdaki §0 bir önceki günün durumudur.
+
 ## 0. GÜNCEL DURUM (2026-12-15) — önce bunu oku
 
 Bu bölüm 1-11'den yenidir; çelişirse bu geçerlidir. Çalışma branch'i: `claude/pcs7-parser-cli-setup-xc22u5` (main'e PR ile alınır).
