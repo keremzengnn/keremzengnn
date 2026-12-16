@@ -240,7 +240,7 @@ def test_dimensions_states(monkeypatch):
     monkeypatch.setattr(report, "no_as_data", lambda an: False)
     labels = [lab for _, lab in DIMENSIONS]
     d = _dims(_dim_an([]))
-    assert list(d) == labels and len(d) == 6
+    assert list(d) == labels and len(d) == 10
     assert d["Proje (library / block)"][0] == DIM_READY and d["Hardware"][0] == DIM_READY
     assert d["Software"][0] == DIM_NO_DATA and d["Saha"][0] == DIM_NO_DATA
     d = _dims(_dim_an([_f("LIB_SFC", "AS01", "F-001", Severity.MEDIUM), _f("HW_RELEASED", "", "F-002", Severity.HIGH)]))
@@ -259,8 +259,8 @@ def test_dimensions_in_demo_report_without_uncertainty_labels(tmp_path):
     bk = build_demo_project(tmp_path)
     an = analyze(bk, released_csv=tmp_path / "released_demo.csv")
     rows = readiness_dimensions(an)
-    assert len(rows) == 6
+    assert len(rows) == 10
     md = render_markdown(an)
     block = md.split("## Hazırlık boyutları", 1)[1].split("\n\n", 2)[1]
-    assert block.count("\n") == 5 and not re.search(r"KANIT|ÇIKARIM|heuristic|belirsiz", block, re.I)
+    assert block.count("\n") == 9 and not re.search(r"KANIT|ÇIKARIM|heuristic|belirsiz", block, re.I)
     assert any(st == DIM_NO_DATA for _, st, _ in rows)            # Saha her zaman

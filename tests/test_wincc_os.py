@@ -172,7 +172,7 @@ def test_prep_list_and_manual(an):
     m = dict((k, v) for k, v in manual_items(an) if k != "Müşteri sorusu")
     assert m["AS RT PO (PCS 7 License Information)"] == "250" and m["OS PO"] == "eksik"
     md = render_markdown(an)
-    assert "AS RT PO 250" in md and "OS PO: eksik" in md and "PDM:** kullanılmıyor" in md
+    assert "AS RT PO 250" in md and "OS PO: eksik" in md and "PDM:** tespit edilmedi (1/3 kaynak okundu" in md
 
 
 def test_no_star_import():

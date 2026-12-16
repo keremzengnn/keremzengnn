@@ -260,7 +260,8 @@ def summary_lines(out_dir: Path) -> list[str]:
 
 
 def dimension_lines(out_dir: Path) -> list[str]:
-    """Genel hüküm + 6 boyut durumu (rapor.json 'readiness', `report.verdict_state` ile aynı kaynak). summary_lines'a girmez:
+    """Genel hüküm + 10 boyut durumu (rapor.json 'readiness', `report.verdict_state` ile aynı kaynak; son 4 boyut kesittir ve
+    hükmü etkilemez, Backup confidence düz etiket: Tam / Büyük kısmı / Kısmen / Yetersiz). summary_lines'a girmez:
     özet satır sayısı sabit kalır. rapor.json yoksa / alan yoksa boş."""
     rep = _load(Path(out_dir) / "rapor.json")
     rd = rep.get("readiness") if isinstance(rep, dict) else None

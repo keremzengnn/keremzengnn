@@ -473,7 +473,7 @@ def counts_from_analysis(an) -> LicenseInputs:
     flags: list[tuple[str, str, str]] = []
     ops = pool or list(an.os_projects)
     sfc = any(o.sfc.get("filled") for o in ops)
-    flags.append(("SFC Visualization", "var" if sfc else ("yok" if ops else "bilinmiyor"),
+    flags.append(("SFC Visualization", "var" if sfc else (f"tespit edilmedi (okunan OS projeleri: {len(ops)})" if ops else "bilinmiyor"),
                   "OS projesi SfcRtBase / ChartLst" if ops else "OS projesi yok"))
     sts = [str(v.get("status", "")) for v in (an.lm_status or {}).values()]
     if any(s.startswith("kullanılıyor") for s in sts):
@@ -481,7 +481,7 @@ def counts_from_analysis(an) -> LicenseInputs:
     elif sts:
         lm = "kurulu, kullanılmıyor" if all(s.startswith("kurulu, kullanılmıyor") for s in sts) else "kurulu, AS'te instance yok"
     else:
-        lm = "yok" if an.as_folders else "bilinmiyor"
+        lm = f"tespit edilmedi (okunan block klasörleri: {len(an.as_folders)})" if an.as_folders else "bilinmiyor"
     flags.append(("Logic Matrix", lm, "block klasörü + WinCC"))
     for label, keys in (("BATCH", ("batch_server", "batch_client")), ("Route Control", ("route_control", "route_control_center")),
                         ("PH / IS", ("ph_is",)), ("OpenPCS 7", ("openpcs",))):

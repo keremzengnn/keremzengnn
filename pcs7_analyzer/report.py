@@ -115,7 +115,8 @@ def generic_open_items(an) -> list[str]:
         items.insert(2, NETPRO_OPEN_ITEM)
     return items
 
-FULL_LIST_MAX = 10    # çalışma raporu (HTML/MD): uzun listelerde gösterilen satır; kalanı Excel sayfasına işaret
+SITE_COMPACT_MAX = 8      # çalışma raporunda saha doğrulama planı: ilk 8 madde, kalanı Excel 'Saha_Dogrulama'
+FULL_LIST_MAX = 10   # çalışma raporu (HTML/MD): uzun listelerde gösterilen satır; kalanı Excel sayfasına işaret
 
 _SEV_ORDER = [Severity.LOW, Severity.MEDIUM, Severity.HIGH]
 
@@ -606,7 +607,7 @@ def decision(an: Analysis, dims_note: bool = False) -> tuple[str, str]:
                 "Backup'tan okunabilen boyutların hiçbirinde değerlendirme yapılamadı: " + "; ".join(n.rstrip(".") for l, _s, n in dims if l in _VERDICT_DIMS) + ".")
     title, last = _decision_base(an, state)
     if state == DIM_COND and dims_note:
-        cond = [lab for lab, st, _n in dims if st == DIM_COND]
+        cond = [lab for lab, st, _n in dims if st == DIM_COND and lab in _VERDICT_DIMS]    # kesit boyutları hükme girmez
         last += f" Koşullu boyut: {', '.join(cond)} (kontrol yapılamayan / teyit bekleyen madde var; Teyit edilecek noktalar)."
     return title, last
 
@@ -671,7 +672,22 @@ DIM_READY, DIM_ENG, DIM_HW, DIM_COND, DIM_NOT_READY, DIM_NO_DATA = (
     "Hazır", "Mühendislik aksiyonuyla hazır", "Donanım değişimiyle hazır", "Koşullu", "Hazır değil", "Veri yetersiz")
 _STATE_RANK = {DIM_READY: 0, DIM_ENG: 1, DIM_HW: 2, DIM_COND: 3, DIM_NOT_READY: 4}      # genel hüküm = en kötü boyut
 DIMENSIONS = [("project", "Proje (library / block)"), ("hardware", "Hardware"), ("software", "Software"),
-              ("os", "OS / WinCC"), ("license", "Lisans"), ("site", "Saha")]
+              ("os", "OS / WinCC"), ("license", "Lisans"), ("site", "Saha"),
+              ("library", "Library"), ("network", "Network"), ("third_party", "Third-party"),
+              ("backup_conf", "Backup confidence")]
+# PROMPT_V2 134: ilk 6 boyut aynen (dimension_of / bulgu kategorisi değişmez); son 4 boyut kesittir: aynı bulguları başka açıdan gösterir
+# ve genel hükmü ETKİLEMEZ (`_VERDICT_DIMS` yalnız backup'tan belirlenen 4 boyut).
+EXTRA_DIMENSIONS = frozenset({"library", "network", "third_party", "backup_conf"})
+_NETWORK_CHECKS = frozenset({"HW_CPU_INT_PN", "HW_DIAG_REPEATER", "HW_UNSUPPORTED_CP"})
+_THIRD_PARTY_CHECKS = frozenset({"OPC_3RD_PARTY", "HW_GSD_3RD_PARTY", "WINCC_SCRIPT_RISK", "OS_OPC"})
+
+
+def _extra_match(key: str, check_id: str) -> bool:
+    if key == "library":
+        return check_id.startswith("LIB_")
+    if key == "network":
+        return check_id.startswith("COMM_") or check_id in _NETWORK_CHECKS
+    return check_id in _THIRD_PARTY_CHECKS
 _OS_CHECKS = {"CONS_ES_SERVER", "CONS_CLIENTS", "WINCC_DIFF", "OPC_3RD_PARTY", "SFC_VISU", "ARCHIVES", "CAS_PH", "WINCC_SCRIPT_RISK"}
 _LICENSE_CHECKS = {"LICENSES", "OS_PO_INCREASE", "AS_MIN_PO_MEMORY"}
 
@@ -704,8 +720,80 @@ def _dim_state(fs: list, gap: int, hardware: bool = False) -> str:
     return DIM_NO_DATA if gap else DIM_READY
 
 
+CONF_FULL, CONF_MOST, CONF_PARTIAL, CONF_LOW = "Tam", "Büyük kısmı", "Kısmen", "Yetersiz"
+
+
+def conf_label(pct: float) -> str:
+    """Backup tamlığı için düz Türkçe etiket (kullanıcı satırında yüzde yok; yüzde yalnız forensic_coverage.json)."""
+    return CONF_FULL if pct >= 100 else CONF_MOST if pct >= 75 else CONF_PARTIAL if pct >= 40 else CONF_LOW
+
+
+def backup_confidence(an) -> tuple[str, float, list[str]]:
+    """(etiket, 'Okundu' yüzdesi, okunmayan alt sistemler): backup kapsamı tablosundaki 'Okundu' = Evet olan satır oranı.
+    Yüzde yalnız JSON içindir (forensic_coverage.json'a yazan taraf kullanır); kullanıcı satırında yalnız etiket."""
+    from .readiness import coverage_table
+    rows = coverage_table(an)
+    if not rows:
+        return CONF_LOW, 0.0, []
+    ok = [r for r in rows if str(r.read).strip().startswith("Evet")]
+    pct = round(100.0 * len(ok) / len(rows), 1)
+    return conf_label(pct if len(ok) < len(rows) else 100), pct, [r.subsystem for r in rows if r not in ok]
+
+
+def _extra_dimension(an: Analysis, key: str, label: str, ver: list, unv: list) -> tuple[str, str, str]:
+    """Kesit boyutları (library / network / third-party / backup confidence); `_VERDICT_DIMS` dışında, hükmü etkilemez."""
+    if key == "backup_conf":
+        lab, _pct, unread = backup_confidence(an)
+        tail = f" Okunmayan alt sistem: {_fmt_list(unread, 5)}." if unread else ""
+        return (label, lab, "Backup kapsamı tablosundaki okunan alt sistemlere göre." + tail
+                + " Hazırlık hükmünü etkilemez.")
+    fs = [f for f in ver if _extra_match(key, f.check_id)]
+    gap = sum(1 for cid, _w in an.not_checked if _extra_match(key, cid)) + sum(1 for f in unv if _extra_match(key, f.check_id))
+    sev = Counter(f.severity for f in fs)
+    parts = []
+    if fs:
+        parts.append(f"{len(fs)} bulgu (" + ", ".join(f"{n} {sev[s]}" for n, s in
+                                                     (("Yüksek", Severity.HIGH), ("Orta", Severity.MEDIUM), ("Düşük", Severity.LOW))
+                                                     if sev[s]) + ")")
+    if gap:
+        parts.append(f"{gap} kontrol yapılamadı / teyit bekliyor")
+    if key == "library":
+        if no_as_data(an):
+            return (label, DIM_NO_DATA, NO_AS_TEXT)
+        return (label, _dim_state(fs, gap), "; ".join(parts) or "bulgu yok")
+    if key == "network":
+        np_ = getattr(an, "netpro", None)
+        read = np_ is not None and bool(getattr(np_, "connections", None) or getattr(np_, "pc_stations", None)
+                                        or getattr(np_, "subnets", None))
+        if not read:
+            return (label, DIM_NO_DATA, "NetPro (S7Netze) okunamadı: bağlantı partner'ları, PROFIBUS / PN yapısı doğrulanamadı; "
+                                        "fiziksel topoloji ayrıca Saha doğrulamasında.")
+        kinds = Counter({"ETH": 0, "PB": 0, "MPI": 0})
+        for s in getattr(np_, "subnets", None) or []:
+            kinds[getattr(s, "kind", "")] += 1
+        names = (("PROFIBUS", "PB"), ("Ethernet", "ETH"), ("MPI", "MPI"))
+        read_txt = (f"NetPro okundu: {len(getattr(np_, 'connections', None) or [])} bağlantı"
+                    + (", subnet: " + ", ".join(f"{n} {kinds[k]}" for n, k in names if kinds[k]) if any(kinds[k] for _n, k in names) else "")
+                    + "; fiziksel topoloji backup'ta yok (Saha)")
+        return (label, _dim_state(fs, gap), "; ".join([read_txt] + parts))
+    # third_party: 3. parti author / OPC / GSD / DLL-OCX (script) bulguları + envanter sayıları
+    setups = getattr(an, "required_setups", None) or []
+    n_auth = sum(1 for r in setups if getattr(r, "setup_id", "") == "unknown_author")
+    n_opc = sum(1 for o in (getattr(an, "os_projects", None) or []) if getattr(o, "opc", None))
+    n_gsd = sum(sum((getattr(s, "gsd", None) or {}).values()) for s in (getattr(an, "stations", None) or []))
+    inv = [t for n, t in ((n_auth, f"{n_auth} tanınmayan author"), (n_opc, f"OPC bağlantılı {n_opc} OS projesi"),
+                          (n_gsd, f"{n_gsd} GSD cihazı")) if n]
+    st = _dim_state(fs, gap)
+    if st == DIM_READY and not inv:
+        return (label, DIM_NO_DATA, "Backup'ta 3. parti öğesi tespit edilmedi; PC tarafı (DLL / OCX, sürücü, 3. parti yazılım) "
+                                    "backup'tan okunmaz: Compatibility Tool çıktısı gerekir.")
+    if inv:
+        parts.append(", ".join(inv))
+    return (label, st, "; ".join(parts) or "bulgu yok")
+
+
 def readiness_dimensions(an: Analysis) -> list[tuple[str, str, str]]:
-    """6 boyutlu hüküm: [(boyut, durum, kısa not)]. Yalnız doğrulanmış bulgular durumu belirler; kontrol edilemeyen veya teyit
+    """10 boyutlu hüküm (ilk 6 boyut hükmü belirler; Library / Network / Third-party / Backup confidence kesittir): [(boyut, durum, kısa not)]. Yalnız doğrulanmış bulgular durumu belirler; kontrol edilemeyen veya teyit
     bekleyen maddeler 'Koşullu' / 'Veri yetersiz' yapar. `decision()` ile çelişmez (blocking = 'Hazır değil')."""
     allf = list(getattr(an, "all_findings", None) or an.findings)
     ver = [f for f in allf if f.verified]
@@ -721,6 +809,12 @@ def readiness_dimensions(an: Analysis) -> list[tuple[str, str, str]]:
         gap_dim[dimension_of(cid)] += 1
     out = []
     for key, label in DIMENSIONS:
+        if key in EXTRA_DIMENSIONS:          # kesit boyutları: hükmü etkilemez (`_VERDICT_DIMS` dışında)
+            try:
+                out.append(_extra_dimension(an, key, label, ver, unv))
+            except Exception:  # noqa: BLE001 - eksik alanlı Analysis: boyut değerlendirilemedi
+                out.append((label, DIM_NO_DATA, "Boyut bu girdiden hesaplanamadı."))
+            continue
         fs = by_dim.get(key, [])
         gap = gap_dim.get(key, 0) + unv_dim.get(key, 0)
         if key == "site":
@@ -959,9 +1053,12 @@ def _version_bullets(an: Analysis) -> list[str]:
     if pdm and not any(pdm) and n_no_export:
         items.append(f"**PDM:** export'u olan station'larda tespit edilmedi (PDM_PARAM 0); {n_no_export} station'ın HW export'u yok, "
                      "orada kontrol edilmedi.")
-    elif pdm:
-        items.append("**PDM:** " + ("kullanılmıyor (tüm HW export'larında PDM_PARAM 0)." if not any(pdm) else
-                                    "PDM ile parametrelenmiş cihaz var: " + ", ".join(s.name for s in an.stations if s.pdm_used) + "."))
+    elif pdm and any(pdm):
+        items.append("**PDM:** PDM ile parametrelenmiş cihaz var: " + ", ".join(s.name for s in an.stations if s.pdm_used) + ".")
+    elif pdm:       # yalnız HW export okundu: 'kullanılmıyor' denmez, okunan kaynak sayısı yazılır (negative.py)
+        from .negative import NegativeEvidence
+        items.append("**PDM:** " + NegativeEvidence("pdm").observe("hw_export", False).text()
+                     + ". Okunan: tüm HW export'larında PDM_PARAM 0.")
     m = an.manual
     from . import licenses
     bk = licenses.po_from_backup(an)
@@ -2004,6 +2101,55 @@ def _open_section(an: Analysis, doc: list) -> None:
     doc.append(Bullets(items))
 
 
+def _source_files(src) -> tuple[list, int]:
+    """`an.sources` (SourceInventory / liste / SourceContainer listesi; başka ajan ekler) -> (SourceFile'lar, container sayısı)."""
+    items = src if isinstance(src, (list, tuple)) else [src]
+    files, n_cont = [], 0
+    for it in items:
+        conts = getattr(it, "containers", None)
+        if conts is None:
+            conts = [it] if hasattr(it, "sources") else []
+        for c in conts:
+            n_cont += 1
+            files += list(getattr(c, "sources", None) or [])
+    return files, n_cont
+
+
+def source_cmt_lines(an: Analysis) -> list[str]:
+    """Source-code availability + CMT / Control Modules satırları (PROMPT_V2 31 / 34; HTML / MD full). Veri alanları yoksa
+    (`an.sources` / `an.chart_store`) 'incelenmedi (okuyucu yok)'; var ama boşsa 'tespit edilmedi'. Block ↔ source / CM eşlemesi
+    backup'tan okunmaz, bu açıkça yazılır."""
+    out = []
+    src = getattr(an, "sources", None)
+    if src is None:
+        out.append("**Source-code availability:** incelenmedi (okuyucu yok); block ↔ source eşlemesi okunamadı.")
+    else:
+        files, n_cont = _source_files(src)
+        stl = sum(1 for f in files if getattr(f, "kind", "") == "STL")
+        scl = sum(1 for f in files if getattr(f, "kind", "") == "SCL")
+        if stl + scl:                         # SCL compile control (.INP) kaynak dosyası sayılmaz
+            out.append(f"**Source-code availability:** Source dosyası: {stl + scl} (STL {stl}, SCL {scl}); "
+                       "block ↔ source eşlemesi okunamadı.")
+        else:
+            seen = f"{n_cont} container okundu" if n_cont else "source container bulunamadı"
+            out.append(f"**Source-code availability:** source dosyası tespit edilmedi ({seen}); "
+                       "block ↔ source eşlemesi okunamadı.")
+    store = getattr(an, "chart_store", None)
+    recs = []
+    for st in (store if isinstance(store, (list, tuple)) else [store] if store is not None else []):
+        recs += list(getattr(st, "records", None) or [])
+    if store is None:
+        out.append("**CMT / Control Modules:** tespit edilmedi (okuyucu yok).")
+    elif recs:
+        cfc = sum(1 for r in recs if getattr(r, "kind", "") == "CFC")
+        sfc = sum(1 for r in recs if getattr(r, "kind", "") == "SFC")
+        out.append(f"**CMT / Control Modules:** chart kaydı: {len(recs)} (CFC {cfc}, SFC {sfc}); "
+                   "control module tipi (CMT) ↔ block eşlemesi okunamadı.")
+    else:
+        out.append("**CMT / Control Modules:** chart kaydı tespit edilmedi; control module tipi (CMT) eşlemesi okunamadı.")
+    return out
+
+
 def _readiness_section(an: Analysis, doc: list) -> None:
     cov = coverage_rows(an)[0]
     gaps = [r for r in cov if r[1] != "Var" or str(r[3]).strip() not in ("", "-")]
@@ -2016,6 +2162,8 @@ def _readiness_section(an: Analysis, doc: list) -> None:
     if gaps:
         doc.append(Table(["Kontrol", "Durum", "Kaynak", "Analize etkisi"], gaps, "Backup yeterliliği",
                          badge_cols=[1], widths=[24, 10, 30, 36]))
+    doc.append(Heading(2, "Source ve control module"))
+    doc.append(Bullets(source_cmt_lines(an)))
     doc.append(Heading(1, "Teklif için girdiler", fold=True))
     doc.append(Para("Sayılar backup'tan; süre / fiyat üretilmez. Backup'tan okunamayan satırlar müşteriden istenmeli."))
     doc.append(Table(["Girdi", "Değer", "Kaynak"], quote_rows(an)[0], widths=[28, 46, 26]))
@@ -2023,11 +2171,15 @@ def _readiness_section(an: Analysis, doc: list) -> None:
     if reqs:
         doc.append(Heading(1, confirm.DATA_HEADING, fold=True))
         doc.append(Para("Backup'ta olmayan ya da okunamayan veri; her madde için nedeni ve nereden alınacağı yazılı."))
-        doc.append(Table(list(confirm.DATA_COLUMNS), [r.row() for r in reqs], widths=[28, 34, 28, 10]))
+        # müşteri girdi matrisi: 6 sütun (backup sağlar mı + sağlanmazsa etkisi dahil); Excel 'Istenecek_Veri' ile aynı satırlar
+        doc.append(Table(list(confirm.DATA_COLUMNS_FULL), [r.row_full() for r in reqs], widths=[19, 21, 16, 17, 10, 17]))
     if site:
         doc.append(Heading(1, confirm.SITE_HEADING, fold=True))
         doc.append(Para("Backup online durumu göstermez; aşağıdakiler sahada (ES, OS, AS) kontrol edilir."))
-        doc.append(Table(list(confirm.SITE_COLUMNS), [r.row() for r in site], widths=[32, 20, 38, 10]))
+        shown = site[:SITE_COMPACT_MAX]
+        doc.append(Table(list(confirm.SITE_COLUMNS), [r.row() for r in shown], widths=[32, 20, 38, 10]))
+        if len(site) > len(shown):
+            doc.append(Para(_more(len(site) - len(shown), confirm.SHEET_SITE, "madde")))
 
 
 def _diag_section(an: Analysis, doc: list) -> None:

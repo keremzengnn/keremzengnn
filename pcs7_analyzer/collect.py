@@ -38,6 +38,9 @@ _MAX_DBF = 50_000_000          # hOmSave7 / global DBF'leri küçüktür; büyü
 _MAX_TEXT = 50_000_000
 _MAX_NETZE = 64_000_000        # S7Netze/S7NONFGX.tab / .lnk / .id
 _MAX_UMF = 16_000_000         # Global/S7hMetaData.umf (HW katalog)
+_MAX_CHART_STORE = 8 * 1024 * 1024               # ES_LOC/<n>/ENV/DOTS02.DAT + DOTS00.IDX (yalnız bu iki dosya; diğer DOTS* 256 KB)
+_CHART_STORE_FILES = ("dots02.dat", "dots00.idx")
+_SOURCE_TEXT_EXT = (".awl", ".scl", ".inp", ".src")   # s7asrcom kaynak metinleri: müşteri kaynak kodu, içerik pakete girmez
 _MAX_TRANSFERLOG = 50_000_000  # OS compile TransferLog zip'i (PO okuma)
 
 
@@ -58,6 +61,8 @@ def needed(rel: str, size: int, wincc_dirs: tuple[str, ...] = ()) -> bool:
     low = rel.lower().replace(NESTED_SEP, "/")
     name = low.rsplit("/", 1)[-1]
     in_wincc = "/wincproj/" in f"/{low}" or any(low.startswith(d) for d in wincc_dirs)
+    if "/s7asrcom/" in f"/{low}" and name.endswith(_SOURCE_TEXT_EXT):
+        return False                                  # STL / SCL kaynak metni müşteri kaynak kodu: yalnız DBF listesi (s7sources) alınır
     if name.endswith(_ALWAYS_EXT):
         return True
     if name in ("subblk.dbf", "subblk.dbt", "baustein.dbf", "symlist.dbf", "linkhrs.lnk"):
@@ -124,6 +129,8 @@ def _discovery_needed(low: str, name: str, size: int) -> bool:
         return size <= 64 * 1024 * 1024               # Plant Hierarchy / nesne veritabanı: hiyerarşi ağacı çıkarımı için
     if name.endswith(".xdb") and "/xdbs/" in p:
         return size <= 8 * 1024
+    if name in _CHART_STORE_FILES and "/env/" in p and "/es_loc/" in p:
+        return size <= _MAX_CHART_STORE               # chart adı deposu (DOTS02.DAT kayıtları, DOTS00.IDX ad indeksi): parsers.cfc_charts
     if name.startswith("dots") and "/env/" in p and ("/es_glob/" in p or "/es_loc/" in p):
         return size <= 256 * 1024                     # UNIT altındaki büyük DOTS depoları bu kurala girmez
     if "/es_loc/" in p and "/gen/" in p and name in ("loadrefs.log", "loadprot.log"):
@@ -148,6 +155,8 @@ def deep_candidate(rel: str, size: int) -> str:
     name = low.rsplit("/", 1)[-1]
     if "/wincproj/" in p:
         return ""
+    if "/s7asrcom/" in p and name.endswith(_SOURCE_TEXT_EXT):
+        return ""                                     # derin pakette de müşteri kaynak kodu alınmaz
     if "/es_loc/" in p and "/unit/" in p and name.endswith(_DEEP_UNIT_EXT):
         return "chart deposu (UNIT)"
     if "/es_loc/" in p and "/gen/" in p and name.endswith(_DEEP_GEN_EXT):

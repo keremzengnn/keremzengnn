@@ -125,9 +125,6 @@ SCOPE_QUALIFIER = re.compile(
     r"\btüm\b[^.;|\n]{0,60}(?:export|klasör|kaynak|HW|proje)|\d+\s*/\s*\d+\s+(?:kaynak|klasör|export)", re.I)
 
 
-_FLAG_LINE = re.compile(r"Opsiyon\s+durumu\b", re.I)
-
-
 def _sentences(text: str):
     for part in re.split(r"(?<=[.;])\s+|\n", text):
         if part.strip():
@@ -137,9 +134,6 @@ def _sentences(text: str):
 def absolute_claims(text: str) -> list[str]:
     """Kapsamsız 'yok / kullanılmıyor / 0 script' iddiaları (eşleşen parçalar). Kapsam ifadeli cümle iddia sayılmaz."""
     out = []
-    # lisans girdisi bayrak satırı ('Opsiyon durumu: SFC Visualization: yok; BATCH: backup'tan okunamaz (manuel giriş)'): her bayrağın
-    # dayanağı (okunan OS / block klasörü) licenses.py'de bayrak başına tutulur, okunamayanlar aynı satırda açıkça yazılır
-    text = "\n".join(ln for ln in text.split("\n") if not _FLAG_LINE.search(ln))
     for s in _sentences(text):
         if SCOPE_QUALIFIER.search(s):
             continue

@@ -81,3 +81,45 @@ def test_comm_std_and_min_version(tmp_path):
         raise AssertionError("NotChecked bekleniyordu")
     except NotChecked:
         pass
+
+
+# ---------------- PROFIBUS / PROFINET satırları (hOmSave7 ağacı olguları, DP adresi çıktıya alınmaz) ----------------
+def _node(**kw):
+    from pcs7_analyzer.parsers.hwtree import HwNode
+    base = dict(project="P", station="AS01", station_type="S7400", subsys="DP", address="", rack=None, slot=None, subslot=None,
+                objtyp=1, family="", mlfb="", mlfb_src="", fw="", fw_src="", gsd="", confidence="high", source="s", role="head")
+    base.update(kw)
+    return HwNode(**base)
+
+
+def _bus_rows(tmp_path, nodes, s7netze):
+    from pcs7_analyzer.readiness import coverage_table
+    an = analyze(build_demo_project(tmp_path))
+    an.hw_tree = nodes
+    an.discovery.markers["s7netze"] = s7netze
+    return {r.key: r for r in coverage_table(an)}
+
+
+def test_profibus_row_classes(tmp_path):
+    r = _bus_rows(tmp_path / "a", [], 0)["profibus"]
+    assert r.reason == "A" and "S7Netze/ backup'ta yok" in r.missing
+    ok = [_node(dp_system=1, address_conf="high", dp_baud="1.5 Mbit/s", dp_baud_conf="low")]
+    r = _bus_rows(tmp_path / "b", ok, 3)["profibus"]
+    assert r.reason == "C" and "DP adresi çıktıya alınmaz" in r.missing and ".cfg ile doğrulanmadı" in r.missing
+    assert "baud hızı 1 head için okundu" in r.read
+    r = _bus_rows(tmp_path / "c", [_node()], 3)["profibus"]
+    assert r.reason == "B" and "bağlanamadı" in r.missing
+
+
+def test_profinet_row_classes(tmp_path):
+    r = _bus_rows(tmp_path / "a", [_node(subsys="PN", pn_io_system=100)], 3)["profinet"]
+    assert r.reason == "C" and "IO system no okundu" in r.read
+    r = _bus_rows(tmp_path / "b", [_node()], 3)["profinet"]
+    assert r.reason == "A" and "tespit edilmedi" in r.missing
+
+
+def test_batch_rc_ph_use_evidence_counter(tmp_path):
+    rows = _bus_rows(tmp_path, [], 0)
+    for k in ("batch", "route_control"):
+        assert "tespit edilmedi (1/5 kaynak okundu" in rows[k].missing and "kullanılmadığı anlamına gelmez" in rows[k].missing
+    assert "tespit edilmedi (1/4 kaynak okundu" in rows["ph"].missing

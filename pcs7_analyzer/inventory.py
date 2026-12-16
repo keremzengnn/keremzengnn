@@ -83,6 +83,11 @@ class Inventory:
     plant_hier: list = field(default_factory=list)       # [(proje etiketi, AMDBase.db rel, parsers.plant_hierarchy.PlantHierarchy)] (eski kopyalar hariç)
     folder_rows: list = field(default_factory=list)      # 'Block klasörleri' satırlarıyla paralel: (proje klasörü, AS etiketi, station, S7 program, dolu mu)
     chart_rows: list = field(default_factory=list)       # analyze.chart_count_rows sonucu (AS başına chart sayımı)
+    folder_dbf: list = field(default_factory=list)       # folder_rows ile paralel: block klasörünün SUBBLK.DBF rel yolu (chart ↔ block eşlemesi)
+    chart_store_rows: list = field(default_factory=list)  # analyze.collect_chart_stores satırları (DOTS02: CFC / SFC / sistem, PH eşleşmesi)
+    chart_paths: dict = field(default_factory=dict)      # {proje klasörü: {chart adı (küçük harf): PH yolu}} (yalnız 'Chart özeti' sayfası)
+    chart_custom: list = field(default_factory=list)     # analyze.collect_chart_custom satırları (AS başına custom / SIS block'lu chart'lar)
+    source_rows: list = field(default_factory=list)      # analyze.collect_sources satırları (s7asrcom: STL / SCL source sayısı)
     loadprot: dict = field(default_factory=dict)         # analyze.loadprot_by_label sonucu (AS başına ES'te son yükleme, LOADPROT.LOG)
     os_details: dict = field(default_factory=dict)       # {OS proje yolu: parsers.os_detail.OsDetail} (analizden ya da burada okunur)
     po: object = None                                    # parsers.po_count.PoEstimate (Mevcut durum 'Lisans / PO'; analizle aynı okuyucu)
@@ -844,6 +849,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
             folders.rows.append([proj, as_lab, "", f"HATA: {e}", ""])
             chart_cells.append("")
             inv.folder_rows.append((_project_dir(info), label, lk.station_name if lk else "", lk.program_name if lk else "", False))
+            inv.folder_dbf.append(info.dbf)
             folder_paths.append(info.path)
             continue
         if _is_h_spare_program(info, bf, d, bm):
@@ -864,6 +870,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
                              _attention_cell(cats)])
         chart_cells.append(_chart_cell(bf))
         inv.folder_rows.append((_project_dir(info), label, lk.station_name if lk else "", lk.program_name if lk else "", bool(bf.counts)))
+        inv.folder_dbf.append(info.dbf)
         for n in subblk.chart_counters(bf).get("notes", ()):
             inv.warnings.append(f"{info.path}: {n}")
         folder_paths.append(info.path)
@@ -1244,6 +1251,16 @@ def os_detail_rows(det, inv: Inventory | None = None, o=None) -> list[list[str]]
             "FOUND" if n_saved >= n_c else "PARTIAL")
     add("Bağlantılar (named / TCP/IP / OPC)", _conn_cell(det), "connections")
     add("Proje dilleri", _lang_text(det), "languages")
+    if det.languages_filled:
+        rows.append(["Proje dili (metni dolu)", ", ".join(det.languages_filled), "Okundu", ""])
+    if det.tags:
+        t = det.tags
+        add("Tag (WinCC)", f"iç {t.get('internal', 0)} · dış {t.get('external', 0)} · toplam {t.get('total', 0)}"
+            + (f" · bağlantısı çözülemeyen {t['unresolved']}" if t.get("unresolved") else ""), "tags")
+    if det.alarm_by_class or det.alarm_priorities:
+        add("Alarm sınıf / öncelik",
+            "class " + (", ".join(f"{k}: {v}" for k, v in det.alarm_by_class.items()) or "-")
+            + " · öncelik " + (", ".join(f"{k}: {v}" for k, v in det.alarm_priorities.items()) or "-"), "alarm")
     if det.alarm_languages:
         rows.append(["Alarm metin dilleri", ", ".join(det.alarm_languages), "Okundu", ""])
     add("Time synchronization (OS)", _time_sync_text(det), "time_sync")
@@ -1271,7 +1288,8 @@ def os_detail_rows(det, inv: Inventory | None = None, o=None) -> list[list[str]]
                                                                       ("user_archives", "user archive"), ("report_jobs", "report job"))
                                       if k in ar) or "-", "archive")
     u = det.users
-    add("User Administrator", " · ".join(f"{lab} {u[k]}" for k, lab in (("users_groups", "kullanıcı + grup"), ("areas", "area"),
+    add("User Administrator", " · ".join(f"{lab} {u[k]}" for k, lab in (("users_groups", "kullanıcı + grup"), ("users", "kullanıcı"),
+                                                                       ("groups", "grup"), ("areas", "area"),
                                                                        ("permissions", "permission")) if k in u) or "-", "users")
     o_ = det.options
     names = [lab for k, lab in (("web_navigator", "Web Navigator"), ("opc_da_config", "OPC DA"), ("redundancy_data", "Redundancy"),
@@ -2045,6 +2063,19 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     if inv.chart_rows:      # AS başına tek satırda: 'AS01: N chart (hiyerarşide) · M sistem chart'ı · K SFC'
         from .analyze import chart_line
         rows.append(["Chart", "Chart sayımı", chart_line(inv.chart_rows)])
+    if inv.chart_store_rows:   # ES chart deposu (DOTS02): 'N chart CFC · M SFC · K sistem; hiyerarşiye bağlı X'
+        from .analyze import chart_store_line
+        rows.append(["Chart", "Chart kayıtları (ES)", chart_store_line(inv.chart_store_rows)])
+    if inv.chart_custom:       # chart adı yok: yalnız sayı (adlar 'Chart özeti' sayfasında)
+        from .analyze import chart_custom_text
+        txt = chart_custom_text(inv.chart_custom)
+        if txt:
+            rows.append(["Chart", "Custom / SIS block'lu chart", txt + " -> 'Chart özeti' sayfası"])
+    if inv.source_rows:
+        from .analyze import sources_text
+        txt = sources_text(inv.source_rows)
+        if txt:
+            rows.append(["Source", "S7 source (STL / SCL)", txt])
     if inv.loadprot:        # yalnız LOADPROT.LOG okunduysa: AS başına ES'te son yükleme tarihi (bilgi; online AS ile karşılaştırılmadı)
         from .analyze import loadprot_text
         rows.append(["Yükleme", "Son yükleme (log)", loadprot_text(inv.loadprot)])
@@ -2186,6 +2217,80 @@ def _chart_counts(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
             "Birden çok AS'li projede hiyerarşiye atanmış chart AS'e bölünemez, proje toplamı: " + "; ".join(proj) + ".")
 
 
+CHART_SUMMARY_SHEET = "Chart özeti"
+CHART_SUMMARY_HEADERS = ["AS", "Chart", "PH yolu", "Custom block sayısı", "Block'lar"]
+CHART_SUMMARY_MAX = 5000
+XLSX_ONLY_SHEETS = (CHART_SUMMARY_SHEET,)            # chart adları envanter.html'e yazılmaz, yalnız envanter.xlsx'e
+
+
+def _chart_data(src: Source, d: DiscoveryResult, inv: Inventory, analysis=None) -> None:
+    """ES chart deposu (DOTS02: CFC / SFC / '@' sistem + PH eşleşmesi), chart başına custom / SIS block ('Chart özeti' sayfası) ve
+    s7asrcom source sayısı. Analizin okuduğu varsa o (tekrar okunmaz), yoksa burada. Hepsi yoksa sayfa / satır yazılmaz."""
+    from .analyze import as_project_dirs, collect_chart_custom, collect_chart_stores, collect_sources
+    stale, _ = _stale_dirs(inv)
+    if analysis is not None and hasattr(analysis, "chart_store_info"):
+        inv.chart_store_rows = [r for r in analysis.chart_store_info if r["project_dir"] not in stale]
+        inv.chart_paths = dict(getattr(analysis, "chart_paths", {}) or {})
+        inv.chart_custom = [r for r in (getattr(analysis, "chart_custom", None) or []) if r["project_dir"] not in stale]
+        inv.source_rows = [r for r in (getattr(analysis, "source_info", None) or []) if r["project_dir"] not in stale]
+    else:
+        pdirs = [p for p in as_project_dirs(d) if p not in stale]
+        ph = {(rel.rsplit("/", 2)[0] if rel.count("/") >= 2 else ""): p for _lab, rel, p in inv.plant_hier}
+        errors: list = []
+        inv.chart_store_rows, inv.chart_paths = collect_chart_stores(src, pdirs, ph, errors=errors)
+        folders = [(pd, lab, st, prog, dbf) for (pd, lab, st, prog, filled), dbf in zip(inv.folder_rows, inv.folder_dbf)
+                   if filled and pd not in stale]
+        if folders:
+            inv.chart_custom = collect_chart_custom(src, folders, inv.chart_paths, skip=stale, errors=errors)
+        inv.source_rows = collect_sources(src, pdirs, errors=errors)
+        for rel, why in errors:
+            if "pakette içerik yok" not in why:          # paket manifestinde listeli, içeriği pakette olmayan dosya: eksik veri, uyarı değil
+                inv.warnings.append(f"{rel}: chart / source verisi okunamadı: {why}")
+    rows = []
+    for r in sorted(inv.chart_custom, key=lambda x: x["label"].lower()):
+        for c in r["rows"][:CHART_SUMMARY_MAX]:
+            rows.append([r["label"], c["chart"], c["ph_path"], c["count"], ", ".join(c["blocks"])])
+    if rows:
+        inv.sheets.append(Sheet(CHART_SUMMARY_SHEET, list(CHART_SUMMARY_HEADERS), rows, widths=[14, 28, 44, 12, 80], wrap_cols=[4],
+                                note="Yalnız custom (integratör, şifreli tanınmayan author) veya F-System (SIS) block'u kullanan chart'lar; "
+                                     "her AS içinde custom block sayısı çoktan aza. Kaynak: ES chart listesi + son compile'ın LOADREFS.LOG "
+                                     "kaydı (chart içi yerleşim ve parametre okunmaz). Custom block sayısı = chart'taki instance adedi."))
+
+
+def _cpu_params_sheet(inv: Inventory) -> None:
+    """'CPU parametreleri' sayfası: merkezi CPU başına scan cycle monitoring, comm load, local data, cyclic interrupt aralıkları;
+    ağaçtan (hOmSave7) okunamayan alan '-'. Ayrıca PROFIBUS baud (master system başına). Veri yoksa sayfa yazılmaz."""
+    cpu_rows: list = []
+    baud: dict = {}
+    seen: set = set()
+    for n in sorted(inv.hw_tree, key=lambda x: (x.project, x.station.lower(), x.rack if x.rack is not None else -1,
+                                                x.slot if x.slot is not None else -1)):
+        if n.subsys == "central" and n.role == "module" and n.cpu_params is not None:
+            key = (n.project, n.station, n.rack, n.slot)
+            if key in seen:
+                continue
+            seen.add(key)
+            p = n.cpu_params
+            cyc = " · ".join(f"OB{ob} {iv} ms" for ob, (_pr, iv, _ph) in sorted(p.cyclic_ob.items())) or "-"
+            cpu_rows.append([n.station, n.family or n.mlfb or "-", "-" if n.rack is None else n.rack, "-" if n.slot is None else n.slot,
+                             p.cycle_monitor_ms if p.cycle_monitor_ms is not None else "-",
+                             p.comm_load_pct if p.comm_load_pct is not None else "-",
+                             p.local_data_total if p.local_data_total is not None else "-", cyc])
+        if n.subsys == "DP" and n.role == "head" and getattr(n, "dp_baud", ""):
+            baud.setdefault((n.station, n.dp_system, n.dp_baud), set()).add(n.obj_id)
+    if cpu_rows:
+        inv.sheets.append(Sheet("CPU parametreleri",
+                                ["Station", "CPU", "Rack", "Slot", "Scan cycle monitoring (ms)", "Comm load (%)",
+                                 "Local data (byte)", "Cyclic interrupt aralıkları"],
+                                cpu_rows, widths=[26, 22, 7, 7, 14, 12, 14, 70], wrap_cols=[7],
+                                note="HW Config CPU properties (hOmSave7): Cycle / Clock memory, Local Data ve Cyclic interrupts "
+                                     "sekmeleri. Okunamayan alan '-'."))
+    if baud:
+        inv.sheets.append(Sheet("PROFIBUS baud", ["Station", "DP master system", "Baud", "Slave sayısı"],
+                                [[st, "-" if sy is None else sy, bd, len(ids)] for (st, sy, bd), ids in sorted(baud.items(), key=lambda kv: (kv[0][0].lower(), kv[0][1] or 0))],
+                                widths=[26, 16, 16, 12], note="PROFIBUS master system başına bus hızı (S7Netze subnet kaydı)."))
+
+
 def _loadprot(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     """AS başına ES'te son yükleme tarihi (`inv.loadprot`; LOADPROT.LOG yoksa / okunamazsa boş, satır yazılmaz)."""
     from .analyze import collect_loadprot, loadprot_by_label
@@ -2271,6 +2376,7 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
     stage("Symbol table", _symbols, src, d, inv)
     stage("Plant Hierarchy", _plant_hierarchy, src, d, inv)
     stage("Chart sayımı", _chart_counts, src, d, inv)
+    stage("Chart deposu / chart başına block / source", _chart_data, src, d, inv, analysis)
     stage("ES son yükleme (LOADPROT)", _loadprot, src, d, inv)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
@@ -2282,6 +2388,7 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
     stage("NetPro bağlantıları", _netpro, src, d, inv)
     stage("OS rol kanıtı", _os_role_evidence, inv)
     stage("Hardware", _hardware, inv)
+    stage("CPU parametreleri", _cpu_params_sheet, inv)
     stage("Backup kapsamı", _coverage_sheets, inv, analysis)
     log("Yapı tanısı...")
     inv.diagnostics = stage("Yapı tanısı", diagnostics, src, log) or ""
@@ -2319,7 +2426,8 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
 
 # Envanter sayfa sırası; listede olmayan (yeni) sayfalar 'Bloklar'dan sonra gelir. Boş sayfa yazılmaz.
 # 'Teyit edilecekler' her zaman sonda.
-SHEET_ORDER = ("Mevcut durum", "Hardware", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus", "Plant hierarchy", None, "OS projeleri", OS_DETAIL_SHEET, "WinCC bağlantıları", "Bağlantılar", "Arayüzler",
+SHEET_ORDER = ("Mevcut durum", "Hardware", "CPU parametreleri", "PROFIBUS baud", "Block klasörleri", "Bloklar", "Blok detayı", "Modbus",
+               "Plant hierarchy", CHART_SUMMARY_SHEET, None, "OS projeleri", OS_DETAIL_SHEET, "WinCC bağlantıları", "Bağlantılar", "Arayüzler",
                "Projeler", "Backup kapsamı", confirm_mod.SHEET_DATA_INV, confirm_mod.SHEET_SITE_INV, "Uyarılar",
                confirm_mod.SHEET_INVENTORY)
 
@@ -2384,7 +2492,7 @@ def write_xlsx(inv: Inventory, path: Path, sheets: list[Sheet] | None = None) ->
 def render_html(inv: Inventory) -> str:
     e = html.escape
     toc, body = [], []
-    for i, s in enumerate(x for x in inv.sheets if x.rows):
+    for i, s in enumerate(x for x in inv.sheets if x.rows and x.name not in XLSX_ONLY_SHEETS):
         title = confirm_mod.HEADING if s.name == confirm_mod.SHEET_INVENTORY else s.name
         sid = "teyit" if title == confirm_mod.HEADING else f"t{i}"
         toc.append(f'<a href="#{sid}">{e(title)} ({len(s.rows)})</a>')

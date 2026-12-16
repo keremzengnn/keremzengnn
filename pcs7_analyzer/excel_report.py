@@ -509,9 +509,9 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append(cells)
     _no_data(rows, "bulgu yok ve kontrol edilemeyen kontrol yok")
     wb.add_sheet("Bulgular", rows, header_rows={0}, filter_row=0, freeze=1, widths=[8, 28, 10, 10, 100, 60, 50])
-    rows = [list(confirm.DATA_COLUMNS)] + [[Cell(c, "wrap") for c in r.row()] for r in confirm.data_requests(an)]
+    rows = [list(confirm.DATA_COLUMNS_FULL)] + [[Cell(c, "wrap") for c in r.row_full()] for r in confirm.data_requests(an)]
     _no_data(rows, "istenecek ek veri yok")
-    wb.add_sheet(confirm.SHEET_DATA, rows, header_rows={0}, filter_row=0, freeze=1, widths=[48, 62, 56, 12])
+    wb.add_sheet(confirm.SHEET_DATA, rows, header_rows={0}, filter_row=0, freeze=1, widths=[44, 52, 40, 48, 12, 48])
     rows = [list(confirm.SITE_COLUMNS)] + [[Cell(c, "wrap") for c in r.row()] for r in confirm.site_checks(an)]
     _no_data(rows, "saha kontrolü yok")
     wb.add_sheet(confirm.SHEET_SITE, rows, header_rows={0}, filter_row=0, freeze=1, widths=[56, 36, 70, 12])

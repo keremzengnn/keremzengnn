@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from .fmt import fmt_num
 from .mlfb_info import describe
 from .model import CONFIDENCE_LEVELS, EVIDENCE_CLASSES, RISK_LEVELS, Confidence, Severity
+from .negative import NegativeEvidence
 
 VAR, KISMEN, YOK, VERI_YOK = "Var", "Kısmen", "Yok", "VERİ YOK"
 KANIT, CIKARIM, VARSAYIM = "KANIT", "ÇIKARIM", "VARSAYIM"
@@ -508,7 +509,19 @@ def cov_facts(o) -> dict:
         "batch_files": int(mk.get("batch", 0)), "rc_files": int(mk.get("routecontrol", 0)),
         "loadprot_files": int(mk.get("loadprot", 0)), "loadprot_read": bool(getattr(o, "loadprot", None)),
         "hw_found": bool(d.cfg_exports or d.s7h_files or mk.get("homsave7")),
+        **_bus_facts(getattr(o, "hw_tree", None) or []),
     }
+
+
+def _bus_facts(nodes) -> dict:
+    """PROFIBUS / PROFINET olguları: hOmSave7 HW ağacı düğümlerinden (HwNode; yalnız sayım, adres / hız çıktıya yazılmaz)."""
+    heads = [n for n in nodes if getattr(n, "role", "") == "head"]
+    dp = [n for n in heads if getattr(n, "subsys", "") == "DP"]
+    pn = [n for n in heads if getattr(n, "pn_io_system", None) is not None or getattr(n, "subsys", "") == "PN"]
+    return {"tree_nodes": len(nodes), "dp_heads": len(dp),
+            "dp_heads_sys": sum(1 for n in dp if n.dp_system is not None and getattr(n, "address_conf", "")),
+            "dp_heads_baud": sum(1 for n in dp if getattr(n, "dp_baud", "")),
+            "pn_heads": len(pn), "pn_heads_sys": sum(1 for n in pn if n.pn_io_system is not None)}
 
 
 def _n(n: int, unit: str) -> str:
@@ -632,8 +645,9 @@ def coverage_table(o) -> list[CoverageRow]:
         add("ph", "Process Historian", exp_h, f"Evet · PH PC station: {', '.join(f['ph_pcs'][:3])}", "Kısmen · yalnız PC station rolü",
             "PH sürümü ve update seviyesi backup'ta yok: desteklenen yol sürüme bağlı", "Evet: PH PC'sinin Installed Software listesi", KISMEN, "F")
     else:
+        ev = NegativeEvidence("process_historian").observe("pc_station", False if f["netpro"] else None)
         add("ph", "Process Historian", exp_h, "Hayır", "Hayır",
-            "PH PC station backup'ta görünmüyor: PH / Information Server kullanımı ve sürümü bilinmiyor", "Evet: müşteriden PH / IS bilgisi",
+            f"Process Historian {ev.text()}: PH / Information Server kullanımı ve sürümü bilinmiyor", "Evet: müşteriden PH / IS bilgisi",
             VERI_YOK, "F", "medium")
     # 11 Lisans / Installed Software
     exp_l = "Installed Software export (.csv), ALM 'License keys' export (.csv), PCS 7 License Information"
@@ -698,17 +712,50 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
             "SFC izi bulunamadı: SFC kullanılmadığı anlamına gelmez, chart dosyaları ve system block'lar backup'ta görünmüyor",
             "Hayır", YOK, "A", "medium")
     # PROFIBUS / PROFINET (HW Config verisi içinde; adres / baud / topoloji okunmaz)
+    ext_cfg = "Evet: HW Config export'u (.cfg)" if not f["cfg"] else "Hayır"
+    mod_read = "Kısmen · yalnız slave / cihaz modülleri" if f["hw_read"] else "Hayır"
     for key, sub, exp, miss in (
-            ("profibus", "PROFIBUS DP", "HW Config: DP master system, slave modülleri (hOmSave7/, .cfg export)",
-             "DP slave adresi, baud hızı ve master system ataması okunmadı: PROFIBUS topolojisi HW Config'ten alınmalı"),
+            ("profibus", "PROFIBUS DP", "HW Config: DP master system, slave modülleri (hOmSave7/, S7Netze/, .cfg export)",
+             "DP slave head ↔ master system ataması ve PROFIBUS baud hızı okunamadı: PROFIBUS topolojisi HW Config'ten alınmalı"),
             ("profinet", "PROFINET IO", "HW Config: PN IO system, PN cihazları (hOmSave7/, .cfg export)",
-             "PN device number, IO system kodu ve topoloji okunmadı: PROFINET yapısı HW Config / NetPro'dan alınmalı")):
-        if hw:
-            add(key, sub, exp, hw_txt, "Kısmen · yalnız slave / cihaz modülleri" if f["hw_read"] else "Hayır", miss,
-                "Evet: HW Config export'u (.cfg)" if not f["cfg"] else "Hayır", KISMEN, "B", "medium")
-        else:
+             "PN IO system ve PN device number okunamadı: PROFINET yapısı HW Config / NetPro'dan alınmalı")):
+        if not hw:
             add(key, sub, exp, "Hayır", "Hayır", "HW Config verisi backup'ta yok: " + miss.split(": ")[0],
                 "Evet: HW Config export'u (.cfg)", YOK, "A")
+        elif key == "profibus":
+            if not f["s7netze"]:
+                add(key, sub, exp, hw_txt, mod_read,
+                    "S7Netze/ backup'ta yok: DP master system ataması ve baud hızı okunamaz; DP adresi çıktıya alınmaz (karar)",
+                    ext_cfg, KISMEN, "A", "medium")
+            elif f["dp_heads"] and f["dp_heads_sys"]:
+                baud = (f"baud hızı {f['dp_heads_baud']} head için okundu" if f["dp_heads_baud"] else "baud hızı okunamadı")
+                add(key, sub, exp, hw_txt, f"Kısmen · {f['dp_heads_sys']} / {f['dp_heads']} DP slave head: master system ataması; {baud}",
+                    "DP adresi çıktıya alınmaz (karar); master system ve baud hızı hOmSave7 / S7Netze'den okundu, .cfg ile doğrulanmadı: "
+                    "kesin topoloji için HW Config export'u gerekli", ext_cfg, KISMEN, "C", "low")
+            elif f["dp_heads"]:
+                add(key, sub, exp, hw_txt, mod_read,
+                    f"S7Netze/ var ama {f['dp_heads']} DP slave head'inin hiçbiri S7Netze kaydına bağlanamadı: master system ataması "
+                    "ve baud hızı okunamadı; DP adresi çıktıya alınmaz (karar)", ext_cfg, KISMEN, "B", "medium")
+            elif f["tree_nodes"]:
+                add(key, sub, exp, hw_txt, mod_read,
+                    "HW ağacında DP slave head'i tespit edilmedi: PROFIBUS slave'i olup olmadığı HW Config'ten teyit edilmeli",
+                    ext_cfg, KISMEN, "A", "medium")
+            else:
+                add(key, sub, exp, hw_txt, mod_read, miss + "; DP adresi çıktıya alınmaz (karar)", ext_cfg, KISMEN, "B", "medium")
+        else:
+            if f["pn_heads"] and f["pn_heads_sys"]:
+                add(key, sub, exp, hw_txt, f"Kısmen · {f['pn_heads_sys']} / {f['pn_heads']} PN cihazı: IO system no okundu",
+                    "PN device number düşük güvenle okundu, IO system kodu doğrulanmadı, port / topoloji okunmadı: "
+                    "doğrulama için HW Config export'u (.cfg) gerekli", ext_cfg, KISMEN, "C", "low")
+            elif f["pn_heads"]:
+                add(key, sub, exp, hw_txt, mod_read, f"{f['pn_heads']} PN cihazı görüldü ama IO system no okunamadı: " + miss.split(": ")[1],
+                    ext_cfg, KISMEN, "B", "medium")
+            elif f["tree_nodes"]:
+                add(key, sub, exp, hw_txt, mod_read,
+                    "HW ağacında PN IO system nesnesi tespit edilmedi: PROFINET cihazı olup olmadığı HW Config'ten teyit edilmeli",
+                    ext_cfg, KISMEN, "A", "medium")
+            else:
+                add(key, sub, exp, hw_txt, mod_read, miss, ext_cfg, KISMEN, "B", "medium")
     # GSD / GSDML
     exp = "*.gsd / *.gse / *.gsg (HW Config'te kullanılan cihaz tanım dosyaları)"
     dev = f["gsd_devices"]
@@ -733,11 +780,11 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
     if f["cfg"]:
         add("pdm", "PDM", exp, yes(f["cfg"], ".cfg export"),
             f"Evet · {_n(f['pdm_n'], 'station')}'da PDM ile parametrelenmiş cihaz" if f["pdm_known"] and f["pdm_n"] else
-            ("Evet · PDM cihaz nesnesi tespit edilmedi" if f["pdm_known"] else "Hayır"),
+            (f"Evet · PDM {NegativeEvidence('pdm').observe('hw_export', False).text()}" if f["pdm_known"] else "Hayır"),
             "Kurulu PDM sürümü ve EDD library'leri backup'ta yok: hedef sürümle uyumu başka yoldan görülür",
             "Evet: Installed Software (PDM sürümü)", KISMEN, "G")
     else:
-        add("pdm", "PDM", exp, "Hayır", "Hayır", "HW Config export'u (.cfg) yok: PDM kullanımı okunamaz",
+        add("pdm", "PDM", exp, "Hayır", "Hayır", "PDM incelenmedi: HW Config export'u (.cfg) backup'ta yok, PDM_PARAM okunamaz",
             "Evet: HW Config export'u (.cfg)", YOK, "A")
     # Script'ler
     exp = "<OS>/ScriptLib/*.bmo, ScriptAct/*.bac, <PC>/PAS/*.pas, *.fct"
@@ -797,8 +844,12 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
             add(key, sub, exp, yes(n, "dosya"), "Hayır", f"{sub} dosya içeriği okunmaz: kullanım var, upgrade yolu ürün bazında ayrıca değerlendirilmeli",
                 "Hayır", KISMEN, "B", "medium")
         else:
+            # çoklu negatif kanıt (negative.NegativeEvidence): yalnız gerçekten bakılan kaynaklar 'okundu' sayılır. Bu araçta BATCH / RC için
+            # PC station uygulama kodu, proje nesnesi ve block ayrıştırıcısı yok (okunmadı); dosya işareti (*.sbb / *.sbx / klasör) discovery'den.
+            ev = NegativeEvidence(key).observe("project_data", False if f["projects"] else None)
             add(key, sub, exp, "Hayır", "Hayır",
-                f"{sub} dosyası backup'ta görünmüyor: kullanılmadığı anlamına gelmez, proje çoğunlukla ayrı backup'tadır", ext, YOK, "D", "medium")
+                f"{sub} {ev.text()}" + ("" if "anlamına gelmez" in ev.text() else "; kullanılmadığı anlamına gelmez")
+                + "; proje çoğunlukla ayrı backup'tadır", ext, YOK, "D", "medium")
     # Master data library
     exp = "*.s7l (master data library projesi)"
     if f["libs"] and f["folders_read"]:
@@ -1042,7 +1093,7 @@ def quote_inputs(an) -> list[list[str]]:
     fb300 = sum(b.fb_instances.get(300, 0) for b in an.as_folders if "SFC" in b.features)
     charts = sum(o.sfc.get("charts", 0) for o in os_pool if o.role in ("server", "es"))
     rows.append(["SFC", f"FB300 instance {fb300}; OS'te görselleştirilen chart {charts}" if fb300 or charts
-                 else (gap_txt if n_bad else "yok"),
+                 else (gap_txt if n_bad else f"tespit edilmedi (okunan block klasörleri: {n_all}, OS projeleri: {len(os_pool)})"),
                  f"SUBBLK + SfcRtBase/ChartLst ({KANIT})"])
     rows.append(["SFC visualization lisansı", "runtime station başına (chart başına değil); chart'lar OS RT PO'ya sayılır"
                  if charts else "-", "PCS 7 manual [1]" if charts else "-"])
@@ -1058,10 +1109,10 @@ def quote_inputs(an) -> list[list[str]]:
         f_val = "tespit edilmedi (HW export'ta F-I/O modülleri görünmüyor / HW ile block klasörü uyuşmuyor)" if f_export \
             else "tespit edilmedi (HW'de F-I/O var, block klasöründe F-block görünmüyor)"
     else:
-        f_val = "yok"
+        f_val = f"tespit edilmedi (okunan block klasörleri: {n_all}; HW'de F-I/O modülü görünmedi)"
     rows.append(["F-System", f_val, f"F-block / F-driver ({KANIT})" if f_as else "-"])
     lm = [k for k, v in an.lm_status.items() if not str(v.get("status", "")).startswith("kurulu, kullanılmıyor")]
-    rows.append(["Logic Matrix (kullanılan)", ", ".join(lm) or (gap_txt if n_bad else "yok / kullanılmıyor"), "instance + WinCC"])
+    rows.append(["Logic Matrix (kullanılan)", ", ".join(lm) or (gap_txt if n_bad else f"tespit edilmedi (okunan block klasörleri: {n_all}, OS projeleri: {len(os_pool)})"), "instance + WinCC"])
     if an.wincc:
         for name, w in sorted(an.wincc.items()):
             rows.append([f"WinCC {name}: tag / alarm / connection", f"{fmt_num(w.total_tags)} / {fmt_num(w.alarms)} / {len(w.connections)}",

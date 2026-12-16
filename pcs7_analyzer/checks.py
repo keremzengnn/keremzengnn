@@ -1734,9 +1734,84 @@ def lic_pdm_tags(c, an):
                confirm="PDM ile yönetilen cihaz sayısını ve PDM Routing (S7 DSGW) kullanımını PDM Server'dan / müşteriden teyit et.")]
 
 
+def _cpu_param_text(p) -> str:
+    """Backup'ta okunan CPU parametreleri (yalnız dolu alanlar; okunamayan alan yazılmaz): 'cycle monitoring 6000 ms, comm load %20, ...'."""
+    parts = []
+    if p.cycle_monitor_ms is not None:
+        parts.append(f"cycle monitoring {p.cycle_monitor_ms} ms")
+    if p.comm_load_pct is not None:
+        parts.append(f"comm load %{p.comm_load_pct}")
+    if p.local_data_total is not None:
+        parts.append(f"local data {p.local_data_total} byte")
+    ob = ", ".join(f"OB{n} {v[1]} ms" for n, v in sorted((p.cyclic_ob or {}).items()) if v and v[1])
+    if ob:
+        parts.append(ob)
+    return ", ".join(parts)
+
+
+def _cpu_ob_diff(a, b) -> list[str]:
+    """H çiftinin iki CPU'sunda cyclic interrupt (OB30..38) öncelik / aralık / faz farkı: ['OB32', ...]."""
+    ao, bo = (a.cyclic_ob or {}), (b.cyclic_ob or {})
+    return [f"OB{n}" for n in sorted(set(ao) | set(bo)) if ao.get(n) != bo.get(n)]
+
+
+_BAUD_LBL = re.compile(r"^([\d.]+)\s*([kM])bit/s$")
+
+
+def _baud_kbps(label: str) -> str:
+    m = _BAUD_LBL.match(label or "")
+    if not m:
+        return label
+    v = float(m.group(1)) * (1000 if m.group(2) == "M" else 1)
+    return f"{v:g} kbps"
+
+
 def hw_cpu_props(c, an):
-    """Bulgu üretmez (teyit listesine / risk tablosuna girmez); yol haritasında bilgi adımı (roadmap._phase3)."""
-    return []
+    """CPU properties kontrolü karar vermez (referans yok); backup'ta hOmSave7'den okunan CPU parametreleri ve PROFIBUS baud hızı yalnız
+    BİLGİ olarak teyit maddesine yazılır (okunamayan alan yazılmaz). Okunan hiçbir şey yoksa bulgu üretmez; yol haritasında bilgi adımı."""
+    nodes = getattr(an, "hw_tree", None) or []
+    by: dict[tuple, list] = {}
+    for n in nodes:
+        if getattr(n, "cpu_params", None) is not None:
+            by.setdefault((n.project, n.station), []).append(n)
+    out = []
+    lines, src, diffs = [], [], []
+    for (_p, st), cpus in sorted(by.items(), key=lambda kv: kv[0][1].lower()):
+        cpus = sorted(cpus, key=lambda n: (n.rack if n.rack is not None else -1, n.slot or 0))
+        texts = [_cpu_param_text(n.cpu_params) for n in cpus]
+        if not any(texts):
+            continue
+        same = len(set(texts)) == 1
+        lines.append(f"{st}: " + (texts[0] + (f" ({len(cpus)} CPU aynı)" if len(cpus) > 1 else "") if same else
+                                  " | ".join(f"CPU {i + 1}: {t}" for i, t in enumerate(texts) if t)))
+        src.append(cpus[0].source)
+        if len(cpus) == 2:
+            d = _cpu_ob_diff(cpus[0].cpu_params, cpus[1].cpu_params)
+            if d:
+                diffs.append((st, d, cpus[0].source))
+    if lines:
+        out.append(_f(c, "Backup'ta (hOmSave7) okunan CPU parametreleri, yalnız bilgi: " + _short(lines, 6) + ". Clock / time-of-day sync, OB85 ve "
+                         "OB1 PIP ayarları okunamadı. Update sonrası CPU properties'te Local Data boyutu, clock ve OB85 ayarları kontrol edilir.",
+                      src[:3], Confidence.LOW, scope="CPU parametreleri",
+                      confirm="Update sonrası HW Config > CPU properties'te Local Data boyutunu, clock (In AS = As slave, On MPI = None), OB1 PIP ve "
+                              "OB85 ayarlarını backup'taki değerlerle karşılaştırarak kontrol et."))
+    if diffs:
+        txt = "; ".join(f"{st}: {', '.join(d)}" for st, d, _s in diffs[:6])
+        out.append(_f(c, "H çiftinin iki CPU'sunda cyclic interrupt (öncelik / aralık / faz) farkı backup'ta okundu: " + txt + ". "
+                         "H çiftinin CPU'ları aynı parametrelerle çalışmalıdır; fark yarım kalmış bir değişiklik olabilir.",
+                      [s for _st, _d, s in diffs[:3]], Confidence.LOW, scope="H CPU farkı",
+                      confirm="H çiftinin iki CPU'sunda cyclic interrupt ayarlarının farkını HW Config'te kontrol et; fark kasıtlı değilse eşitle."))
+    baud: dict[tuple, str] = {}
+    bsrc = ""
+    for n in nodes:
+        if getattr(n, "dp_baud", "") and getattr(n, "dp_subnet", None) is not None:
+            baud[(n.dp_subnet, n.dp_baud)] = n.dp_baud
+            bsrc = bsrc or n.source
+    if baud:
+        txt = "; ".join(f"{_baud_kbps(lbl)} (subnet {sid})" for (sid, lbl) in sorted(baud))
+        out.append(_f(c, f"PROFIBUS baud: {txt}.", [bsrc], Confidence.LOW, scope="PROFIBUS baud",
+                      confirm="PROFIBUS baud hızını HW Config / NetPro'daki subnet ayarıyla karşılaştır."))
+    return out
 
 
 def lib_apl_basis_pair(c, an):
@@ -2024,7 +2099,7 @@ def os_tag_kind(c, an):
         raise NotChecked("iç / dış tag ayrımı okunamadı (MCPTVARIABLEDESC bağlantı sütunu)")
     txt = "; ".join(f"{o.info.name}: {d.tags['internal']} iç, {d.tags['external']} dış tag" for o, d in ok[:6])
     return [_f(c, f"OS tag dağılımı: {txt}. Dış tag'ler bağlantı testi kapsamına girer; iç tag'ler OS migration ile taşınır.",
-               [_os_src(d, "connections") for _o, d in ok[:3]])]
+               [_os_src(d, "tags") for _o, d in ok[:3]])]
 
 
 def os_lifebeat(c, an):

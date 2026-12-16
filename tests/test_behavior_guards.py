@@ -96,8 +96,8 @@ def test_quote_inputs_absence_claimed_only_with_healthy_folders(demo):
     for b in a.as_folders:
         b.memo_available, b.truncated_records, b.error = True, 0, ""
         b.dbt_missing_in_package = False
-    assert _row(a, "SFC")[1] == "yok"
-    assert _row(a, "Logic Matrix")[1] == "yok / kullanılmıyor"
+    assert _row(a, "SFC")[1].startswith("tespit edilmedi (okunan block klasörleri: ")      # 'yok' değil: kapsam yazılır
+    assert _row(a, "Logic Matrix")[1].startswith("tespit edilmedi (okunan block klasörleri: ")
     bad = copy.deepcopy(a)
     victim = next(b for b in bad.as_folders if not getattr(b.info, "is_empty", False))
     victim.memo_available = False
@@ -118,7 +118,8 @@ def test_pdm_unused_claim_needs_export_coverage(demo):
     for s in sts:
         s.pdm_used = False
     line = next(x for x in _version_bullets(a) if x.startswith("**PDM:**"))
-    assert "kullanılmıyor (tüm HW export'larında PDM_PARAM 0)" in line
+    assert line.startswith("**PDM:** tespit edilmedi (1/3 kaynak okundu") and "PDM_PARAM 0" in line     # 144: kapsamsız 'kullanılmıyor' yok
+    assert "kullanılmıyor" not in line
 
 
 # ---------------- R4: discontinued != uyumsuz ----------------
@@ -241,7 +242,7 @@ def _bare(demo, findings, not_checked=()):
 def test_verdict_blocking_means_not_ready(demo):
     a = _bare(demo, [Finding("HW_BOX_RTX", "t", Severity.HIGH, "d", blocking=True)])
     state, dims = verdict_state(a)
-    assert state == DIM_NOT_READY and len(dims) == 6
+    assert state == DIM_NOT_READY and len(dims) == 10
     assert decision(a)[0] == "Sonuç: Proje mevcut haliyle upgrade edilemez"
 
 
@@ -278,9 +279,9 @@ def test_rapor_json_and_index_carry_dimensions(out):
     from pcs7_analyzer import index_page
     rep = json.loads((out / "rapor.json").read_text(encoding="utf-8"))
     rd = rep["readiness"]
-    assert len(rd["dimensions"]) == 6 and rd["state"]
+    assert len(rd["dimensions"]) == 10 and rd["state"]
     lines = index_page.dimension_lines(out)
-    assert lines[0].startswith("Genel hüküm: ") and len(lines) == 7
+    assert lines[0].startswith("Genel hüküm: ") and len(lines) == 11
     assert "Hazırlık boyutları" in (out / "index.html").read_text(encoding="utf-8")
 
 

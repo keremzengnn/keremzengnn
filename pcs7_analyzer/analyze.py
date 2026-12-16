@@ -1801,6 +1801,7 @@ def _analyze_plant_hierarchy(src: Source, d, an: Analysis) -> None:
     for rel, why in errors:
         _unk(an, "plant_hierarchy", rel, f"Plant Hierarchy okunamadı: {why}")
     taken: set = set()
+    an.ph_objects = {pd: ph for pd, _rel, ph in found}      # düz attribute (rapor.json'a girmez): chart deposu PH yolu eşlemesi için
     for pd, rel, ph in found:
         label = ph_label(pd)
         if label in taken:
@@ -1989,6 +1990,325 @@ def _analyze_chart_counts(src: Source, d, an: Analysis) -> None:
         _unk(an, "loadrefs", rel, f"LOADREFS.LOG okunamadı: {why}")
     ph = ph_chart_map((s.get("project_dir", ""), s) for s in an.plant_hierarchies.values())
     an.chart_counts = chart_count_rows(folders, ph, items)
+
+
+# --- CFC / SFC chart deposu (DOTS02), chart başına custom block, S7 source listesi (analiz ve envanter aynı yardımcıları kullanır) ---
+
+def _stage_files(src: Source, pairs, root: Path) -> None:
+    """[(kaynak rel, geçici klasörde göreli yol)]: pakette / zip'te olabilen dosyaları geçici klasöre kopyalar (parser'lar harf
+    büyüklüğü sabit bir klasör düzeni bekler). Kaynağa yazılmaz."""
+    import shutil
+    from pathlib import PurePosixPath
+
+    from .source import long_path
+    for rel, dst_rel in pairs:
+        dst = root / PurePosixPath(dst_rel)
+        long_path(dst.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src.materialize(rel), long_path(dst))
+
+
+def _project_files(src: Source, proj_dirs, pattern, skip=()) -> dict:
+    """{proje klasörü: [(rel, pattern eşleşmesi)]}: `pattern` proje klasörüne göreli yola (küçük harf) uygulanır; dosya en uzun
+    önekli (en içteki) projeye yazılır."""
+    prefixes = sorted(((pd + "/" if pd else ""), pd) for pd in proj_dirs if pd not in set(skip))
+    prefixes.sort(key=lambda x: -len(x[0]))
+    out: dict = {}
+    for e in src.entries:
+        for pre, pd in prefixes:
+            if e.rel.startswith(pre):
+                m = pattern.fullmatch(e.rel[len(pre):].lower())
+                if m:
+                    out.setdefault(pd, []).append((e.rel, m))
+                break
+    return out
+
+
+_CHART_ENV_RE = re.compile(r"es_loc/([^/]+)/env/(dots02\.dat|dots00\.idx|dots00\.pro)")
+
+
+def collect_chart_stores(src: Source, proj_dirs, ph_by_project: dict | None = None, skip=(), errors: list | None = None):
+    """AS projelerinin `ES_LOC/<n>/ENV/DOTS02.DAT` chart deposu (`parsers.cfc_charts`): kullanıcı CFC / SFC chart sayısı, '@' sistem chart,
+    Plant Hierarchy (`ph_by_project` = {proje klasörü: PlantHierarchy}) ile eşleşme. Döner: (satırlar, {proje: {chart adı (küçük harf):
+    PH yolu}}). Satırlarda chart adı yok. Okuma hatası istisna fırlatmaz: `errors` listesine (rel, neden)."""
+    import tempfile
+
+    from .parsers import cfc_charts as cc
+    rows: list[dict] = []
+    paths: dict = {}
+    for pd, hits in sorted(_project_files(src, proj_dirs, _CHART_ENV_RE, skip).items()):
+        groups: dict = {}
+        for rel, m in hits:
+            groups.setdefault(m.group(1), []).append((rel, m.group(2)))
+        for n, files in sorted(groups.items()):
+            dat = next((r for r, f in files if f == "dots02.dat"), None)
+            if dat is None:
+                continue
+            env_rel = dat.rsplit("/", 1)[0]
+            try:
+                with tempfile.TemporaryDirectory(prefix="pcs7_chart_") as tmp:
+                    env = Path(tmp) / "ENV"
+                    env.mkdir()
+                    _stage_files(src, [(rel, f.upper()) for rel, f in files], env)
+                    st = cc.parse_chart_store(env)
+            except Exception as ex:  # noqa: BLE001 - bozuk / pakette içeriği olmayan dosya analizi düşürmez
+                if errors is not None:
+                    errors.append((dat, f"okunamadı ({type(ex).__name__}: {ex})"))
+                continue
+            if st.error:
+                if errors is not None:
+                    errors.append((dat, st.error))
+                continue
+            c = st.counts()
+            row = {"project_dir": pd, "env": env_rel, "cfc": c["cfc"], "sfc": c["sfc"], "system": c["system"],
+                   "records": c["records"], "ph_links": 0, "ph_matched": 0, "ph_linked": 0, "problems": [], "store": st}
+            st.path = env_rel                                  # geçici klasör yolu değil, backup içi yol
+            ph = (ph_by_project or {}).get(pd)
+            info = None
+            if ph is not None:
+                try:
+                    placed, info = cc.link_plant_hierarchy(st, ph)
+                except Exception as ex:  # noqa: BLE001
+                    if errors is not None:
+                        errors.append((dat, f"Plant Hierarchy eşlemesi yapılamadı ({type(ex).__name__})"))
+                else:
+                    row.update(ph_links=info["ph_links"], ph_matched=info["matched"],
+                               ph_linked=sum(1 for p in placed if p.ph_folder_id is not None and not p.record.system))
+                    pp = paths.setdefault(pd, {})
+                    for p in placed:
+                        if p.ph_folder_id is not None and not p.record.system:
+                            pp.setdefault(p.record.name.casefold(), p.ph_path)
+            row["problems"] = cc.verify(st, info)
+            rows.append(row)
+    return rows, paths
+
+
+def chart_store_text(rows: list[dict]) -> str:
+    """'821 chart CFC · 13 SFC · 86 sistem; hiyerarşiye bağlı 834' (birden çok ENV: toplam). Veri yoksa ''."""
+    if not rows:
+        return ""
+    cfc, sfc, sysc = (sum(r[k] for r in rows) for k in ("cfc", "sfc", "system"))
+    linked = sum(r["ph_linked"] for r in rows)
+    has_ph = any(r["ph_links"] for r in rows)
+    parts = [f"{cfc} chart CFC", f"{sfc} SFC", f"{sysc} sistem"]
+    txt = " · ".join(parts)
+    return txt + (f"; hiyerarşiye bağlı {linked}" if has_ph else "")
+
+
+def chart_store_line(rows: list[dict]) -> str:
+    """Tek proje: `chart_store_text`; birden çok proje: 'Proje1: …; Proje2: …' (proje adı, chart adı değil)."""
+    by: dict = {}
+    for r in rows:
+        by.setdefault(r["project_dir"], []).append(r)
+    parts = [(ph_label(pd), chart_store_text(rs)) for pd, rs in sorted(by.items())]
+    if len(parts) == 1:
+        return parts[0][1]
+    return "; ".join(f"{lab}: {txt}" for lab, txt in parts)
+
+
+def _loadrefs_latest(src: Source, proj_dirs, skip=(), errors: list | None = None) -> list[dict]:
+    """`collect_loadrefs_system_charts` ile aynı seçim (başlık yolu başına en son bölüm), ama `loadrefs.Section` nesnesiyle:
+    [{project_dir, rel, station, cpu, program, system, sec}]."""
+    from .parsers.loadrefs import parse_loadrefs
+    projs, skipped = set(proj_dirs), set(skip)
+    out: list[dict] = []
+    for e in sorted(src.entries, key=lambda x: x.rel.lower()):
+        if e.name.lower() != "loadrefs.log":
+            continue
+        low = e.rel.lower()
+        i = low.find("/es_loc/")
+        if i < 0 or "/gen/" not in low[i:]:
+            continue
+        pd = e.rel[:i]
+        if pd not in projs or pd in skipped:
+            continue
+        try:
+            lr = parse_loadrefs(src.materialize(e.rel))
+        except Exception as ex:  # noqa: BLE001
+            if errors is not None:
+                errors.append((e.rel, f"okunamadı ({type(ex).__name__}: {ex})"))
+            continue
+        if lr.error:
+            if errors is not None:
+                errors.append((e.rel, lr.error))
+            continue
+        latest: dict = {}
+        for sec in lr.sections:
+            parts = sec.path_parts
+            if len(parts) < 5:
+                continue
+            key = tuple(p.casefold() for p in parts[-4:-1])
+            prev = latest.get(key)
+            if prev is None or not prev.date_iso or (sec.date_iso and sec.date_iso >= prev.date_iso):
+                latest[key] = sec
+        for sec in latest.values():
+            p = sec.path_parts
+            out.append({"project_dir": pd, "rel": e.rel, "station": p[-4], "cpu": p[-3], "program": p[-2],
+                        "system": len(sec.system_charts), "sec": sec})
+    return out
+
+
+def collect_chart_custom(src: Source, folders, ph_paths: dict | None = None, skip=(), errors: list | None = None) -> list[dict]:
+    """Chart başına custom block kullanımı (LOADREFS 'chart.block [DBn]' + SUBBLK instance eşlemesi; `cfc_charts.chart_blocks`).
+    folders: [(proje klasörü, AS etiketi, station adı, S7 program adı, SUBBLK.DBF rel)]. Yalnız custom (integratör + şifreli tanınmayan
+    author) ve SIS (F-System) kategorili block'lar sayılır. Satır başına AS: {project_dir, label, charts, custom_charts, instances,
+    rows: [{chart, ph_path, count, blocks}]} (rows en çok custom block'tan aza; chart adları yalnız envanter Excel'inde). LOADREFS bölümü /
+    SUBBLK.DBT yoksa o AS yazılmaz. Hata istisna fırlatmaz."""
+    from .parsers import cfc_charts as cc
+    from .parsers import subblk as sb
+    cats = (sb.CAT_CUSTOM, sb.CAT_PROTECTED_NON_SIEMENS, sb.CAT_FSYS)
+    items = _loadrefs_latest(src, {f[0] for f in folders}, skip, errors)
+    by_label: dict = {}
+    for pd, label, station, program, dbf in folders:
+        hit = [it for it in items if it["project_dir"] == pd and _lr_match(it, station, program)]
+        if not hit:
+            continue
+        try:
+            path = src.materialize_with_memo(dbf)
+            db_fb = cc.db_instance_map(path)
+            bf = sb.parse_subblk(path)
+        except Exception as ex:  # noqa: BLE001
+            if errors is not None:
+                errors.append((dbf, f"chart instance eşlemesi için okunamadı ({type(ex).__name__}: {ex})"))
+            continue
+        if not db_fb:
+            continue
+        headers = {(h.kind, h.number): h for h in bf.blocks}
+        agg = by_label.setdefault((pd, label), {"charts": {}, "all": set(), "seen": set()})
+        for it in hit:
+            if (it["rel"], it["station"], it["cpu"], it["program"]) in agg["seen"]:
+                continue
+            agg["seen"].add((it["rel"], it["station"], it["cpu"], it["program"]))
+            cb, _info = cc.chart_blocks(it["sec"], db_fb, headers)
+            for chart, uses in cb.items():
+                agg["all"].add(chart.casefold())
+                for u in uses:
+                    h = headers.get(u.fb) if u.fb else None
+                    if h is None or sb.block_category(h, u.fb in bf.protected) not in cats:
+                        continue
+                    lab = f"{u.fb[0]}{u.fb[1]}" + (f" {h.name}" if h.name else "")
+                    agg["charts"].setdefault(chart, Counter())[lab] += 1
+    out: list[dict] = []
+    for (pd, label), agg in by_label.items():
+        paths = (ph_paths or {}).get(pd, {})
+        rows = [{"chart": ch, "ph_path": paths.get(ch.casefold(), ""), "count": sum(c.values()),
+                 "blocks": [f"{k} ×{v}" if v > 1 else k for k, v in sorted(c.items())]}
+                for ch, c in agg["charts"].items()]
+        rows.sort(key=lambda r: (-r["count"], r["chart"].casefold()))
+        out.append({"project_dir": pd, "label": label, "charts": len(agg["all"]), "custom_charts": len(rows),
+                    "instances": sum(r["count"] for r in rows), "rows": rows})
+    return out
+
+
+def chart_custom_text(rows: list[dict]) -> str:
+    """'AS01: 42 / 780 chart custom veya SIS block kullanıyor' (chart adı yok). Veri yoksa ''."""
+    return "; ".join(f"{r['label']}: {r['custom_charts']} / {r['charts']} chart custom veya SIS block kullanıyor"
+                     for r in sorted(rows, key=lambda r: r["label"]) if r["charts"])
+
+
+_SRC_RE = re.compile(r"s7asrcom/(s7cntref\.dbf|[^/]+/(?:s7contai|s7links)\.dbf)")
+
+
+def collect_sources(src: Source, proj_dirs, skip=(), errors: list | None = None) -> list[dict]:
+    """AS projelerinin `s7asrcom` kaynak container listesi (`parsers.s7sources`; yalnız DBF'ler, kaynak METNİ okunmaz / pakete girmez).
+    Satır: {project_dir, containers, sources, stl, scl, inp, problems}. Hata istisna fırlatmaz: `errors` (rel, neden)."""
+    import tempfile
+
+    from .parsers.s7sources import TYPE_INP, TYPE_SCL, TYPE_STL, parse_sources
+    out: list[dict] = []
+    for pd, hits in sorted(_project_files(src, proj_dirs, _SRC_RE, skip).items()):
+        if not any(m.group(1) == "s7cntref.dbf" for _r, m in hits):
+            continue
+        rel0 = next(r for r, m in hits if m.group(1) == "s7cntref.dbf")
+        try:
+            with tempfile.TemporaryDirectory(prefix="pcs7_src_") as tmp:
+                root = Path(tmp) / "P"
+                pairs = []
+                for r, m in hits:
+                    parts = m.group(1).split("/")                  # 's7cntref.dbf' | '<ID>/s7contai.dbf'
+                    pairs.append((r, "s7asrcom/" + "/".join(parts[:-1] + [parts[-1].upper()])))
+                _stage_files(src, pairs, root)
+                inv = parse_sources(root)
+        except Exception as ex:  # noqa: BLE001
+            if errors is not None:
+                errors.append((rel0, f"okunamadı ({type(ex).__name__}: {ex})"))
+            continue
+        if inv.error:
+            if errors is not None:
+                errors.append((rel0, inv.error))
+            continue
+        k = Counter()
+        for c in inv.containers:
+            for s in c.sources:
+                k[s.type_code] += 1
+        inv.path = rel0.rsplit("/", 1)[0]                  # geçici klasör yolu değil, backup içi yol
+        out.append({"inv": inv, "project_dir": pd, "containers": len(inv.containers), "sources": inv.total_sources,
+                    "stl": k[TYPE_STL], "scl": k[TYPE_SCL], "inp": k[TYPE_INP],
+                    "problems": len(inv.problems) + sum(len(c.problems) for c in inv.containers)})
+    return out
+
+
+def sources_text(rows: list[dict]) -> str:
+    """'12 source (STL 9 · SCL 3)' (proje toplamı); source yoksa ''."""
+    n = sum(r["sources"] for r in rows)
+    if not n:
+        return ""
+    stl, scl, inp = (sum(r[k] for r in rows) for k in ("stl", "scl", "inp"))
+    parts = [f"STL {stl}", f"SCL {scl}"] + ([f"SCL compile control {inp}"] if inp else [])
+    return f"{n} source ({' · '.join(parts)})"
+
+
+def _chart_data_folders(an: Analysis) -> list:
+    """(proje klasörü, AS etiketi, station adı, S7 program adı, SUBBLK.DBF rel): dolu AS block klasörleri."""
+    out = []
+    for b in an.as_folders:
+        if not b.counts:
+            continue
+        link = an.blockmap.for_folder(b.info.path) if getattr(an, "blockmap", None) else None
+        out.append((_project_dir(b.info), b.as_label, link.station_name if link else "", link.program_name if link else "", b.info.dbf))
+    return out
+
+
+def _read_errors(an: Analysis, module: str, errors: list, what: str) -> None:
+    """Okuma hataları: paket manifestinde listeli ama içeriği pakette olmayan dosya uyarı değil, yalnız unknown.log (eksik veri);
+    diğerleri uyarı + unknown.log."""
+    for rel, why in errors:
+        if "pakette içerik yok" in why:
+            an.unknown.add(module, rel, f"{what}: içerik pakette yok (paket manifestinde listeli)", where="paket manifesti")
+        else:
+            _unk(an, module, rel, f"{what}: {why}")
+
+
+def _analyze_chart_store(src: Source, d, an: Analysis) -> None:
+    """`an.chart_store`: ES_LOC/<n>/ENV/DOTS02.DAT chart adı sayıları (CFC / SFC / '@' sistem; PH eşleşmesi). Düz attribute (rapor.json'a
+    girmez; chart adı yok). `an.chart_paths` {proje: {chart adı: PH yolu}} yalnız envanter Excel'i içindir."""
+    errors: list = []
+    ph = getattr(an, "ph_objects", None) or {}
+    rows, paths = collect_chart_stores(src, as_project_dirs(d), ph, errors=errors)
+    _read_errors(an, "chart_store", errors, "chart deposu okunamadı")
+    for r in rows:
+        for p in r["problems"]:
+            an.unknown.add("chart_store", r["env"], f"chart deposu iç kontrolü: {p}")
+    an.chart_store_info = rows
+    an.chart_store = [r["store"] for r in rows]           # list[cfc_charts.ChartStore] (report.source_cmt_lines sözleşmesi)
+    an.chart_paths = paths
+
+
+def _analyze_chart_custom(src: Source, d, an: Analysis) -> None:
+    """`an.chart_custom`: AS başına custom / SIS block kullanan chart sayısı + chart listesi (chart adı yalnız envanter Excel'inde)."""
+    folders = _chart_data_folders(an)
+    if not folders:
+        return
+    errors: list = []
+    an.chart_custom = collect_chart_custom(src, folders, getattr(an, "chart_paths", None), errors=errors)
+    _read_errors(an, "chart_custom", errors, "chart başına block okunamadı")
+
+
+def _analyze_sources(src: Source, d, an: Analysis) -> None:
+    """`an.sources`: proje başına S7 source sayısı (STL / SCL). Kaynak metni okunmaz."""
+    errors: list = []
+    an.source_info = collect_sources(src, as_project_dirs(d), errors=errors)
+    an.sources = [r["inv"] for r in an.source_info]       # list[s7sources.SourceInventory] (report.source_cmt_lines sözleşmesi)
+    _read_errors(an, "s7asrcom", errors, "source listesi okunamadı")
 
 
 def collect_loadprot(src: Source, proj_dirs, skip=(), errors: list | None = None) -> list[dict]:
@@ -2427,6 +2747,9 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     an = Analysis(source=src.label, target=target, tool_version=__version__,
                   created=datetime.now().isoformat(timespec="minutes"), discovery=d, manual=manual or ManualInputs())
     an.os_details = {}      # düz attribute (rapor.json'a girmez): {OS proje yolu: OsDetail}; envanter yeniden okumaz
+    # Düz attribute'lar (rapor.json'a girmez; chart adı yalnız envanter Excel'inde): chart deposu / custom block / source listesi
+    an.ph_objects, an.chart_store, an.chart_store_info, an.chart_paths, an.chart_custom = {}, [], [], {}, []
+    an.sources, an.source_info = [], []
     an.warnings += d.warnings
     an.warnings += an.manual.load_warnings
     _stage(an, "Farklı tarihli backup'lar", log, _analyze_backups, src, d, an)
@@ -2509,6 +2832,9 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Plant Hierarchy (AMDBase.db)", log, _analyze_plant_hierarchy, src, d, an)
     _stage(an, "Chart sayımı (PH + LOADREFS)", log, _analyze_chart_counts, src, d, an)
     _stage(an, "ES son yükleme (LOADPROT)", log, _analyze_loadprot, src, d, an)
+    _stage(an, "Chart deposu (DOTS02)", log, _analyze_chart_store, src, d, an)
+    _stage(an, "Chart başına custom block", log, _analyze_chart_custom, src, d, an)
+    _stage(an, "S7 source listesi (s7asrcom)", log, _analyze_sources, src, d, an)
     log("OS detayı (picture / bağlantı / dil / script)...")
     _stage(an, "OS detayı", log, _analyze_os_details, src, d, an)
     _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)
