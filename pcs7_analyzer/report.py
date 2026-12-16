@@ -604,7 +604,7 @@ def decision(an: Analysis, dims_note: bool = False) -> tuple[str, str]:
     if state == DIM_NO_DATA and an.pcs7_family and not no_as_data(an) and not any(f.blocking for f in an.findings):
         return ("Sonuç: Veri yetersiz, hüküm verilemedi",
                 "Backup'tan okunabilen boyutların hiçbirinde değerlendirme yapılamadı: " + "; ".join(n.rstrip(".") for l, _s, n in dims if l in _VERDICT_DIMS) + ".")
-    title, last = _decision_base(an)
+    title, last = _decision_base(an, state)
     if state == DIM_COND and dims_note:
         cond = [lab for lab, st, _n in dims if st == DIM_COND]
         last += f" Koşullu boyut: {', '.join(cond)} (kontrol yapılamayan / teyit bekleyen madde var; Teyit edilecek noktalar)."
@@ -628,7 +628,9 @@ def verdict_state(an: Analysis) -> tuple[str, list]:
     return max(rated, key=lambda s: _STATE_RANK.get(s, 0)), dims
 
 
-def _decision_base(an: Analysis) -> tuple[str, str]:
+def _decision_base(an: Analysis, state: str = "") -> tuple[str, str]:
+    """Hüküm başlığı. `state` = `verdict_state` (6 boyuttan en kötü değerlendirilebilir olanı): başlık ondan türer
+    (Hazır -> 'upgrade edilebilir'; Mühendislik / Donanım / Koşullu -> 'zorluklar var'); boş (hesaplanamadı) ise bulgulara düşer."""
     blocking = [f for f in an.findings if f.blocking]
     if blocking:
         return ("Sonuç: Proje mevcut haliyle upgrade edilemez",
@@ -648,6 +650,9 @@ def _decision_base(an: Analysis) -> tuple[str, str]:
     if any(f.severity is Severity.HIGH for f in an.findings):
         return ("Sonuç: Proje upgrade edilebilir, zorluklar var",
                 "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı; yüksek etkili konular aşağıda listelenmiştir.")
+    if state in (DIM_ENG, DIM_HW, DIM_COND):      # Yüksek bulgu yok ama bir boyut mühendislik / donanım aksiyonu istiyor
+        return ("Sonuç: Proje upgrade edilebilir, zorluklar var",
+                "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı; aksiyon gerektiren konular aşağıda listelenmiştir.")
     return ("Sonuç: Proje upgrade edilebilir", "Upgrade'i engelleyen bir blok, library veya hardware bulunmadı.")
 
 
@@ -2021,6 +2026,60 @@ INPUT_KIND_LABELS = {"multiproject": "multiproject", "project": "STEP 7 projesi"
                      "diagnostics": "diagnostics dosyaları"}
 
 
+_DRV_SRC = "Basis Library Readme V10.0 SP2, 6.2.3"
+
+
+def driver_compile_lines(an: Analysis) -> list[str]:
+    """Ek A (yalnız full rapor): AS başına 'Driver generator / complete compile etkisi'. Girdiler: download etkisi sınıfı
+    (`roadmap.download_impact`), Basis Library driver instance sayısı (`fb_library` + `fb_instances`), IM_DRV bulgusu (Finding ID).
+    Kural kaynağı: Basis Library Readme 6.2.3 ('generate module drivers' ile complete compile); sınıf kaynağı download tablosunda.
+    Block klasörü okunmayan / boş AS satır üretmez; driver / IM_DRV yoksa 'gerekmez' yazılır."""
+    from .roadmap import download_impact
+    try:
+        dl = download_impact(an)
+    except Exception:  # noqa: BLE001 - eksik alanlı Analysis: satır yazılmaz
+        return []
+    out = []
+    for r in dl:
+        b = next((x for x in an.as_folders if x.as_label == r.as_label), None)
+        if b is None:
+            continue
+        fl = getattr(b, "fb_library", {}) or {}
+        inst = getattr(b, "fb_instances", {}) or {}
+        drivers = {nr: v for nr, v in fl.items() if v[1] == "Basis Library"}
+        n_drv = sum(inst.get(nr, 0) for nr in drivers)
+        im = [f for f in an.findings if f.check_id == "IM_DRV" and f.verified and f.scope == r.as_label]
+        parts = []
+        if drivers:
+            parts.append(f"Basis Library driver: {len(drivers)} FB tipi"
+                         + (f", {n_drv} instance" if getattr(b, "memo_available", False) else ", instance sayısı okunamadı (SUBBLK.DBT yok)"))
+            parts.append("Basis V10.x ara adımlarında 'generate module drivers' ile complete compile gerekir "
+                         f"[{_DRV_SRC}]")
+        else:
+            parts.append("Basis Library driver block'u yok: 'generate module drivers' adımı bu AS için gerekmez")
+        if im:
+            fids = ", ".join(f.fid for f in im if f.fid)
+            parts.append("IM_DRV block'u kullanılıyor: update öncesi system chart'tan taşınmalı, taşındıktan sonra AS programı generate "
+                         "edilmemeli [1] Software update V10.0 SP2, 6.1" + (f" ({fids})" if fids else ""))
+        parts.append(f"download sınıfı: {r.cls}")
+        out.append(f"**{r.as_label}:** " + "; ".join(parts) + ".")
+    return out
+
+
+def es_last_download_line(an: Analysis) -> str:
+    """Ek A 'ES son yükleme (log)': AS başına ES'te son yükleme tarihi (LOADPROT.LOG, `an.loadprot`); yalnız okunduysa.
+    Bilgi satırıdır: online AS ile karşılaştırma yapılmadı, yargı yok."""
+    rows = getattr(an, "loadprot", None) or {}
+    if not rows:
+        return ""
+    from .analyze import loadprot_text
+    txt = loadprot_text(rows)
+    if not txt:
+        return ""
+    src = sorted({v["source"] for v in rows.values() if v.get("source")})
+    return f"{txt}" + (f" — kaynak: {_fmt_list(src, 3)}" if src else "")
+
+
 def _appendix(an: Analysis, doc: list) -> None:
     """Çalışma raporu ekleri: özet + ilk FULL_LIST_MAX satır; tam listeler Excel'de (HTML'de kapalı bölümler)."""
     d = an.discovery
@@ -2089,6 +2148,14 @@ def _appendix(an: Analysis, doc: list) -> None:
                          badge_cols=[2], row_ids=[r.why for r in dl]))
         doc.append(Note("Sınıflar: " + "; ".join(f"{c} = {DOWNLOAD_CLASSES[c]}" for c in dict.fromkeys(r.cls for r in dl))
                         + ". Sınıf yalnız manual / readme kuralından atanır; MANUAL satırlarda kural yoktur, ekip belirler."))
+    drv = driver_compile_lines(an)
+    if drv:
+        doc.append(Heading(2, "Driver generator / complete compile etkisi"))
+        doc.append(Bullets(drv))
+    lp = es_last_download_line(an)
+    if lp:
+        doc.append(Heading(2, "ES son yükleme (log)"))
+        doc.append(Bullets([lp]))
     sure_links = [lk for lk in (an.blockmap.links if an.blockmap is not None else []) if lk.confidence == "KANIT"]
     if sure_links:
         doc.append(Heading(2, "S7 program ↔ CPU ↔ station"))

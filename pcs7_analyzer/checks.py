@@ -1986,6 +1986,104 @@ def os_conn_types(c, an):
                   "testi gerekir.", [_os_src(d, "connections") for _o, d in hit[:3]])]
 
 
+def _os_with_options(an, what: str):
+    """[(OsProject, OsDetail)] opsiyon dosya taraması yapılmış OS'ler; hiçbiri yoksa NotChecked."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.status.get("options")]
+    if not ok:
+        raise NotChecked(f"OS klasörü dosya taraması yapılamadı ({what})")
+    return ok
+
+
+def os_template_control(c, an):
+    """TemplateControl.cfg / PCS7BlockIconMigration.cfg varlığı (yalnız dosya var / yok; içerik okunmaz)."""
+    ok = _os_with_options(an, "TemplateControl.cfg / PCS7BlockIconMigration.cfg")
+    hit = [(o, d) for o, d in ok if d.options.get("template_control") or d.options.get("block_icon_migration")]
+    if not hit:
+        return []
+    txt = "; ".join(f"{o.info.name}: " + ", ".join(
+        n for n, k in (("TemplateControl.cfg", "template_control"), ("PCS7BlockIconMigration", "block_icon_migration"))
+        if d.options.get(k)) for o, d in hit[:6])
+    return [_f(c, f"OS'te faceplate / block icon şablon yapılandırması var ({txt}). OS migration sonrası şablon atamaları "
+                  "V10.0 SP2'de kontrol edilmeli.",
+               [_os_src(d, k) for _o, d in hit[:3] for k in ("template_control", "block_icon_migration")])]
+
+
+def os_tag_kind(c, an):
+    """İç (internal) / dış (external) tag ayrımı; MCPTVARIABLEDESC bağlantı sütunu okunamıyorsa NotChecked."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.tags and d.tags.get("internal") is not None and d.tags.get("external") is not None]
+    if not ok:
+        raise NotChecked("iç / dış tag ayrımı okunamadı (MCPTVARIABLEDESC bağlantı sütunu)")
+    txt = "; ".join(f"{o.info.name}: {d.tags['internal']} iç, {d.tags['external']} dış tag" for o, d in ok[:6])
+    return [_f(c, f"OS tag dağılımı: {txt}. Dış tag'ler bağlantı testi kapsamına girer; iç tag'ler OS migration ile taşınır.",
+               [_os_src(d, "connections") for _o, d in ok[:3]])]
+
+
+def os_lifebeat(c, an):
+    """Lifebeat Monitoring (LBM_INFO tablosu) var / yok; izlenen cihaz listesi okunmaz."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.status.get("lifebeat")]
+    if not ok:
+        raise NotChecked("LBM_INFO okunamadı (OS .mdf)")
+    hit = [(o, d) for o, d in ok if d.options.get("lifebeat")]
+    if not hit:
+        return []
+    return [_f(c, f"OS'te Lifebeat Monitoring yapılandırması var ({_os_names([o for o, _d in hit])}). İzlenen cihaz listesi "
+                  "okunamadı; V10.0 SP2'de Lifebeat Monitoring'in cihaz listesi müşteriyle teyit edilmeli.",
+               [_os_src(d, "connections") for _o, d in hit[:3]])]
+
+
+def os_web_option(c, an):
+    """Web Navigator izi (WebNavigator/ProjectData.xml); teklif ister formundaki Web server cevabıyla tutarlılık."""
+    ok = _os_with_options(an, "WebNavigator/ProjectData.xml")
+    hit = [(o, d) for o, d in ok if d.options.get("web_navigator")]
+    ist = getattr(an, "isterler", None)
+    answer = ist.get("web_server") if ist is not None and hasattr(ist, "get") else None
+    if not hit:
+        if answer is True:
+            return [_f(c, "Teklif ister formunda Web server isteniyor; backup'taki OS klasörlerinde Web Navigator "
+                          "yapılandırması yok.", [])]
+        return []
+    note = ""
+    if answer is False:
+        note = " Teklif ister formunda Web server istenmiyor; form ile backup farklı."
+    elif answer is True:
+        note = " Teklif ister formundaki Web server isteği ile tutarlı."
+    return [_f(c, f"OS'te Web Navigator yapılandırması var ({_os_names([o for o, _d in hit])}).{note} Web client / Web Server "
+                  "lisansı ve Web Navigator'ın V10.0 SP2'deki kurulumu planlanmalı.",
+               [_os_src(d, "web_navigator") for _o, d in hit[:3]])]
+
+
+def os_user_admin(c, an):
+    """User Administrator kayıt sayıları (PW_USER / PW_AREA / PW_PERM); şifre okunmaz."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.users]
+    if not ok:
+        raise NotChecked("User Administrator tabloları (PW_USER / PW_AREA) okunamadı")
+
+    def one(d) -> str:
+        u = d.users
+        head = (f"{u['users']} kullanıcı, {u['groups']} grup" if "users" in u and "groups" in u
+                else f"{u.get('users_groups', 0)} kullanıcı + grup kaydı")
+        return head + (f", {u['areas']} area" if u.get("areas") else "") + (f", {u['permissions']} yetki" if u.get("permissions") else "")
+
+    hit = [(o, d) for o, d in ok if d.users.get("users_groups") or d.users.get("users")]
+    if not hit:
+        return []
+    txt = "; ".join(f"{o.info.name}: {one(d)}" for o, d in hit[:6])
+    return [_f(c, f"OS'te User Administrator yapılandırması var ({txt}). Kullanıcı / grup / yetki aktarımı OS migration sonrası "
+                  "doğrulanmalı.", [_os_src(d, "users") for _o, d in hit[:3]])]
+
+
 CHECKS: list[Check] = [
     # --- Hardware ---
     Check("HW_RELEASED", "Hardware uyumluluğu", "Released Modules listesinde bulunamayan MLFB/FW", H, RELEASED, hw_released),
@@ -2107,6 +2205,15 @@ CHECKS: list[Check] = [
           os_custom_pdl_script),
     Check("OS_LANG_MISMATCH", "OS dilleri", "Proje dili sayısı ↔ alarm metni dili sayısı", L, "-", os_lang_mismatch),
     Check("OS_CONN_TYPES", "OS bağlantı türleri", "TCP/IP bağlantı kullanımı (partner ve V10.0 SP2 testi)", L, "-", os_conn_types),
+    # PK-4 (a): OS_CUSTOM_PDL_SCRIPT gömülü C / VBS action özetini zaten verir; OS_EMBEDDED_SCRIPT ayrı kurulmadı (birleşik)
+    Check("OS_TEMPLATE_CONTROL", "OS şablon yapılandırması", "TemplateControl.cfg / PCS7BlockIconMigration.cfg varlığı", L, "-",
+          os_template_control),
+    Check("OS_TAG_KIND", "OS iç / dış tag", "Tag Management iç (internal) ↔ dış (external) tag ayrımı", L, "-", os_tag_kind),
+    Check("OS_LIFEBEAT", "Lifebeat Monitoring", "Lifebeat Monitoring yapılandırması (LBM_INFO); izlenen cihaz listesi", L, "-",
+          os_lifebeat),
+    Check("OS_WEB_OPTION", "Web Navigator", "Web Navigator izi ↔ teklif ister formundaki Web server", L, "-", os_web_option),
+    Check("OS_USER_ADMIN", "User Administrator", "OS kullanıcı / grup / yetki kayıt sayıları (şifre okunmaz)", L, "-",
+          os_user_admin),
 ]
 
 
@@ -2227,6 +2334,11 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "OS_CUSTOM_PDL_SCRIPT": ("Gömülü action'lı custom picture'ları V10.0 SP2'de aç ve test et; migration süresine ekle.", "Siemens"),
     "OS_LANG_MISMATCH": ("Proje ve alarm metni dillerini karşılaştır; eksik dil metinlerini müşteriyle tamamla.", "Müşteri"),
     "OS_CONN_TYPES": ("TCP/IP bağlantıların partner'ını belirle; AS ise named connection'a çevirmeyi değerlendir.", "Siemens"),
+    "OS_TEMPLATE_CONTROL": ("OS migration sonrası faceplate / block icon şablon atamalarını V10.0 SP2'de kontrol et.", "Siemens"),
+    "OS_TAG_KIND": ("Dış tag'lerin bağlantılarını V10.0 SP2'de test et; iç tag'leri OS migration sonrası doğrula.", "Siemens"),
+    "OS_LIFEBEAT": ("Lifebeat Monitoring'in izlenen cihaz listesini müşteriden al; V10.0 SP2'de yeniden yapılandır.", "Müşteri"),
+    "OS_WEB_OPTION": ("Web client sayısını ve Web Navigator / Web Server lisansını müşteriyle teyit et; ister formuyla karşılaştır.", "Müşteri"),
+    "OS_USER_ADMIN": ("Kullanıcı / grup / yetki listesini müşteriden al; OS migration sonrası User Administrator'da doğrula (şifreler aktarılmaz).", "Müşteri"),
 }
 
 

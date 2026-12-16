@@ -111,7 +111,8 @@ def test_expected_checks(an):
     assert not any("PCS7TypicalsDemoAPL" in f.detail or "iç prosedürde" in f.detail for f in an.findings)
     # demo'da master data library (.s7l) yok: LIB_MASTERDATA_DIFF 'kontrol edilmedi' (iç sınıf A) tek beklenen madde
     # PK-4 OS_ check'leri: demo OS .mdf'leri yok -> 'kontrol edilmedi'
-    os_nc = {"OS_PICTURE_TREE_PH", "OS_TIME_SYNC", "OS_CUSTOM_PDL_SCRIPT", "OS_LANG_MISMATCH", "OS_CONN_TYPES"}
+    os_nc = {"OS_PICTURE_TREE_PH", "OS_TIME_SYNC", "OS_CUSTOM_PDL_SCRIPT", "OS_LANG_MISMATCH", "OS_CONN_TYPES",
+             "OS_TEMPLATE_CONTROL", "OS_TAG_KIND", "OS_LIFEBEAT", "OS_WEB_OPTION", "OS_USER_ADMIN"}
     assert {c for c, _ in an.not_checked} - os_nc in (set(), {"LIB_MASTERDATA_DIFF"})
     assert not os_nc & {f.check_id for f in an.findings}      # demo'da bu check'lerden bulgu üretilmez
 

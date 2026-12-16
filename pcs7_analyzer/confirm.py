@@ -546,8 +546,10 @@ def data_requests(o) -> list[DataRequest]:
         out.append(DataRequest("gsd", "GSD / GSDML dosyaları (HW Config'te kullanılan 3. parti cihazlar)",
                                "Cihaz tanımı dosyası backup'ta yok; hedef sürümde cihaz ↔ üretici uyumu bu dosyalarla doğrulanır",
                                "Cihaz üreticisi veya ES PC'sinin kurulu GSD klasörü"))
-    out.append(DataRequest("hardening", "Hardening durumu (Windows hesap / firewall / USB / uzaktan erişim ayarları)",
-                           "Backup PC ayarlarını içermez; yükseltmede korunacak ayarlar ve tesis kuralları buna bağlı",
+    out.append(DataRequest("hardening", "Cyber security / hardening durumu (Windows hesap / firewall / USB / uzaktan erişim ayarları, "
+                           "uygulanan security standardı ve kuralları)",
+                           "Backup PC ve ağ security ayarlarını içermez; bu bilgiyle yükseltmede korunacak ayarlar belirlenir "
+                           "(backup'tan standart uyumu söylenemez, yalnız müşteriden bilgi istenir)",
                            "Müşteri BT / OT sorumlusu; ES, OS server ve PH PC'lerinde yerinde kontrol"))
     if f["f_system"]:
         out.append(DataRequest("fsys", "F-System bilgileri (F program şifresi, F-monitoring time, S7 F Systems / Safety Matrix sürümü)",

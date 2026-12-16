@@ -45,6 +45,7 @@ class QaInput:
     texts: dict[str, str] = field(default_factory=dict)        # ek metin çıktıları (html / md), ham metin
     xlsx_other: dict[str, dict] = field(default_factory=dict)  # ek Excel çıktıları (envanter.xlsx)
     offer: dict | None = None         # teklif_taslak.xlsx (yalnız çelişki kontrolleri)
+    forensic: dict | None = None      # forensic_coverage.json (isteğe bağlı; REASON_MISSING)
     missing: list[str] = field(default_factory=list)
     unreadable: dict[str, str] = field(default_factory=dict)   # dosya -> hata (bozuk çıktı: QA HATA)
 
@@ -138,6 +139,12 @@ def load(folder: Path) -> QaInput:
     q.md = opt("rapor.md", lambda p: p.read_text(encoding="utf-8"))
     q.docx = opt("rapor.docx", _read_docx)
     q.xlsx = opt("rapor.xlsx", _read_xlsx)
+    p = folder / "forensic_coverage.json"       # isteğe bağlı (yoksa 'missing' notu düşülmez)
+    if p.exists():
+        try:
+            q.forensic = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            q.unreadable["forensic_coverage.json"] = f"{type(e).__name__}: {e}"
     # isteğe bağlı çıktılar (yoksa 'missing' notu düşülmez): yasak kalıp taramasına girer
     for name in EXTRA_TEXTS:
         p = folder / name
@@ -847,7 +854,11 @@ CLAIM_PATTERNS = [
     ("R4", re.compile(r"\bdiscontinued\b[^.\n|]{0,60}\b(?:uyumsuz\w*|desteklenmiyor|desteklenmez|upgrade edilemez)\b"
                       r"|\b(?:uyumsuz\w*)\b[^.\n|]{0,40}\bdiscontinued\b", re.I),
      "discontinued uyumsuz demek değildir"),
+    ("R13", re.compile(r"\bkesintisiz\w*|\bstop[- ]?free\b|\bSTOP['’]?suz\w*|\bAS(?:['’]\w+)?\s+STOP\s+(?:olmadan|olmaz|yok)\b", re.I),
+     "CPU / library / interface / download doğrulanmadan 'kesintisiz / stop-free' denmez"),
 ]
+# R13 yasak iddiadır; reddi (örn. 'kesintisiz denmez', 'stop-free iddiası yapılmaz') iddia sayılmaz
+_CLAIM_NEGATION = {"R13": re.compile(r"\b(?:denmez|denemez|söylenemez|yapılmaz|yazılmaz|değil|iddia\w*|doğrulan\w*|teyit)\b", re.I)}
 
 
 def qa_claims(q):
@@ -856,6 +867,9 @@ def qa_claims(q):
     for where, t in _all_lines(q):
         for rid, pat, why in CLAIM_PATTERNS:
             m = pat.search(t)
+            neg = _CLAIM_NEGATION.get(rid)
+            if m and neg is not None and neg.search(t):
+                continue
             if m and seen[(rid, where.split("/")[0])] < 3:
                 seen[(rid, where.split("/")[0])] += 1
                 yield Issue(HATA, "CLAIM_" + rid, f"{why}: '{m.group()[:80]}'", where)
@@ -889,6 +903,32 @@ def qa_contra_fw_unknown(q):
                 break
 
 
+def qa_reason_missing(q):
+    """Her VERİ YOK / kapsam 'Hayır' satırında neden var: findings.json VERİ YOK (detay + dahili sınıf), forensic_coverage.json
+    Var olmayan satır (sınıf + eksik), rapor.xlsx 'Bulgular' VERİ YOK satırı (detay), kapsam tablosu 'Hayır' satırı (eksik ve etkisi)."""
+    for f in q.findings or []:
+        if f.get("status") == "VERİ YOK" and not (str(f.get("detail", "")).strip() and f.get("reason_class")):
+            yield Issue(HATA, "REASON_MISSING", f"{f.get('check_id')}: VERİ YOK ama neden / sınıf yok", "findings.json")
+    for r in (q.forensic or {}).get("rows", []):
+        if r.get("status") != "Var" and not (r.get("reason_class") and str(r.get("missing", "")).strip() not in ("", "-")):
+            yield Issue(HATA, "REASON_MISSING", f"{r.get('subsystem')}: Var olmayan kapsam satırında neden / eksik yok",
+                        "forensic_coverage.json")
+    rows = (q.xlsx or {}).get("Bulgular") or []
+    hdr = next((r for r in rows if "Durum" in r and "Detay" in r), None)
+    if hdr:
+        i_st, i_dt = hdr.index("Durum"), hdr.index("Detay")
+        for r in rows:
+            r = r + [""] * (len(hdr) - len(r))
+            if r[i_st] == "VERİ YOK" and len(r[i_dt].replace("Kontrol edilemedi:", "").strip()) < 3:
+                yield Issue(HATA, "REASON_MISSING", f"{r[1]}: VERİ YOK satırında neden yok", "rapor.xlsx/Bulgular")
+    for name, book in (("rapor.xlsx", (q.xlsx or {}).get("Backup_Yeterlilik")),
+                       ("envanter.xlsx", (q.xlsx_other.get("envanter.xlsx") or {}).get("Backup kapsamı"))):
+        for r in _cov_block(book or []):
+            r = r + [""] * (6 - len(r))
+            if (r[2].startswith("Hayır") or r[3].startswith("Hayır")) and r[4] in ("", "-"):
+                yield Issue(HATA, "REASON_MISSING", f"{r[0]}: kapsam 'Hayır' ama neden yok", name)
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
              qa_forbidden_words, qa_source_paths,
@@ -898,7 +938,7 @@ QA_CHECKS = [qa_unreadable,
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
              qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
              qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total, qa_coverage_table,
-             qa_claims, qa_contra_not_found_unsupported, qa_contra_fw_unknown]
+             qa_claims, qa_contra_not_found_unsupported, qa_contra_fw_unknown, qa_reason_missing]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

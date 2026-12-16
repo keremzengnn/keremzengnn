@@ -895,8 +895,68 @@ def forensic_coverage(o) -> dict:
     for r in rows:
         kinds[r["input_kind"]] = kinds.get(r["input_kind"], 0) + 1
     return {"schema_version": FORENSIC_SCHEMA, "subsystem_count": len(rows),
-            "backup_input_kinds": o.discovery.input_kinds(), "row_input_kinds": kinds,
+            "backup_input_kinds": o.discovery.input_kinds(), "backup_kinds": o.discovery.input_kinds(),
+            "backup_kind_labels": list(BACKUP_KINDS), "row_input_kinds": kinds,
             "reason_classes": dict(REASON_CLASSES), "reason_counts": rc, "rows": rows}
+
+
+# 0AS: backup tür etiket kümesi (DAHİLİ; `discovery.input_kinds`): proje / multiproject / OS-only / library / diagnostics / PC imajı
+# (+ export_only: yalnız export dosyaları). Kullanıcı çıktısında yok.
+BACKUP_KINDS = ("project", "multiproject", "os_only", "library", "diagnostics", "pc_image", "export_only")
+BACKUP_MAP_SCHEMA = 1
+_UNKNOWN_FILES_MAX = 200
+
+
+def backup_map(o) -> dict:
+    """`backup_map.json` (DAHİLİ, makine okunur; kullanıcı raporuna girmez): backup'ta ne var haritası. Bölümler: backup_kinds,
+    projects, scripts, graphics, archive_configuration, batch_rc, unknown_files. Yollar `inventory.mask_path` ile maskeli
+    (son 3 seviye, proje / müşteri adı yok); kaynak etiketi (root) ve OS proje adları yazılmaz. `o`: Analysis veya Inventory."""
+    d = o.discovery
+    try:
+        from .inventory import mask_path as mask
+    except Exception:  # noqa: BLE001 - maskeleme yoksa yol yazılmaz (ham yol sızmaz)
+        def mask(rel: str) -> str:
+            return "<yol>"
+    mk = dict(d.markers or {})
+    ex = {k: list(v) for k, v in (d.marker_examples or {}).items()}
+    standalone = d.standalone_projects()
+    real_os = [p for p in d.os_projects if not p.is_library]
+    scripts = {"vbs_modules": sum(p.vbs_modules for p in real_os), "vbs_actions": sum(p.vbs_actions for p in real_os),
+               "c_actions": sum(p.c_actions for p in real_os),
+               "per_os_project": [{"vbs_modules": p.vbs_modules, "vbs_actions": p.vbs_actions, "c_actions": p.c_actions}
+                                  for p in real_os]}
+    graphics = {"pdl_files": mk.get("pdl", 0), "custom_pictures": sum(p.custom_pictures for p in real_os),
+                "faceplates_and_templates": sum(p.faceplates_and_templates for p in real_os),
+                "gracs_folders": mk.get("gracs", 0), "examples": ex.get("pdl", [])}
+    per_os = []
+    for p in (getattr(o, "os_projects", None) or []):
+        a = getattr(p, "archives", None) or {}
+        if getattr(getattr(p, "info", None), "is_library", False):
+            continue
+        per_os.append({"segments": len(a.get("segments", [])), "alg_tlg": len(a.get("alg_tlg", [])),
+                       "archive_manager": len(a.get("archive_manager", [])),
+                       "main_mdf": bool(a.get("main_mdf")), "main_ldf": bool(a.get("main_ldf"))})
+    arch = {"mdf_files": mk.get("mdf", 0), "ldf_files": mk.get("ldf", 0), "pck_files": mk.get("pck", 0),
+            "container_archives": len(d.archives or []), "per_os_project": per_os,
+            "examples": ex.get("mdf", []),
+            "note": "runtime arşiv verisi backup'ta beklenmez; yalnız konfigürasyon / segment izi sayılır"}
+    batch_rc = {"batch_files": mk.get("batch", 0), "routecontrol_files": mk.get("routecontrol", 0),
+                "examples": {"batch": ex.get("batch", []), "routecontrol": ex.get("routecontrol", [])}}
+    unk = getattr(o, "unknown", None)
+    unknown_files = []
+    n_unknown = 0
+    if unk is not None:
+        n_unknown = len(unk.entries)
+        for e in unk.entries[:_UNKNOWN_FILES_MAX]:
+            unknown_files.append({"module": e.module, "path": mask(e.path) if e.path and e.path != "-" else "-",
+                                  "reason_class": e.cls()})
+    return {"schema_version": BACKUP_MAP_SCHEMA, "backup_kinds": d.input_kinds(),
+            "projects": {"multiprojects": len(d.multiprojects), "projects": len(d.projects), "libraries": len(d.libraries),
+                         "standalone_projects": len(standalone),
+                         "standalone_examples": [mask(p) for p in standalone[:3]],
+                         "block_folders": len(d.block_folders), "os_projects": len(real_os)},
+            "scripts": scripts, "graphics": graphics, "archive_configuration": arch, "batch_rc": batch_rc,
+            "unknown_files": {"count": n_unknown, "listed": len(unknown_files), "entries": unknown_files}}
 
 
 def folder_read_gaps(an) -> tuple[int, int]:
@@ -1068,7 +1128,7 @@ def findings_json(an) -> list[dict]:
     return out
 
 
-__all__ = ["backup_coverage", "coverage_table", "coverage_user_rows", "coverage_json", "forensic_coverage", "input_kind_of",
+__all__ = ["backup_coverage", "coverage_table", "coverage_user_rows", "coverage_json", "forensic_coverage", "backup_map", "BACKUP_KINDS", "input_kind_of",
            "INPUT_KINDS", "cov_facts", "classify_reason",
            "CoverageRow", "COVERAGE_COLUMNS", "REASON_CLASSES", "REASON_PLAIN", "IMPACT", "quote_inputs", "findings_rows", "findings_json", "finding_status", "conf_label",
            "status_counts", "FINDING_STATUSES", "ST_BLOCKER", "ST_RISK", "ST_INFO",

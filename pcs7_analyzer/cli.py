@@ -295,6 +295,13 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
             _json.dumps(forensic_coverage(an), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     out("forensic_coverage.json", forensic)
 
+    def bmap():
+        import json as _json
+        from .readiness import backup_map
+        (out_dir / "backup_map.json").write_text(
+            _json.dumps(backup_map(an), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    out("backup_map.json", bmap)
+
     def ir_and_rev():
         from .report_ir import PROFILES, build_ir, dumps
         ir = build_ir(an, build_document(an, full=PROFILES.get(profile, False)), profile, src_hash,

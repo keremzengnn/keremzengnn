@@ -28,7 +28,8 @@ def test_eight_sheets_in_order(xl):
     from pcs7_analyzer.confirm import SHEET_ANALYSIS
     names = re.findall(r'<sheet name="([^"]+)"', f["xl/workbook.xml"])
     assert names[:len(SHEETS)] == SHEETS
-    assert names[len(SHEETS):] in ([], [SHEET_ANALYSIS])       # Teyit_Edilecekler en sonda, yalnız madde varsa
+    tail = [n for n in names[len(SHEETS):] if n != "Analiz_Edilemeyenler"]    # Analiz_Edilemeyenler: yalnız unknown kaydı varsa
+    assert tail in ([], [SHEET_ANALYSIS])       # Teyit_Edilecekler en sonda, yalnız madde varsa
 
 
 def test_styles_petrol_arial_numfmt(xl):

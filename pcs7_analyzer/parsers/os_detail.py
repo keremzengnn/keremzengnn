@@ -105,6 +105,7 @@ class OsDetail:
     status: dict = field(default_factory=dict)         # alan -> FieldStatus
     notes: list = field(default_factory=list)          # okuma hataları (müşteri metni yok)
     sources: dict = field(default_factory=dict)        # alan -> dosya yolu (göreli)
+    tags: dict = field(default_factory=dict)           # internal / external (MCPTVARIABLEDESC bağlantı ayrımı; okunamıyorsa boş)
 
     def summary_rows(self) -> list[tuple[str, str, str]]:
         """Envanter için (Konu, Değer, Durum) satırları; değer metni müşteri adı içermez."""
@@ -678,7 +679,17 @@ def _options(det: OsDetail, files, pref) -> None:
         "ssm_config": has("ssm/ssm.cfg"),
         "os_project_editor_log": has("ssm/projecteditor.txt"),
         "block_icon_migration": has("wscripts/pcs7blockiconmigration.cfg", "wscripts/pcs7blockiconmigration.txt"),
+        # TemplateControl.cfg: konum sabit değil, OS klasörü altında dosya adıyla aranır
+        "template_control": any(r.rsplit("/", 1)[-1] == "templatecontrol.cfg" for r in low),
     }
+    if det.options["template_control"]:
+        det.sources["template_control"] = next(e.rel for r, e in low.items() if r.rsplit("/", 1)[-1] == "templatecontrol.cfg")
+    if det.options["block_icon_migration"]:
+        det.sources["block_icon_migration"] = next(
+            e.rel for r, e in low.items()
+            if r in ("wscripts/pcs7blockiconmigration.cfg", "wscripts/pcs7blockiconmigration.txt"))
+    if det.options["web_navigator"]:
+        det.sources["web_navigator"] = low["webnavigator/projectdata.xml"].rel
     det.faceplates.setdefault("types", {})
     det.faceplates["block_icon_migration"] = det.options["block_icon_migration"]
     det.status["options"] = FieldStatus(PARTIAL, "C", "dosya varlığı; içerik okunmaz (OpcUaServerWinCC.xml her projede var: "

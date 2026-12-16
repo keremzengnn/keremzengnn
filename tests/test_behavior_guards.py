@@ -282,3 +282,62 @@ def test_rapor_json_and_index_carry_dimensions(out):
     lines = index_page.dimension_lines(out)
     assert lines[0].startswith("Genel hüküm: ") and len(lines) == 7
     assert "Hazırlık boyutları" in (out / "index.html").read_text(encoding="utf-8")
+
+
+# ---------------- PK-2 (a): R13 'kesintisiz / stop-free' QA kalıbı ----------------
+@pytest.mark.parametrize("text", [
+    "Upgrade kesintisiz yapılır.",
+    "Kesintisiz geçiş mümkün.",
+    "Bu AS için stop-free download uygulanır.",
+    "AS STOP olmadan download edilir.",
+])
+def test_r13_stop_free_claims_are_caught(text):
+    assert "CLAIM_R13" in {i.check for i in _qa(text)}
+
+
+@pytest.mark.parametrize("text", [
+    "CPU / library / interface / download doğrulanmadan kesintisiz denmez.",
+    "Stop-free iddiası yapılmaz; download şekli MANUAL.",
+    "Download etkisi: COMPLETE (complete compile + complete download).",
+])
+def test_r13_legit_texts_not_flagged(text):
+    assert "CLAIM_R13" not in {i.check for i in _qa(text)}
+
+
+def test_demo_outputs_have_no_r13_claim(out):
+    issues, _q = qa.run_qa(out)
+    assert [i for i in issues if i.check == "CLAIM_R13"] == []
+
+
+# ---------------- PK-2 (a): hüküm başlığı boyut durumundan türer (74) ----------------
+def test_title_follows_dimension_state_medium_only(demo):
+    """Yalnız Orta etkili doğrulanmış bulgu -> boyut 'Mühendislik aksiyonuyla hazır' -> başlık 'zorluklar var'
+    (eskiden bulgu tabanlı: Yüksek yoksa 'upgrade edilebilir' derdi; boyut durumuyla çelişirdi)."""
+    a = _bare(demo, [Finding("LIB_APL_V8", "t", Severity.MEDIUM, "d")])
+    state, _d = verdict_state(a)
+    assert state != DIM_READY
+    assert "zorluklar var" in decision(a)[0]
+
+
+def test_title_ready_when_only_low(demo):
+    a = _bare(demo, [Finding("LIB_APL_V8", "t", Severity.LOW, "d")])
+    state, _d = verdict_state(a)
+    assert state == DIM_READY and decision(a)[0] == "Sonuç: Proje upgrade edilebilir"
+
+
+# ---------------- PK-6 (a) / PK-3 (a): Ek A satırları (13, 64) ----------------
+def test_appendix_has_driver_and_loadprot_lines_only_when_data(demo):
+    from pcs7_analyzer.report import driver_compile_lines, es_last_download_line
+    a = copy.deepcopy(demo)
+    a.loadprot = {}
+    assert es_last_download_line(a) == ""
+    a.loadprot = {"AS01": {"first": "2022-01-01 10:00", "last": "2022-07-27 08:00", "source": "P/ES_LOC/1/GEN/LOADPROT.LOG"}}
+    line = es_last_download_line(a)
+    assert "AS01: 2022-07-27" in line and "LOADPROT.LOG" in line
+    assert not any(w in line.lower() for w in ("aynı", "tutarlı", "güncel"))     # online karşılaştırma yargısı yok
+    lines = driver_compile_lines(a)
+    assert lines and all("download sınıfı:" in x for x in lines)
+    full = [getattr(b, "text", "") for b in build_document(a, full=True) if hasattr(b, "level")]
+    word = [getattr(b, "text", "") for b in build_document(a, full=False) if hasattr(b, "level")]
+    assert "Driver generator / complete compile etkisi" in full and "ES son yükleme (log)" in full
+    assert "Driver generator / complete compile etkisi" not in word and "ES son yükleme (log)" not in word

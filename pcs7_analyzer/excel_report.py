@@ -541,6 +541,10 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows += [["Olay", ev.ts, ev.category, ev.text, ev.source] for ev in dg.events]
         _no_data(rows, "DIAGNOSTICS arşivinde bulgu / olay yok")
         wb.add_sheet("Diagnostics", rows, header_rows={0}, filter_row=0, freeze=1, widths=[10, 20, 14, 100, 50])
+    unk_rows = an.unknown.rows()                       # unknown.log ile aynı kayıtlar (neden sınıfı harfi kullanıcı sayfasında yok)
+    if unk_rows:
+        rows = [["Modül", "Dosya yolu", "Neden", "Alan", "Ham değer"]] + [[Cell(c, "wrap") for c in r] for r in unk_rows]
+        wb.add_sheet("Analiz_Edilemeyenler", rows, header_rows={0}, filter_row=0, freeze=1, widths=[14, 60, 70, 24, 24])
     # Teyit_Edilecekler: EN SONDA; doğrulanamayan her şey aksiyon cümlesi olarak. Boşsa yazılmaz.
     items = confirm_items(an)
     if items:

@@ -149,7 +149,27 @@ class DiscoveryResult:
             kinds.append("export_only")
         if any(mk.get(k) for k in ("sql_errorlog", "evtx", "diagnose")):
             kinds.append("diagnostics")
+        if mk.get("pc_image"):
+            kinds.append("pc_image")
         return kinds
+
+    def standalone_projects(self) -> list[str]:
+        """MP'ye bağlı olmayan .s7p (kullanıcı etiketi 'multiproject dışı proje'): backup'ta .s7f varken, proje klasörü hiçbir
+        .s7f'nin klasörünün altında değilse. .s7f yoksa boş (multiproject kavramı yok; tek proje 'dışı' sayılmaz).
+        Multiproject üyeliği .s7f içeriğinden okunmuyor (biçim bilinmiyor): klasör içerme kuralı, ÇIKARIM."""
+        if not self.multiprojects:
+            return []
+        mp_dirs = [m.rsplit("/", 1)[0] if "/" in m else "" for m in self.multiprojects]
+        out = []
+        for p in self.projects:
+            d = p.rsplit("/", 1)[0] if "/" in p else ""
+            if not any(md == "" or d == md or d.startswith(md + "/") for md in mp_dirs):
+                out.append(p)
+        return out
+
+    def project_label(self, rel: str) -> str:
+        """Proje listesinde gösterilecek etiket: 'multiproject dışı proje' ya da boş."""
+        return "multiproject dışı proje" if rel in self.standalone_projects() else ""
 
 
 # Backup yeterlilik tablosu için sayılan işaretler (path küçük harf, '/' ile)
@@ -157,7 +177,9 @@ _MARKER_DIRS = {"s7asrcom": "/s7asrcom/", "s7cfc": "/s7cfc/", "homsave7": "/homs
                 "gracs": "/gracs/", "s7netze": "/s7netze/"}
 _MARKER_EXT = {".pdl": "pdl", ".mdf": "mdf", ".ldf": "ldf", ".evtx": "evtx", ".awl": "awl", ".scl": "scl",
                ".gsd": "gsd", ".gse": "gsd", ".gsg": "gsd", ".pck": "pck", ".fct": "fct",
-               ".sbb": "batch", ".sbx": "batch"}      # BATCH proje dosyaları (*.sbb / *.sbx)
+               ".sbb": "batch", ".sbx": "batch",      # BATCH proje dosyaları (*.sbb / *.sbx)
+               ".vhd": "pc_image", ".vhdx": "pc_image", ".vmdk": "pc_image", ".wim": "pc_image",
+               ".tib": "pc_image", ".e01": "pc_image"}     # PC imajı (disk / sanal disk imajı; içi okunmaz)
 # Route Control proje dosya adı kalıbı kaynakla teyit edilmedi: yalnız klasör adı 'routecontrol' (boşluksuz) sayılır.
 _MARKER_DIRS["routecontrol"] = "/routecontrol/"
 
@@ -394,7 +416,7 @@ def render_markdown(r: DiscoveryResult) -> str:
         out.append("")
 
     lst("Multiproject (*.s7f)", r.multiprojects)
-    lst("Proje (*.s7p)", r.projects)
+    lst("Proje (*.s7p)", [f"{p} ({lab})" if (lab := r.project_label(p)) else p for p in r.projects])
     lst("Library projesi (*.s7l)", r.libraries)
     out.append(f"## Block klasörleri ({len(r.block_folders)})")
     if r.block_folders:
