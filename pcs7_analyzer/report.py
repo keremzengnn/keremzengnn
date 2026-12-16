@@ -1663,9 +1663,11 @@ def architecture_items(an: Analysis) -> list[str]:
     ph_txt = plant_hierarchy_text(an)
     if ph_txt:
         items.append(f"**Plant Hierarchy:** {ph_txt}.")
-    from .analyze import chart_line
-    ch_txt = chart_line(getattr(an, "chart_counts", None) or [])
-    if ch_txt:                      # AS başına: hiyerarşiye atanmış chart / SFC (PH) + '@' sistem chart'ı (LOADREFS)
+    from .analyze import chart_line, chart_store_line
+    store = getattr(an, "chart_store_info", None) or []
+    # DOTS02 chart deposu okunduysa TEK kaynak o (envanter 'Chart kayıtları (ES)' ile aynı); LOADREFS sistem chart sayısı yazılmaz
+    ch_txt = chart_store_line(store) if store else chart_line(getattr(an, "chart_counts", None) or [])
+    if ch_txt:                      # yoksa AS başına: hiyerarşiye atanmış chart / SFC (PH) + '@' sistem chart'ı (LOADREFS)
         items.append(f"**Chart:** {ch_txt}.")
     rs =getattr(an, "required_setups", None) or []
     named = [r for r in rs if r.setup_id != "unknown_author"]

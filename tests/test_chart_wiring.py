@@ -164,6 +164,20 @@ def test_inventory_rows_and_sheet(tmp_path):
     assert [r["chart"] for r in an.chart_custom[0]["rows"]] == [r[1] for r in sh.rows]
 
 
+def test_single_chart_source_when_store_read(tmp_path):
+    """DOTS02 okunduysa envanter 'Mevcut durum' ve rapor 'Mevcut mimari' tek chart sayısı yazar (LOADREFS sistem chart'ı yok)."""
+    from pcs7_analyzer import report
+    bk = _bk(tmp_path)
+    inv = build_inventory(bk)
+    cs = next(s for s in inv.sheets if s.name == "Mevcut durum")
+    assert not any(r[1] == "Chart sayımı" for r in cs.rows)
+    assert not any("sistem chart'ı" in str(c) for s in inv.sheets for r in s.rows for c in r)
+    an = analyze(bk)
+    assert an.chart_counts and any(r.get("system") for r in an.chart_counts)       # LOADREFS verisi var, yazılmaz
+    items = [i for i in report.architecture_items(an) if i.startswith("**Chart:**")]
+    assert items == ["**Chart:** 3 chart CFC · 1 SFC · 1 sistem."]
+
+
 def test_inventory_html_has_no_chart_names_xlsx_has(tmp_path):
     bk = _bk(tmp_path)
     inv = build_inventory(bk)

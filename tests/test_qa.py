@@ -241,6 +241,18 @@ def test_unreadable_docx(tmp_path):
     assert checks(tmp_path)["UNREADABLE"][0].level == HATA
 
 
+def test_contra_chart_counts(tmp_path):
+    """Gerçek çıktı: envanter 'Mevcut durum'da LOADREFS '101 sistem chart'ı' ile DOTS02 '10 sistem' yan yana idi."""
+    both = {"Mevcut durum": [["Bölüm", "Konu", "Değer"],
+                             ["Chart", "Chart sayımı", "AS01: 821 chart (hiyerarşide) · 101 sistem chart'ı · 13 SFC"],
+                             ["Chart", "Chart kayıtları (ES)", "821 chart CFC · 13 SFC · 10 sistem; hiyerarşiye bağlı 834"]]}
+    write_xlsx(tmp_path / "envanter.xlsx", both)
+    assert checks(tmp_path)["CONTRA_CHART_COUNTS"][0].level == HATA
+    both["Mevcut durum"].pop(1)                       # tek satır (DOTS02): çelişki yok
+    write_xlsx(tmp_path / "envanter.xlsx", both)
+    assert "CONTRA_CHART_COUNTS" not in checks(tmp_path)
+
+
 def test_every_qa_check_has_a_firing_fixture():
     """Yeni QA kontrolü eklenirse bu dosyaya bozuk fixture eklenmeli."""
     covered = {"qa_unreadable", "qa_placeholders", "qa_actions", "qa_glossary", "qa_counts", "qa_highlight", "qa_direct_format",
@@ -253,7 +265,8 @@ def test_every_qa_check_has_a_firing_fixture():
                "qa_coverage_table",  # test_coverage_table.py
                "qa_claims", "qa_contra_not_found_unsupported", "qa_contra_fw_unknown",  # test_behavior_guards.py
                    "qa_reason_missing",  # test_backup_map.py
-               "qa_zero_safety"}  # test_zero_safety_* (bu dosya) + test_negative_safety.py
+               "qa_zero_safety",  # test_zero_safety_* (bu dosya) + test_negative_safety.py
+               "qa_contra_chart_counts"}  # test_contra_chart_counts (bu dosya)
     assert {c.__name__ for c in QA_CHECKS} == covered
 
 

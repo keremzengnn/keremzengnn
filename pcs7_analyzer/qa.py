@@ -769,6 +769,25 @@ def qa_contra_offer_model(q):
             yield Issue(HATA, "CONTRA_OFFER_MODEL", f"{mlfb} model adı teklifte '{model}', rapor/envanterde farklı", where)
 
 
+_CHART_STORE = re.compile(r"\d+ chart CFC · \d+ SFC · \d+ sistem\b")          # DOTS02 chart deposu (analyze.chart_store_text)
+_CHART_LOADREFS = re.compile(r"\d+ sistem chart'ı")                           # LOADREFS '@' sistem chart (analyze.chart_text)
+
+
+def qa_contra_chart_counts(q):
+    """Chart sayısı tek kaynak: DOTS02 chart deposu okunduysa ('N chart CFC · M SFC · K sistem') LOADREFS sistem chart sayısı
+    ('K sistem chart'ı') aynı çıktıda yazılmaz (gerçek çıktıda 101 ↔ 10 sistem chart'ı çelişkisi)."""
+    store = lr = None
+    for where, t in _all_lines(q):
+        if store is None and _CHART_STORE.search(t):
+            store = where
+        m = _CHART_LOADREFS.search(t)
+        if m and lr is None:
+            lr = (where, m.group())
+    if store and lr:
+        yield Issue(HATA, "CONTRA_CHART_COUNTS", f"iki farklı chart sayısı: chart deposu (DOTS02) {store} ve LOADREFS "
+                                                 f"'{lr[1]}' ({lr[0]})", lr[0])
+
+
 _ST_SEQ = re.compile(r"\bES \d+(?: \(redundant\))?(?: · [A-Za-z' -]+? \d+(?: \(redundant\))?)*")
 _ST_PART = re.compile(r"(ES|Server|Standby|Single|Client) (\d+)")
 
@@ -952,7 +971,7 @@ QA_CHECKS = [qa_unreadable,
              # çelişki kontrolleri
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
              qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
-             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total, qa_coverage_table,
+             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total, qa_contra_chart_counts, qa_coverage_table,
              qa_claims, qa_contra_not_found_unsupported, qa_contra_fw_unknown, qa_reason_missing, qa_zero_safety]
 
 

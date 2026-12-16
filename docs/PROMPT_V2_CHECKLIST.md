@@ -1,10 +1,12 @@
 # Siemens prompt v2 checklist ("Complete project backup forensics", 151 bölüm + FINAL)
 
-Tarih 2026-12-16. v1 listesi: `docs/PROMPT_CHECKLIST.md` (0–75, 0A–0AT); bu dosya yalnız v2'de **yeni / farklı** olanı izler.
-Prompt metni repoda değil (kullanıcı mesajı). Durum: YAPILDI / KISMEN / YOK / KAPSAM DIŞI. Kanıt = fonksiyon / test (kod bu turda değişmedi).
+Tarih 2026-12-16, durumlar HEAD `6413480`'e göre koda / teste bakılarak güncellendi. v1 listesi: `docs/PROMPT_CHECKLIST.md` (0–75, 0A–0AT); bu dosya yalnız v2'de **yeni / farklı** olanı izler.
+Prompt metni repoda değil (kullanıcı mesajı). Durum: YAPILDI / KISMEN / YOK / KAPSAM DIŞI. Kanıt = fonksiyon / test.
 Çözüm sınıfı: **(a)** araçla kodlanabilir · **(b)** backup'tan çözülebilir, gerçek paketle format araştırması gerekir · **(d)** dış veri (D–J) · **karar**.
 
-**Sayım:** yeni / farklı 51 madde (5 genel kural + 46 bölüm): YAPILDI 2 · KISMEN 35 · YOK 11 · KAPSAM DIŞI 3.
+**Sayım:** yeni / farklı 51 madde (5 genel kural + 46 bölüm): YAPILDI 15 · KISMEN 26 · YOK 7 · KAPSAM DIŞI 3 (başlangıç: 2 · 35 · 11 · 3).
+Paket durumu: P2-1, P2-3, P2-4, P2-5 YAPILDI; P2-2 (`forensics.py`), P2-6 (`parsers/source_trace.py`, `origin_class`), P2-7 (`.s7h` FW çapraz kontrolü, hwtree OBJID trace) YAZILMADI; P2-8 kısmen (girdi matrisi + Source / CMT satırı bağlandı).
+Dalgalar (kod): W1 = CFC chart deposu + s7asrcom source parser'ları ve analiz / envanter / paket bağlama (`cfc_charts`, `s7sources`, `test_chart_wiring.py`); W2 = OS `.mdf` tag / kullanıcı / alarm / dil okuyucu + os_detail (`wincc_mdf`, `os_detail`, envanter 'OS detayı'); W3 = HW CPU parametre + PROFIBUS baud okuyucu ve envanter 'CPU parametreleri' sayfası (`hwtree`, `netze`).
 Kalan 105 bölüm v1 satırıyla aynı (eşleme §2); durumları v1'deki gibi.
 
 ## 1. Kullanıcı çıktısı ↔ dahili model sınırı (CLAUDE.md 'Belirsizlik dili')
@@ -72,30 +74,30 @@ K / L eklemek mevcut testleri bozmaz (`REASON_CLASSES` sözlüğü genişler; te
 | # | Konu | Durum | Kanıt (fonksiyon / test) | Kalan | Sınıf | Paket |
 |---|---|---|---|---|---|---|
 | G1 | TARGET: çıkarma ↔ sürüm kuralı ayrımı | KAPSAM DIŞI | `cli.TARGET`, kurallar `data/*.csv` + `checks.py` | CLAUDE.md: yalnız V10.0 SP2, `--target` yok | karar | - |
-| G2 | Kanıt sınıfı A–F | YOK | - | §1 eşleme | (a) | P2-1 |
-| G3 | Güven 4 seviye | KISMEN | `Confidence` HIGH/LOW, `INTERNAL_CONF` (kapsam) | bulgu düzeyinde MEDIUM / NOT VERIFIABLE (JSON) | (a) | P2-1 |
-| G4 | MISSING_REASON K, L | YOK | A–J: `REASON_CLASSES`, `classify_reason`, `test_forensic_coverage.py` | K / L sınıfı + kural + açık sınıf atama | (a) | P2-1 |
+| G2 | Kanıt sınıfı A–F | YAPILDI | `readiness.evidence_class_of`, `EVIDENCE_BY_CHECK`, `findings.json`; `test_finding_model.py` (LOW bulgu A/B/C almaz, kullanıcı çıktısında etiket yok) | - | - | P2-1 |
+| G3 | Güven 4 seviye | YAPILDI | `readiness.confidence_level_of` (HIGH / MEDIUM / LOW; kapsam satırında NOT VERIFIABLE), yalnız JSON; `test_finding_model.py` | MEDIUM kullanıcıya gösterilmez (K-1) | karar | P2-1 |
+| G4 | MISSING_REASON K, L | YAPILDI | `REASON_CLASSES` K / L, `REASON_PLAIN`, `classify_reason` kalıpları (kesik / DBT yok -> L; eşlenemeyen / CPU parametre -> K); `test_finding_model.py`, `test_forensic_coverage.py` | - | - | P2-1 |
 | G5 | Phase 0 sırası (önce forensics) | YAPILDI | `discovery` -> blockmap -> analiz -> checks sırası | - | - | - |
 | 1 | Backup türü (13 tür) | KISMEN | `readiness.BACKUP_KINDS` (7), `test_pc_image_kind_and_label_set` | OS server kopyası, runtime archive, BATCH, RC, master data library türü; PH backup biçimi bilinmiyor | (a) + (b) PH | P2-2 |
 | 2 | Dosya bazında envanter (derinlik, olası alt sistem / sahip) | KISMEN | `collect` manifest (rel, size, mtime), `backup_map` özet | dosya satırında alt sistem + sahip proje (maskeli, dahili) | (a) | P2-2 |
 | 4 | Sahiplik grafiği | KISMEN | `blockmap` zinciri, `hwtree`, `netpro.PcStation` | grafik `backup_map.ownership` olarak yok; chart folder, PDM, OS assignment düğümleri | (a) + (b) | P2-2 |
 | 5 | Sürüme bağlı STEP 7 okuma | KISMEN | `probes.*`, `_TolerantParser`, `memo_format` | parser başına "hangi nesil için doğrulandı" kaydı | (b) | - |
 | 6 | Ham DB saklama (şema, alan, kayıt, encoding, silinmiş) | KISMEN | `probes` yapi_tanisi (seçili DBF'ler) | tüm DBF'ler için yalnız header kataloğu (pakette içerik yok -> "pakette yok") | (a) | P2-2 |
-| 7 | COMPILED_BLOCK_AVAILABLE / SOURCE_AVAILABLE | KISMEN | SUBBLK MC5LEN (`BLK_FC_SIZE`) | iki bayrak yok; source eşlemesi s7asrcom biçimi bekliyor | (a) + (b) | P2-6 |
+| 7 | COMPILED_BLOCK_AVAILABLE / SOURCE_AVAILABLE | KISMEN | SUBBLK MC5LEN (`BLK_FC_SIZE`); `parsers/s7sources.py` + `analyze.collect_sources` (s7asrcom source listesi: tür / sayı; içerik okunmaz), envanter 'S7 source (STL / SCL)' satırı, `test_s7sources.py`, `test_chart_wiring.py` | iki bayrak block bazında yok (`source_trace.py` yazılmadı); block ↔ source eşlemesi gerçek s7asrcom örneği bekler | (a) bayrak + (b) eşleme | P2-6 |
 | 8 | Block envanteri ek alanlar (timestamp, source, symbol) | KISMEN | `subblk` (TIMESTAMP1 yalnız klasör en yenisi), envanter 'Blok detayı' | block başına timestamp, source durumu | (a) | P2-6 |
-| 9 | Custom sınıfı 7 kategori (Siemens std / PCS 7 lib / add-on / customer / integrator / third party / unknown) | KISMEN | `subblk.block_category`, `known_integrators.json`, `test_siemens_authors.py` | dahili `origin_class` eşlemesi; customer ↔ integrator ↔ third party ayrımı veriyle | (a) + karar (`_SC`) | P2-6 |
-| 10 | Source arama sırası (8 adım) + "NOT AVAILABLE IN BACKUP" | YOK | author -> integrators -> XUTILS (0AN) | adım 3–6 (library / diğer proje block klasörlerinde derlenmiş kopya), 7–8 (export .awl / .scl); 1–2 s7asrcom biçimi | (a) + (b) | P2-6 |
+| 9 | Custom sınıfı 7 kategori (Siemens std / PCS 7 lib / add-on / customer / integrator / third party / unknown) | KISMEN | `subblk.block_category`, `known_integrators.json`, `test_siemens_authors.py` | dahili `origin_class` eşlemesi yazılmadı; customer ↔ integrator ayrımı K-2 (`_SC`) | (a) + karar K-2 | P2-6 |
+| 10 | Source arama sırası (8 adım) + "NOT AVAILABLE IN BACKUP" | KISMEN | author -> integrators -> XUTILS (0AN); s7asrcom container / source listesi (adım 1–2'nin listeleme kısmı) | adım 3–6 (library / diğer proje derlenmiş kopya), 7–8 (export .awl / .scl); source ↔ FB eşlemesi | (a) + (b) | P2-6 |
 | 13 | CFC_EXISTS = VERIFIED / PARSE PARTIAL ("NO CFC" yok) | KISMEN | kapsam satırı `chart` (marker s7cfc), LOADREFS | sıfır instance'ta ifade kilidi (QA) | (a) | P2-3 |
-| 14 | CFC ileri analiz (chart başına) | YOK | - | DOTS / chart içeriği | karar (v1 16: KAPSAM DIŞI) -> neden K | - |
+| 14 | CFC ileri analiz (chart başına) | KISMEN | `parsers/cfc_charts.py` (ES_LOC/<n>/ENV/DOTS02.DAT chart listesi: CFC / SFC / sistem, PH eşleşmesi, chart başına custom / SIS block LOADREFS + SUBBLK ile), envanter 'Chart kayıtları (ES)' + 'Chart özeti'; `test_cfc_charts.py`, `test_chart_wiring.py` | chart içi yerleşim / bağlantı / parametre (`ES_LOC/<n>/UNIT/DOTS*`) okunmaz | karar (v1 16: KAPSAM DIŞI) -> neden K | - |
 | 17 | Library türü (master data / custom / Siemens kopyası / integratör) + içerik | KISMEN | LIB_MASTERDATA_DIFF (AS başına), `test_masterdata_diff.py` | tür sınıflaması (author dağılımından); chart / SFC type / template / CMT içeriği | (a) tür, (b) içerik | P2-6 |
-| 20 | CPU: bellek, HW revision, haberleşme kapasitesi | KISMEN | hwtree CPU, AS_MIN_PO_MEMORY (teyit) | bellek / revision kodu | (b) | P2-7 |
-| 21 | CONFIGURED vs ACTUAL firmware | KISMEN | Excel 'FW (proje)', `LISTED_FW_UNKNOWN` | ACTUAL = doğrulanmadı ifadesi + saha maddesi + istek satırı | (a) + (d) E | P2-5, P2-4 |
+| 20 | CPU: bellek, HW revision, haberleşme kapasitesi | KISMEN | hwtree CPU parametreleri (scan cycle monitoring, comm load, local data, cyclic interrupt) + PROFIBUS baud; envanter 'CPU parametreleri'; `test_hwtree_params.py`, `docs/hw_params_findings.md`; AS_MIN_PO_MEMORY (teyit) | work memory (backup'ta yok), HW revision kodu; OB1 PIP / clock / OB85 çözülemedi (.cfg + backup çifti bekler) | (b) | P2-7 |
+| 21 | CONFIGURED vs ACTUAL firmware | YAPILDI | Excel 'FW (proje)', `LISTED_FW_UNKNOWN`, `confirm.FW_CONFIGURED_NOTE` (istek + saha satırı `fw_actual`); `test_fw_configured_vs_actual_wording` | gerçek (ACTUAL) FW değeri dış veri (E) | (d) E | P2-5 |
 | 39 | OS sahipliği (PC station ↔ MCP) | KISMEN | `wincc_role`, `pc_station_evidence` | NetPro WinCC Appl. ↔ .mcp kesin bağı | (b) | - |
 | 64 | Operator / display text export'ları (CSV / XLS) | YOK | - | dosya adı / başlık kalıbı | (b) | - |
-| 65 | Text Library | KISMEN | `wincc_mdf` TXTLanguages | text library içeriği / dil değişim riski | (b) | - |
-| 78 | Offline = online kanıtı | KISMEN | `site_checks` online_as, `an.loadprot` | "eşitlik backup'tan kanıtlanamaz" ifadesi | (a) + (d) E | P2-5 |
+| 65 | Text Library | KISMEN | `wincc_mdf` TXTLanguages (dil sayısı, envanter OS dil / tag / alarm / kullanıcı sayıları), os_detail `languages` | text library içeriği / dil değişim riski | (b) | - |
+| 78 | Offline = online kanıtı | YAPILDI | `site_checks` online_as ("doğrulanamaz" ifadesi), `an.loadprot`; `test_fw_configured_vs_actual_wording` | online eşitlik sahada (E) | (d) E | P2-5 |
 | 79 | Readback (start value ↔ geri okunan) | YOK | - | CFC içeriği | (b) / karar (K) | - |
-| 86 | Multi-instance: "instance DB yok ≠ kullanılmıyor" | KISMEN | BLK_UNUSED (Düşük, aksiyonda multi-instance notu) | XUTILS çağrı ağacıyla dışlama | (a) | P2-3 |
+| 86 | Multi-instance: "instance DB yok ≠ kullanılmıyor" | KISMEN | BLK_UNUSED (Düşük; interface kaydı okunabilen multi-instance düşülür, kaydı olmayan FB'de teyit maddesi; aksiyonda multi-instance notu); `negative.py`, `test_negative_safety.py` | XUTILS çağrı ağacıyla dışlama bağlanmadı; çağrı ağacı yoksa NotChecked yok | (a) | P2-3 |
 | 87 | CMT / control module | YOK | - (0AJ) | CMT nesne izi | (b) | - |
 | 88 | Condition Monitoring + PO | YOK | - (v1 57) | CM block author'ları + PO ağırlık kuralı | (b) + (d) I | - |
 | 114 | backup_map 30 anahtar | KISMEN | `readiness.backup_map` (7 bölüm), `test_backup_map_sections_and_privacy` | stations, s7_programs, hw / network / cfc / sfc kaynakları, pdm, parser_failures | (a) | P2-2 |
@@ -104,24 +106,24 @@ K / L eklemek mevcut testleri bozmaz (`REASON_CLASSES` sözlüğü genişler; te
 | 120 | Backup tamlığı (5 seviye) | YOK | kapsam tablosu (satır bazında) | genel etiket; ZIP sağlamlığı tek başına değil | (a) + karar (gösterim) | P2-2 |
 | 121 | Parser kapsamı (DETECTED…NO DATA) | KISMEN | `CoverageRow.found` / `read` / `reason` | satır başına `parser_status` | (a) | P2-2 |
 | 122 | Kullanılmayan dosya / tablo listesi | KISMEN | `unknown.log` (yalnız okuma hataları), `backup_map.unknown_files` | parser'ın hiç açmadığı dosyalar (manifest − `collect.needed`), uzantı, boyut, olası alt sistem | (a) | P2-2 |
-| 123 | Müşteri veri listesi (29 kalem) | KISMEN | `confirm.data_requests` (17 anahtar) | online FW, DP / PN (parser başarısızsa), custom source / library, kurulum medyası, izinli duruş / CPU STOP, ağ çizimi, EDD, time sync kaynağı | (a) | P2-5 |
-| 124 | Dry-run 40 adım | KISMEN | `roadmap.dry_run_plan` (test case), `test_roadmap_procedure.py` | süreç adımları (salt-okur orijinal, baseline compile / uyarı kaydı, migration log, baseline karşılaştırma, ayrı paket) | (a) | P2-5 |
-| 125 | Saha planı (23 kalem) | KISMEN | `confirm.site_checks` (12 anahtar) | gerçek CPU / modül FW, OS çifti ve redundancy durumu, disk, custom driver, antivirüs, bakım penceresi, CPU STOP izni | (a) | P2-5 |
-| 126 | Risk 6 sınıf | KISMEN | `finding_status` + `Severity` | dahili `risk` alanı | (a) | P2-1 |
+| 123 | Müşteri veri listesi (29 kalem) | YAPILDI | `confirm.data_requests` (yeni: `fw_actual`, `media`, `netdraw`, `downtime`, koşullu `edd`); `test_new_rows_conditional` | değerler dış veri (D–J) | (d) | P2-5 |
+| 124 | Dry-run 40 adım | YAPILDI | `roadmap.dry_run_plan` süreç adımları (kaynaklı ya da "genel prosedür (iç)", bulguya bağlı); `test_dry_run_process_steps_present_and_internal_or_sourced`, `test_roadmap_procedure.py` | - | - | P2-5 |
+| 125 | Saha planı (23 kalem) | YAPILDI | `confirm.site_checks` (≥ 15 anahtar: fw_actual, sw, alm, win_sql, pc_roles, redundancy, topology, third, time, disk, custom_drv, av, maint, cpu_stop, online_as); `test_site_checks_cover_minimum_list` | değerler sahada | (d) | P2-5 |
+| 126 | Risk 6 sınıf | YAPILDI | `readiness.risk_of` (BLOCKER / HIGH / MEDIUM / LOW / INFORMATION; kontrol edilemeyen NOT VERIFIED) -> `findings.json` | - | - | P2-1 |
 | 129 | Doküman sürüm kontrolü | KISMEN | `report.REFERENCES` (ad, no, tarih), `docrefs` sayfa | SIOS Entry ID | (d) | - |
 | 130 | Çelişen Siemens kaynakları | YOK | yalnız Installed Software iç çelişkisi (`pcs7_conflict`) | kaynak A / B / çelişki / otorite tablosu (veri `kb digest`'ten) | (d) + (a) tablo | - |
-| 131 | Finding data model | KISMEN | `findings_json` | §1 tablo | (a) | P2-1 |
-| 133 | Rapor yapısı 78 bölüm | KAPSAM DIŞI | v1 73 kararı (kısa rapor); eşleme §4 | eksik 3 içerik satırı | (a) satırlar | P2-4 |
-| 134 | Hüküm 10 boyut | KISMEN | `readiness_dimensions` (6), `verdict_state`, `test_verdict_*` | NETWORK, THIRD-PARTY, BACKUP CONFIDENCE; project ↔ library ayrımı | (a) | P2-4 |
+| 131 | Finding data model | KISMEN | `readiness.finding_model` / `not_checked_model` (`findings.json`: finding_id / NC-n, category, subsystem, station, target_requirement, risk, evidence_class, confidence_level, backup_source_path / siemens_source, parser_method, customer_input_required, site_verification_required); `test_finding_model.py` | `project`, `object`, `current_value`, `notes` boş (check değeri vermiyor) | (a) | P2-1 |
+| 133 | Rapor yapısı 78 bölüm | KAPSAM DIŞI | v1 73 kararı (kısa rapor); eşleme §4; Source / CMT satırları `report.source_cmt_lines` ('Source dosyası: N …', 'chart kaydı: N …') | - | - | P2-4 |
+| 134 | Hüküm 10 boyut | YAPILDI | `report.DIMENSIONS` (10; son 4 kesit boyutu hükmü etkilemez), `EXTRA_DIMENSIONS`; `test_readiness_dims.py` (Word'de yeni boyut adı yok) | - | - | P2-4 |
 | 135 | Doğrulanmış / yorum / dış girdi ayrı | KAPSAM DIŞI | ana tablo + Teyit + İstenecek veri | etiketli ayrım kullanıcıya yok (CLAUDE.md); dahili G2 | - | - |
-| 137 | Yeni mantık kuralları | KISMEN | `qa_contra_not_found_unsupported`, `qa_contra_fw_unknown`, `test_behavior_guards.py` | CONFIGURED≠ACTUAL FW, NO INSTANCE DB≠UNUSED, FILE EXISTENCE≠ACTIVE USE | (a) | P2-3 |
+| 137 | Yeni mantık kuralları | YAPILDI | `qa_zero_safety` (`negative.absolute_claims`), `qa_contra_not_found_unsupported`, `qa_contra_fw_unknown`, `FW_CONFIGURED_NOTE`, BLK_UNUSED ('multi-instance hariç'); `test_negative_safety.py`, `test_behavior_guards.py` | - | - | P2-3 |
 | 139 | Gap sınıflaması | YAPILDI | bu dosya + §5 | - | - | - |
 | 142 | Binary: komşu değerden çıkarım yok | KISMEN | `hwconfig.scan_s7h` MLFB'den sonraki `V\d+.\d+` dizisini FW alıyor | çapraz kontrol / dahili güven; **halüsinasyon riski** | (a) + karar K-3 | P2-7 |
-| 143 | Forensic trace (record / tablo / alan / object ID) | KISMEN | `Finding.sources` dosya yolu, `qa_source_paths` | hwtree OBJID, SUBBLK kayıt no (dahili `trace`) | (a) | P2-1 alan, P2-7 / P2-6 doldurma |
-| 144 | Sıfır sonuç güvenliği | KISMEN | `os_script_summary` ("dosya sisteminde tespit edilmedi") | `readiness.py` PDM satırı "PDM ile parametrelenmiş cihaz yok" (yalnız .cfg PDM_PARAM'dan) -> "tespit edilmedi"; QA kalıbı | (a) | P2-1 (metin), P2-3 (QA) |
-| 145 | Negatif bulgu (çoklu negatif kanıt) | KISMEN | BATCH / RC satırı "görünmüyor: kullanılmadığı anlamına gelmez" | alt sistem başına negatif kanıt listesi (BATCH: PC station, proje objesi, block, veri, artefakt); block / app kodları gerçek örnek | (a) + (b) | P2-3 |
-| 148 | Analiz kapsamı % | YOK | - | dahili yüzde; kullanıcıya en çok "N / M alt sistem okundu" (olasılık değil) | (a) + karar K-5 | P2-2 |
-| 149 | Müşteri girdi matrisi sütunları | KISMEN | `DataRequest` (veri, neden, nereden, sorumlu) | "backup sağlar mı", "sağlanmazsa etkisi" | (a) | P2-5, P2-8 |
+| 143 | Forensic trace (record / tablo / alan / object ID) | KISMEN | `Finding.sources` dosya yolu, `qa_source_paths`; `model.py` dahili alanı (7160a0b) | hwtree OBJID, SUBBLK kayıt no `findings.json`'a doldurulmuyor | (a) | P2-7 / P2-6 doldurma |
+| 144 | Sıfır sonuç güvenliği | YAPILDI | `negative.zero_text` ("dosya sisteminde tespit edilmedi", okunmadıysa "okunmadı"), PDM satırı `negative` kanıtıyla, `qa_zero_safety`; `test_zero_text_variants`, `test_pdm_negative_wording`, `test_pdm_line_uses_negative_evidence` | - | - | P2-1, P2-3 |
+| 145 | Negatif bulgu (çoklu negatif kanıt) | KISMEN | `negative.NegativeEvidence` (BATCH: PC station, proje objesi, block, veri, artefakt; F-System; PDM kısmi ≠ kullanılmıyor); `test_batch_needs_all_five_evidence_kinds` | BATCH / RC block ve PC uygulama kodları gerçek örnek | (b) | - |
+| 148 | Analiz kapsamı % | YOK | - | `forensics.py` yazılmadı: dahili yüzde; kullanıcıya en çok "N / M alt sistem okundu" (olasılık değil) | (a) + karar K-5 | P2-2 |
+| 149 | Müşteri girdi matrisi sütunları | YAPILDI | `confirm.DATA_COLUMNS_FULL` (6), `DataRequest.row_full()` (`row()` 4 sütun), `backup_can` / `impact`; Excel 'İstenecek veri' 6 sütun; `test_full_matrix_rows_have_six_filled_fields_and_row_stays_four`, `test_excel_istenecek_veri_has_six_columns` | rapor / envanter tüketici sütunları P2-8 ile aynı kaynak | - | P2-5 |
 
 ### 139 nitelikleri (mevcut kodda)
 - Hardcoded varsayım: `cli.TARGET` (karar), WinCC build -> PCS 7 aile eşlemesi (`analyze.wincc_family`, düşük güven), SFC system block numaraları (kaynaklı [1] 9.5).
@@ -179,12 +181,14 @@ Bağımlılık / risk:
 
 ## 6. Kalan maddeler: üç grup
 
-- **(a) Araçla kodlanabilir:** G2, G3, G4, 1 (6 tür), 2, 4, 6, 7 (bayrak), 8, 9, 10 (adım 3–8), 13, 17 (tür), 21 (ifade / saha / istek), 78, 86, 114, 118 (graf),
-  120, 121, 122, 123, 124, 125, 126, 131, 134, 137, 142, 143, 144, 145 (çerçeve), 148, 149 -> P2-1..P2-8.
-- **(b) Backup'tan çözülebilir, gerçek paketle format araştırması:** 1 (PH backup), 5, 10 (s7asrcom adım 1–2), 12, 17 (master data içeriği, .s7f işareti), 20, 39, 64, 65, 79,
-  87, 88 (CM block'ları), 119, 145 (BATCH / RC block ve PC uygulama kodları) + v1 (b) listesi (PK-7 dahil). Örnek gelene kadar sonuç "VERİ YOK" + neden (B / K).
+- **Kapanan (a):** G2, G3, G4, 21 (ifade / saha / istek), 78, 123, 124, 125, 126, 134, 137, 144, 149 (+ 131 / 143 / 145 çerçevesi) -> P2-1, P2-3, P2-4, P2-5.
+- **(a) Araçla hâlâ kapanabilir:** 1 (6 tür), 2, 4, 6, 114, 118 (graf), 120, 121, 122, 148 -> P2-2 (`forensics.py`); 7 (bayrak), 8, 9 (`origin_class`), 10 (adım 3–8), 17 (tür) -> P2-6;
+  13 (sıfır instance ifade kilidi), 86 (XUTILS ile dışlama) -> P2-3 artığı; 131 (project / object / current_value), 142 (`.s7h` FW çapraz kontrol, K-3'e bağlı), 143 (OBJID / kayıt no trace) -> P2-1 / P2-7.
+- **(b) Backup'tan çözülebilir, gerçek paketle format araştırması / dış veri-karar:** 1 (PH backup), 5, 10 (s7asrcom source ↔ FB), 12, 14 / 79 (chart içi bağlantı, `UNIT/DOTS*`), 17 (master data içeriği, .s7f işareti),
+  20 (CPU OB1 PIP / clock / OB85 / work memory: .cfg + backup çifti bekler; PN IO system kodu 1316787 teyidi ve baud kodu 2), 39, 64, 65 (text library), 87 (CMT), 88 (CM block'ları), 119,
+  145 (BATCH / RC block ve PC uygulama kodları), block ↔ source eşlemesi, chart yorumu, SFC adım içeriği + v1 (b) listesi (PK-7 dahil). Örnek gelene kadar sonuç "VERİ YOK" + neden (B / K).
 - **(d) Dış veri:** 21 gerçek FW (E), 88 PO ağırlığı (I), 129 SIOS Entry ID, 130 çelişki içeriği (`kb digest`), 123 değerleri (izinli duruş, CPU STOP izni: I).
 - **Karar:** K-1 MEDIUM kullanıcıya gösterilmez, yalnız JSON (öneri; v1 #70'i kapatır) · K-2 `_SC` library = CUSTOMER mı SYSTEM INTEGRATOR mı ·
-  K-3 yalnız `.s7h`'tan okunan FW Released eşleşmesinde kullanılsın mı (teyit maddesiyle) · K-4 10 boyut full rapor / index'te gösterilsin mi (Word'de yok) ·
+  K-3 yalnız `.s7h`'tan okunan FW Released eşleşmesinde kullanılsın mı (teyit maddesiyle; `hwconfig.scan_s7h` bugün MLFB'den sonraki `V\d+.\d+` dizisini FW alıyor) · K-4 10 boyut full rapor / index'te gösterilsin mi (Word'de yok) ·
   K-5 tamlık etiketi kullanıcıya düz Türkçe ("tam / büyük ölçüde / kısmi / çok eksik"), yüzde yalnız JSON · K-6 CFC içeriği (14 / 79) KAPSAM DIŞI sürer, neden K ·
   K-7 G1 çoklu hedef sürüm: KAPSAM DIŞI sürer.

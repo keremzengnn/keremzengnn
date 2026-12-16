@@ -1,12 +1,12 @@
 # Siemens prompt checklist (kısa)
 
-Tarih 2026-12-16, HEAD `8d7d91f` (+ PK-1b: MP dışı proje etiketi, çalışma ağacında). Ayrıntı ve gerekçe: `docs/PROMPT_KAPSAM.md` (§1 bölümler, §2 locator, §3 davranış kuralları, §5 / §5b paketler, §6 kalan maddeler).
+Tarih 2026-12-16, HEAD `6413480` (durumlar koda / teste bakılarak güncellendi; v2'de yeni / farklı maddeler `docs/PROMPT_V2_CHECKLIST.md`'de). Ayrıntı ve gerekçe: `docs/PROMPT_KAPSAM.md` (§1 bölümler, §2 locator, §3 davranış kuralları, §5 / §5b paketler, §6 kalan maddeler).
 Durum: YAPILDI / KISMEN / YOK / KAPSAM DIŞI. Paket sütunu: `PK-n` = araçla kapanabilir (a); `(b) …` = gerçek örnek, dış veri veya karar gerekir.
 Güncelleme kuralı: paket kapanınca ilgili satır koda / teste bakılarak değiştirilir, tahminle değil.
 
-**Sayım:** 0–75: YAPILDI 44 · KISMEN 29 · YOK 1 · KAPSAM DIŞI 2 (76 madde). 0A–0AT: YAPILDI 27 · KISMEN 18 · YOK 1 (46 kod). Davranış kuralı: 28 / 28 kilitli.
-Bu turda YAPILDI'ya geçen: 2, 13, 32, 44, 45, 53, 66, 74, 75, 0U, 0AP, 0AR, 0AS. KISMEN kalan 35 / 42 / 64: check ya da satır var, kalan kısım gerçek örnek / dış veri.
-KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örnek (B) ya da karar; araç tarafında kapanacak (a) madde kalmadı.
+**Sayım:** 0–75: YAPILDI 46 · KISMEN 27 · YOK 1 · KAPSAM DIŞI 2 (76 madde). 0A–0AT: YAPILDI 27 · KISMEN 18 · YOK 1 (46 kod). Davranış kuralı: 28 / 28 kilitli.
+Son turda YAPILDI'ya geçen: 69, 70 (dahili `risk` / `confidence_level` alanları, `findings.json`; kullanıcıya gösterilmez). Önceki turda: 2, 13, 32, 44, 45, 53, 66, 74, 75, 0U, 0AP, 0AR, 0AS. KISMEN kalan 35 / 42 / 64: check ya da satır var, kalan kısım gerçek örnek / dış veri.
+v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örnek (B) ya da karar; v1 için araçla kapanacak (a) madde kalmadı. Araçla kapanabilir kalanlar v2 listesinde (P2-2 `forensics.py`, P2-6 `source_trace.py`, P2-7).
 
 ## Bölümler 0–75
 
@@ -18,7 +18,7 @@ KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örne
 | 3 | KISMEN | `hwtree.py`, envanter 'Arayüzler', `test_hwtree.py` | (b) gerçek örnek (CPU arayüz submodule) |
 | 4 | YAPILDI | `MatchStatus.LISTED_FW_UNKNOWN`, `test_match_fw_unknown_not_listed` | karar (RESTRICTIONS not sütunu, Düşük) |
 | 5 | KISMEN | HW_CPU410_FW_TCIR, HW_CPU_PROPS (teyit), `download_impact`, `test_cpu410_fw_tcir` | (b) gerçek örnek (.cfg + backup çifti) |
-| 6 | KISMEN | LOCDATALEN, HW_CPU_RT_SFC78 | (b) gerçek örnek (local data); priority class (dış E) |
+| 6 | KISMEN | LOCDATALEN, HW_CPU_RT_SFC78, hwtree CPU parametreleri (local data, scan cycle monitoring, comm load, cyclic interrupt; envanter 'CPU parametreleri'), `test_hwtree_params.py` | (b) gerçek örnek (CPU local data referans değeri); priority class (dış E) |
 | 7 | YAPILDI | `parsers/subblk.py`, `test_subblk_memo.py` | (b) block bazında kaynak (gerçek örnek) |
 | 8 | KISMEN | BLK_CUSTOM, `xutils.py`, `test_custom_fb_count.py` | (b) source ↔ FB eşlemesi (gerçek örnek) |
 | 9 | YAPILDI | `classify_author`, `test_siemens_authors.py` | (b) dış (I) resmi author listesi |
@@ -28,10 +28,10 @@ KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örne
 | 13 | YAPILDI | LIB_MASTERDATA_DELETE, IM_DRV, `compile_sequence` adım 6, `report.driver_compile_lines` (Ek A); `test_appendix_has_driver_and_loadprot_lines_only_when_data` | - |
 | 14 | YAPILDI | LIB_MASTERDATA_DIFF, `tests/test_masterdata_diff.py` | - |
 | 15 | YAPILDI | LIB_SFC, SFC_VISU, `folder_read_gaps` | (b) gerçek örnek (SFC chart içeriği) |
-| 16 | KISMEN | ES_MAP, LOADREFS, `test_loadrefs.py` | KAPSAM DIŞI (karar: DOTS) |
+| 16 | KISMEN | ES_MAP, LOADREFS, `test_loadrefs.py`; `parsers/cfc_charts.py` (DOTS02 chart listesi: CFC / SFC / sistem, PH eşleşmesi, chart başına custom block), envanter 'Chart kayıtları (ES)' (tek chart sayısı kaynağı) + 'Chart özeti'; `test_cfc_charts.py`, `test_chart_wiring.py` | chart içeriği (bağlantı / parametre, `UNIT/DOTS*`) KAPSAM DIŞI (karar) |
 | 17 | KISMEN | `comm_params.py`, `test_comm_params.py` | (b) gerçek örnek (TSAP) |
 | 18 | YAPILDI | `netpro.py`, COMM_ID_CONFLICT, `test_netpro*.py` | (b) gerçek örnek (UDP / ISO kodu) |
-| 19 | KISMEN | `netze.py` TS_ADR, `test_no_moduln2_interface_no_address` | (b) gerçek örnek (baud / master system) |
+| 19 | KISMEN | `netze.py` TS_ADR + PROFIBUS baud (envanter 'CPU parametreleri'), `test_no_moduln2_interface_no_address`, `test_hwtree_params.py` | (b) gerçek örnek (baud kodu 2 teyidi / master system) |
 | 20 | KISMEN | HW_CPU_INT_PN, hwtree PN | (b) gerçek örnek (IO system kodu, device no, topoloji) |
 | 21 | YAPILDI | HW_GSD_3RD_PARTY, `gsd` / `gsdml` kapsam satırları, `.gsd` marker | (b) dış (J) V10 uyumu |
 | 22 | YAPILDI | hwtree + Released, HW_ET200SP_IM | - |
@@ -81,8 +81,8 @@ KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örne
 | 66 | YAPILDI | `confirm.data_requests` (batch_rc, archive_move, hardening); `test_data_requests_new_rows`, `test_cyber_row_has_no_compliance_claim` | - |
 | 67 | YAPILDI | `dry_run_plan` (AS / OS / F / haberleşme; yalnız bulgudan veya iç prosedür) | - |
 | 68 | YAPILDI | `confirm.site_checks`, `test_data_requests_and_site_checks` | - |
-| 69 | KISMEN | `finding_status` + Severity (eşdeğer) | (b) karar (HIGH / MEDIUM birleşik) |
-| 70 | KISMEN | `Confidence` HIGH / LOW; kapsamda dahili medium | (b) karar (bulgu modelinde MEDIUM) |
+| 69 | YAPILDI | `finding_status` + Severity; dahili `readiness.risk_of` (BLOCKER / HIGH / MEDIUM / LOW / INFORMATION / NOT VERIFIED) -> `findings.json`; `test_finding_model.py` | - |
+| 70 | YAPILDI | `Confidence` HIGH / LOW; `readiness.confidence_level_of` (HIGH / MEDIUM / LOW / NOT VERIFIABLE) yalnız `findings.json` / `forensic_coverage.json`; kullanıcıya gösterilmez (K-1 onayı bekler) | karar K-1 (gösterim) |
 | 71 | YAPILDI | `Finding.sources`, `qa_source_paths` | - |
 | 72 | YAPILDI | `report.REFERENCES` | - |
 | 73 | KAPSAM DIŞI | CLAUDE.md "kısa" ilkesi | - |
@@ -99,12 +99,12 @@ KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örne
 | 0D | YAPILDI | `_TolerantParser`, `probes.py` | - |
 | 0E | YAPILDI | `subblk.RawMemoFile` | - |
 | 0F | YAPILDI | `symbols.py`, `test_symbols.py` | (b) gerçek örnek (kullanılmayan sembol, Düşük) |
-| 0G | KISMEN | discovery marker `s7asrcom`, `probes.source_probe` | (b) gerçek örnek (block ↔ source) |
-| 0H | KISMEN | ES_MAP, LOADREFS | KAPSAM DIŞI (karar: DOTS) |
+| 0G | KISMEN | discovery marker `s7asrcom`, `probes.source_probe`, `parsers/s7sources.py` + `analyze.collect_sources` (source listesi: STL / SCL sayısı; envanter 'S7 source (STL / SCL)'), `test_s7sources.py` | (b) gerçek örnek (block ↔ source eşlemesi) |
+| 0H | KISMEN | ES_MAP, LOADREFS, `cfc_charts` (DOTS02 chart listesi) | chart içeriği KAPSAM DIŞI (karar) |
 | 0I | YAPILDI | FB300, SfcRtBase | - |
 | 0J | YAPILDI | LIB_MASTERDATA_DIFF | - |
 | 0K | KISMEN | `hwtree.py`, `LISTED_FW_UNKNOWN` | (b) gerçek örnek (submodule / interface) |
-| 0L | KISMEN | `netze.py` TS_ADR | (b) gerçek örnek (baud, master system) |
+| 0L | KISMEN | `netze.py` TS_ADR + PROFIBUS baud | (b) gerçek örnek (baud kodu 2 teyidi, master system) |
 | 0M | KISMEN | hwtree PN modülleri | (b) gerçek örnek (device no, topoloji) |
 | 0N | YAPILDI | `netpro.py`, `test_netpro_integration.py` | - |
 | 0O | YAPILDI | `gsd` / `gsdml` kapsam satırları, `.gsd/.gse/.gsg` marker | (b) dış (D / J) |
@@ -153,7 +153,8 @@ KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örne
 **(b) Dış veri / gerçek örnek / karar**
 - Gerçek örnek (B): 3, 5, 6, 7, 8, 15, 17, 18, 19, 20, 23, 25, 27, 29, 30, 31, 34, 35 (iç / dış tag okuma), 36, 42 (izlenen cihaz listesi), 46, 47, 58; 0G, 0K, 0L, 0M, 0Q, 0T, 0V, 0AD, 0AH, 0AI, 0AJ, 0AL, 0AN. Planlanan PK-7 (.cfg + backup çifti) bu gruba girer.
 - Dış (D–J): 1, 9, 21, 24, 26, 37, 39, 40, 48, 49, 53 (içerik), 54, 57, 64 (online E); 0AB, 0AC, 0AE, 0AF, 0AG, 0O, 0Q (kurulu PDM).
-- Karar: 11 (DRIVER71), 16 / 0H (CFC içeriği: KAPSAM DIŞI), 63 (SFC + 410-5H ve F kombinasyonları), 69, 70, 0AO.
+- Karar: 11 (DRIVER71), 16 / 0H (CFC içeriği: KAPSAM DIŞI), 63 (SFC + 410-5H ve F kombinasyonları), 70 (K-1 gösterim), 0AO; v2 kararları K-2 (`_SC` library sınıfı) ve K-3 (`.s7h` firmware) `PROMPT_V2_CHECKLIST.md` §6.
+- Gerçek örnek / dış veriye bağlı yeni açıklar (son tur): PN IO system kodu 1316787 ve PN device number eşlemesi (20, 0M), baud kodu 2 (19, 0L), CPU OB1 PIP / clock / OB85 / work memory (.cfg + backup çifti: 5, 6), block ↔ source eşlemesi (7, 8, 0G, 0AN), chart yorumu (16), SFC adım içeriği (15).
 
 ## Paket durumu (özet; ayrıntı `PROMPT_KAPSAM.md` §5b)
 
@@ -161,7 +162,7 @@ KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örne
 |---|---|---|---|
 | PK-1 | Tamam (29 satır, `forensic_coverage.json`, `backup_map.json`, markers, REASON_MISSING, 'Analiz_Edilemeyenler', girdi etiket kümesi, MP dışı proje etiketi, siber satırı) | - | siber içerik (I), arşiv verisi (D) |
 | PK-2 | Tamam (Ek A script, `verdict_state` + hüküm başlığı, `qa_claims` R13 dahil, `test_behavior_guards.py`) | - | - |
-| PK-3 | Kısmen: `an.loadprot` + Ek A 'ES son yükleme (log)', `source_probe` | - | `s7sources` / `source_fbs` yok (7, 8, 0G, 0AN); online karşılaştırma (E) |
+| PK-3 | Kısmen: `an.loadprot` + Ek A 'ES son yükleme (log)', `source_probe`, `parsers/s7sources.py` (source listesi okunur, analiz + envanter + paket bağlı) | - | block ↔ source eşlemesi (`source_fbs`; 7, 8, 0G, 0AN gerçek örnek); online karşılaştırma (E) |
 | PK-4 | 10 check yazıldı (OS_PICTURE_TREE_PH, OS_TIME_SYNC, OS_CUSTOM_PDL_SCRIPT, OS_LANG_MISMATCH, OS_CONN_TYPES, OS_TEMPLATE_CONTROL, OS_TAG_KIND, OS_LIFEBEAT, OS_WEB_OPTION, OS_USER_ADMIN); OS_EMBEDDED_SCRIPT ayrı kurulmadı (OS_CUSTOM_PDL_SCRIPT kapsıyor) | - | 29, 30, 31, 35 / 42 (okuma), 36, 46, 0T, 0V, 0AH |
 | PK-5 | §5'te tanımlı değil (numara boş) | - | - |
 | PK-6 | Tamam (compile 12 adım, dry-run, kurulum, DL_NO HW, `driver_compile_lines`) | - | SFC + 410-5H / F kombinasyonu (karar) |

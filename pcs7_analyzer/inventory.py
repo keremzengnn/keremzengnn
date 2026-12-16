@@ -2060,12 +2060,12 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     if inv.plant_hier:      # tek satır: 'Plant hierarchy: N düğüm, kök M, derinlik D (proje)'; ayrıntı 'Plant hierarchy' sayfası
         rows.append(["Plant hierarchy", "Hiyerarşi", "; ".join(f"{ph_state_text(ph)} ({lab})" for lab, _rel, ph in inv.plant_hier)
                      + " -> 'Plant hierarchy' sayfası"])
-    if inv.chart_rows:      # AS başına tek satırda: 'AS01: N chart (hiyerarşide) · M sistem chart'ı · K SFC'
-        from .analyze import chart_line
-        rows.append(["Chart", "Chart sayımı", chart_line(inv.chart_rows)])
-    if inv.chart_store_rows:   # ES chart deposu (DOTS02): 'N chart CFC · M SFC · K sistem; hiyerarşiye bağlı X'
+    if inv.chart_store_rows:   # ES chart deposu (DOTS02): 'N chart CFC · M SFC · K sistem; hiyerarşiye bağlı X' (TEK chart satırı)
         from .analyze import chart_store_line
         rows.append(["Chart", "Chart kayıtları (ES)", chart_store_line(inv.chart_store_rows)])
+    elif inv.chart_rows:    # DOTS02 okunamadıysa: AS başına 'AS01: N chart (hiyerarşide) · M sistem chart'ı · K SFC' (LOADREFS)
+        from .analyze import chart_line
+        rows.append(["Chart", "Chart sayımı", chart_line(inv.chart_rows)])
     if inv.chart_custom:       # chart adı yok: yalnız sayı (adlar 'Chart özeti' sayfasında)
         from .analyze import chart_custom_text
         txt = chart_custom_text(inv.chart_custom)
@@ -2246,6 +2246,15 @@ def _chart_data(src: Source, d: DiscoveryResult, inv: Inventory, analysis=None) 
         for rel, why in errors:
             if "pakette içerik yok" not in why:          # paket manifestinde listeli, içeriği pakette olmayan dosya: eksik veri, uyarı değil
                 inv.warnings.append(f"{rel}: chart / source verisi okunamadı: {why}")
+    if inv.chart_store_rows:   # DOTS02 okundu: 'Block klasörleri' Chart sütunundan LOADREFS sistem chart sayısı çıkar (tek sayı kaynağı)
+        sh = next((s for s in inv.sheets if s.name == "Block klasörleri"), None)
+        if sh is not None and "Chart" in sh.headers:
+            ci = list(sh.headers).index("Chart")
+            for r in sh.rows:
+                if len(r) > ci and isinstance(r[ci], str):
+                    r[ci] = " · ".join(p for p in r[ci].split(" · ") if not p.endswith("sistem chart'ı"))
+        if sh is not None and sh.note:
+            sh.note = re.sub(r" · \d+ sistem chart'ı|\b\d+ sistem chart'ı · ", "", sh.note)
     rows = []
     for r in sorted(inv.chart_custom, key=lambda x: x["label"].lower()):
         for c in r["rows"][:CHART_SUMMARY_MAX]:
