@@ -518,6 +518,8 @@ _MATRIX: dict[str, tuple[str, str]] = {
              "Update Block Types / compile durur; safety acceptance planlanamaz"),
     "fw_actual": ("Hayır: backup proje (yapılandırılmış) FW'yi taşır; AS'teki gerçek FW online okunur",
                   "Released Modules uyumu proje FW'sine göre değerlendirilir; gerçek FW farklıysa CPU / modül yükseltmesi atlanabilir"),
+    "fw_s7h": ("Kısmen: .s7h taraması firmware'i komşu dizeden verir; modülle eşleşmesi doğrulanmadı",
+               "Firmware yanlış eşleşmişse Released Modules sonucu hatalı çıkar; CPU / modül yükseltmesi atlanabilir"),
     "dp_pn": ("Kısmen: HW Config okunamayan station'larda DP / PN slave listesi çıkarılamaz",
               "Saha cihazları ve ET 200 modülleri uyumluluk kontrolüne girmez"),
     "custom_src": ("Hayır: kaynak (.awl / .scl) bulunamadı; yalnız compile edilmiş block var",
@@ -628,6 +630,11 @@ def _data_requests(o) -> list[DataRequest]:
                                "Backup'taki değer " + FW_CONFIGURED_NOTE + "; Released Modules uyumu gerçek FW'ye göre kesinleşir",
                                "SIMATIC Manager > Accessible Nodes / Module Information veya HW Config online (Ekip + Müşteri erişimi)",
                                OWNER_CUSTOMER))
+    if f.get("fw_s7h_only"):
+        out.append(DataRequest("fw_s7h", f"Firmware: yalnız .s7h komşu dizeden okundu ({f['fw_s7h_only']} modül)",
+                               "HW Config ağacında bu modüllerin firmware alanı yok; değer .s7h dosyasındaki komşu metinden alındı, "
+                               "Released Modules eşleşmesi bu değere göre yapıldı",
+                               "HW Config export (.cfg) veya online Module Information"))
     if f["as_n"] and (not f["hw_read"] or f["hw_unread"]):
         out.append(DataRequest("dp_pn", "DP / PN slave ve ET 200 cihaz listesi (HW Config okunamayan station'lar)",
                                "HW Config okunamadığı için saha cihazları uyumluluk kontrolüne giremedi",

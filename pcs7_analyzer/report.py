@@ -723,6 +723,9 @@ def _dim_state(fs: list, gap: int, hardware: bool = False) -> str:
 CONF_FULL, CONF_MOST, CONF_PARTIAL, CONF_LOW = "Tam", "Büyük kısmı", "Kısmen", "Yetersiz"
 
 
+_CONF_BY_LEVEL = {"full": CONF_FULL, "most": CONF_MOST, "partial": CONF_PARTIAL, "low": CONF_LOW}
+
+
 def conf_label(pct: float) -> str:
     """Backup tamlığı için düz Türkçe etiket (kullanıcı satırında yüzde yok; yüzde yalnız forensic_coverage.json)."""
     return CONF_FULL if pct >= 100 else CONF_MOST if pct >= 75 else CONF_PARTIAL if pct >= 40 else CONF_LOW
@@ -731,13 +734,9 @@ def conf_label(pct: float) -> str:
 def backup_confidence(an) -> tuple[str, float, list[str]]:
     """(etiket, 'Okundu' yüzdesi, okunmayan alt sistemler): backup kapsamı tablosundaki 'Okundu' = Evet olan satır oranı.
     Yüzde yalnız JSON içindir (forensic_coverage.json'a yazan taraf kullanır); kullanıcı satırında yalnız etiket."""
-    from .readiness import coverage_table
-    rows = coverage_table(an)
-    if not rows:
-        return CONF_LOW, 0.0, []
-    ok = [r for r in rows if str(r.read).strip().startswith("Evet")]
-    pct = round(100.0 * len(ok) / len(rows), 1)
-    return conf_label(pct if len(ok) < len(rows) else 100), pct, [r.subsystem for r in rows if r not in ok]
+    from .readiness import coverage_pct
+    cp = coverage_pct(an)            # eşikler ve hesap tek kaynak: readiness.confidence_level / coverage_pct
+    return _CONF_BY_LEVEL[cp["level"]], cp["pct"], cp["unread"]
 
 
 def _extra_dimension(an: Analysis, key: str, label: str, ver: list, unv: list) -> tuple[str, str, str]:
@@ -2157,6 +2156,11 @@ def _readiness_section(an: Analysis, doc: list) -> None:
     gaps = [r for r in cov if r[1] != "Var" or str(r[3]).strip() not in ("", "-")]
     ok = [r[0] for r in cov if r not in gaps]
     doc.append(Heading(1, "Backup içeriği ve yeterlilik", fold=True))
+    try:
+        from .forensics import completeness_label
+        doc.append(Para(completeness_label(an)))
+    except Exception:  # noqa: BLE001 - tamlık satırı yoksa bölüm yine yazılır
+        pass
     doc.append(Para("Alt sistem bazında backup kapsamı tablosu uyumluluk sonuçlarından önce (ÖZET) verilmiştir."))
     doc.append(Heading(2, "Analize etkisi (kontrol bazında)"))
     doc.append(Para(f"**Var ({len(ok)}/{len(cov)}):** {', '.join(ok) or '-'}. Eksik / kısmi olanlar ve analize etkisi "

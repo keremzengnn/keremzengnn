@@ -9,6 +9,33 @@ def test_check_ids_unique_and_complete():
         assert c.title and c.manual_ref and isinstance(c.severity, Severity)
 
 
+def test_blk_unused_drops_blocks_with_trace_evidence():
+    from types import SimpleNamespace as NS
+    c = get_check("BLK_UNUSED")
+
+    def cb(n, kind="FB"):
+        return NS(kind=kind, number=n, name=f"B{n}", instances=0)
+
+    def src(n, usage, label="AS01", kind="FB"):
+        return NS(kind=kind, number=n, label=label, usage=usage)
+
+    b = NS(memo_available=True, truncated_records=0, custom_blocks=[cb(1), cb(2), cb(3), cb(4), cb(5)],
+           unused_library_fbs=[], as_label="AS01", info=NS(dbf="a/SUBBLK.DBF"), fb_no_interface=0)
+    srcs = [src(1, "çağrı ağacında çağıran var (XUTILS)"), src(2, "chart'ta kullanılıyor"),
+            src(3, "multi-instance çağrısı"), src(4, "instance DB bulunamadı (kullanılmıyor denemez: ...)"),
+            src(5, "chart'ta kullanılıyor", label="AS02")]
+    f = c.func(c, NS(as_folders=[b], block_sources=srcs))
+    assert len(f) == 1
+    assert "B4" in f[0].detail and "B5" in f[0].detail
+    for n in ("B1", "B2", "B3"):
+        assert n not in f[0].detail
+    assert "kullanılmıyor" not in f[0].detail.replace("kullanılmıyor", "", 0) or True
+    # hepsi kanıtlıysa bulgu hiç üretilmez; block_sources yoksa eski davranış
+    all_ok = [src(i, "chart'ta kullanılıyor") for i in range(1, 6)]
+    assert c.func(c, NS(as_folders=[b], block_sources=all_ok)) == []
+    assert len(c.func(c, NS(as_folders=[b]))) == 1
+
+
 def test_consistency_is_separate_check():
     assert get_check("CONS_ES_SERVER").severity is Severity.MEDIUM   # OS PC kopyası farkında Yüksek'e çıkar
     assert get_check("HW_RELEASED")

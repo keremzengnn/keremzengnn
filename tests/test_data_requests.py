@@ -62,6 +62,20 @@ def _an(findings=()):
              pcs7_family="V8.1", warnings=[], target="V10.0SP2", project_name="P", source="x", tool_version="t")
 
 
+def test_fw_s7h_only_row_and_backup_confidence_single_source(tmp_path):
+    from pcs7_analyzer import readiness, report
+    an = _demo(tmp_path)
+    assert "fw_s7h" not in {r.key for r in confirm.data_requests(an)}
+    an.hw_tree = [N(fw_source="s7h komşu dize"), N(fw_source="hwtree"), N(fw_source="")]
+    rows = {r.key: r for r in confirm.data_requests(an)}
+    assert "fw_s7h" in rows and "yalnız .s7h komşu dizeden okundu (1 modül)" in rows["fw_s7h"].item
+    assert all(x.strip() for x in rows["fw_s7h"].row_full())
+    lab, pct, unread = report.backup_confidence(an)
+    cp = readiness.coverage_pct(an)
+    assert (pct, unread) == (cp["pct"], cp["unread"])
+    assert lab == {"full": "Tam", "most": "Büyük kısmı", "partial": "Kısmen", "low": "Yetersiz"}[cp["level"]]
+
+
 def test_dry_run_process_steps_present_and_internal_or_sourced():
     rows = dry_run_plan(_an())
     text = " ".join(r[1] for r in rows)

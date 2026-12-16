@@ -509,6 +509,8 @@ def cov_facts(o) -> dict:
         "batch_files": int(mk.get("batch", 0)), "rc_files": int(mk.get("routecontrol", 0)),
         "loadprot_files": int(mk.get("loadprot", 0)), "loadprot_read": bool(getattr(o, "loadprot", None)),
         "hw_found": bool(d.cfg_exports or d.s7h_files or mk.get("homsave7")),
+        # hwtree'de firmware yok, yalnız .s7h komşu dizesinden okunan modül sayısı (HwNode.fw_source)
+        "fw_s7h_only": sum(1 for n in (getattr(o, "hw_tree", None) or []) if getattr(n, "fw_source", "") == "s7h komşu dize"),
         **_bus_facts(getattr(o, "hw_tree", None) or []),
     }
 

@@ -626,12 +626,20 @@ def blk_custom(c, an):
     return out
 
 
+_USAGE_EVIDENCE = ("çağrı ağacında", "chart'ta", "multi-instance")      # parsers.source_trace.usage_text kanıt metinleri
+
+
 def blk_unused(c, an):
     out = []
     for b in an.as_folders:
         if not b.memo_available or getattr(b, "truncated_records", 0):     # kesik DBF: eksik instance DB'leri 'yok' sayılmaz
             continue
-        unused = [f"FB{x.number} {x.name}" for x in b.custom_blocks if x.instances == 0]
+        # Instance DB'si yok ama kaynak izinde çağrı ağacı / chart / multi-instance kanıtı olan block listeden düşer
+        # ('kullanılıyor' denmez, yalnız 'instance DB'si bulunamadı' listesinde yer almaz).
+        traced = {(s.kind, s.number) for s in (getattr(an, "block_sources", None) or [])
+                  if s.label == b.as_label and (s.usage or "").startswith(_USAGE_EVIDENCE)}
+        unused = [f"FB{x.number} {x.name}" for x in b.custom_blocks
+                  if x.instances == 0 and (getattr(x, "kind", "FB"), x.number) not in traced]
         if unused or b.unused_library_fbs:
             n_noif = getattr(b, "fb_no_interface", 0)
             if n_noif:
