@@ -62,6 +62,8 @@ class Inventory:
     folder_as: dict = field(default_factory=dict)        # {block klasörü rel: "AS02 (S7 program P, CPU 414-5H, S7-400H, rack/slot 0/3; ÇIKARIM)"}
     special_blocks: list = field(default_factory=list)   # 'Bloklar' satırları (Kategori = sütun 2)
     special_spans: list = field(default_factory=list)    # [(proje klasörü, block klasörü, ilk, son)] special_blocks içinde
+    detail_items: list = field(default_factory=list)     # 'Blok detayı' ham satırları (nerede, author, dil, (tür, no), metin)
+    detail_paths: list = field(default_factory=list)     # detail_items ile paralel: block klasörü yolu
     special_cats: Counter = field(default_factory=Counter)   # kategori -> block sayısı (eski kopyalar hariç; özet sayfası)
     blockmap: object = None                              # blockmap.BlockMap (bir kez çözülür)
     projects_meta: list = field(default_factory=list)    # [(ad, proje klasörü, en yeni dosya tarihi)]
@@ -860,8 +862,10 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         # library projesi (.s7l): satırları sayfada, özet sayımına girmez (rapor custom toplamıyla aynı kural)
         no_sum = old_copy or getattr(info, "is_library", False)
         where = label + (" (library)" if info.is_library and not label.endswith("(library)") else "")
+        n_detail = len(detail)
         rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info),
                                         None if no_sum else all_nums, None if old_copy else detail, where)
+        inv.detail_paths += [info.path] * (len(detail) - n_detail)
         if not no_sum:
             all_cats.update(cats)
             unknown_auth |= unk
@@ -900,6 +904,7 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         _caller_column(src, d, bm, inv, spans, log)
     except Exception as e:  # noqa: BLE001 - çağıran bilgisi opsiyonel; envanter devam eder
         inv.warnings.append(f"XUTILS çağrı ağacı okunamadı ({type(e).__name__}: {e})")
+    inv.detail_items = list(detail)
     inv.special_blocks = list(special.rows)                      # tam liste (eski kopyalar dahil)
     inv.special_cats = Counter(all_cats)                         # Mevcut durum + özet sayfası sayımı (eski kopyalar hariç)
     summary = Sheet("Bloklar", ["Kategori", "Adet", "Block numaraları"], _special_summary(all_cats, all_nums),
@@ -2217,6 +2222,66 @@ def _chart_counts(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
             "Birden çok AS'li projede hiyerarşiye atanmış chart AS'e bölünemez, proje toplamı: " + "; ".join(proj) + ".")
 
 
+SOURCE_STATUS_HEADER = "Kaynak durumu"
+
+
+def _block_source_status(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
+    """'Blok detayı'na 'Kaynak durumu' sütunu (parsers.source_trace): derlenmiş kod ≠ kaynak; source yoksa 'kaynak backup'ta yok'
+    (block 'bozuk' denmez). Block ↔ source eşlemesi yalnız isim + tür uyumu ile; aksi halde 'eşleme okunamadı'. Veri yoksa sütun yok."""
+    from .parsers import source_trace as st
+    sh = next((s for s in inv.sheets if s.name == "Blok detayı"), None)
+    items, paths = inv.detail_items, inv.detail_paths
+    if sh is None or not sh.rows or not items or len(items) != len(paths) or SOURCE_STATUS_HEADER in sh.headers:
+        return
+    from .analyze import _project_dir
+    mps = [m.rsplit("/", 1)[0] if "/" in m else "" for m in d.multiprojects]
+
+    def mp_of(rel: str) -> str:
+        best = None
+        for m in mps:
+            if (m == "" or rel == m or rel.startswith(m + "/")) and (best is None or len(m) > len(best)):
+                best = m
+        return best if best is not None else "-"
+
+    data = {info.path: (info, bf) for info, bf in inv.block_data}
+    libs = [(_project_dir(info), Path(info.project).name or info.path, [(b.kind, b.name) for b in bf.blocks])
+            for info, bf in inv.block_data if getattr(info, "is_library", False) and bf.counts]
+    exports = st.export_artifacts(e.rel for e in src.entries)
+    charts = {(r["project_dir"], r["label"]): {(m.group(1), int(m.group(2))) for c in r["rows"] for b in c["blocks"]
+                                               for m in [re.match(r"(FB|FC)(\d+)", b)] if m}
+              for r in inv.chart_custom}
+    fold_label = {}
+    for (pd, label, _st, _prog, _f), dbf in zip(inv.folder_rows, inv.folder_dbf):
+        fold_label[dbf] = (pd, label)
+    ctxs: dict = {}
+    status: dict = {}                      # (nerede, author, dil) -> [durum]
+    for (where, author, lang, key, _text), path in zip(items, paths):
+        if path not in data:
+            continue
+        info, bf = data[path]
+        if path not in ctxs:
+            pd = _project_dir(info)
+            ctxs[path] = st.build_context(pd, path, inv.source_rows, libs, mp_of, exports)
+        h = next((b for b in bf.blocks if (b.kind, b.number) == key), None)
+        if h is None:
+            continue
+        pd, label = fold_label.get(info.dbf, (_project_dir(info), ""))
+        ref = st.BlockRef(h.kind, h.number, h.name, h.author, h.lang, subblk.origin_class(h, key in bf.protected),
+                          key in bf.protected, bf.code_len.get(key), bf.instances_per_fb.get(key, 0), 0,
+                          key in charts.get((pd, label), set()), bool(bf.multi_instances.get(key)))
+        status.setdefault(((author or "").strip(), (lang or "").strip()), []).append(st.trace_block(ref, ctxs[path]).status)
+    if not status:
+        return
+    # Satır sırası _special_detail_rows ile aynı gruplamadan gelir: (author, dil) -> satır
+    for r in sh.rows:
+        a = "" if r[0] == NO_HEADER_AUTHOR else r[0]
+        r.append(st.status_summary(status.get((a, r[1]), [])))
+    sh.headers = list(sh.headers) + [SOURCE_STATUS_HEADER]
+    if sh.widths:
+        sh.widths = list(sh.widths) + [60]
+    sh.wrap_cols = list(sh.wrap_cols or []) + [len(sh.headers) - 1]
+
+
 CHART_SUMMARY_SHEET = "Chart özeti"
 CHART_SUMMARY_HEADERS = ["AS", "Chart", "PH yolu", "Custom block sayısı", "Block'lar"]
 CHART_SUMMARY_MAX = 5000
@@ -2386,6 +2451,7 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
     stage("Plant Hierarchy", _plant_hierarchy, src, d, inv)
     stage("Chart sayımı", _chart_counts, src, d, inv)
     stage("Chart deposu / chart başına block / source", _chart_data, src, d, inv, analysis)
+    stage("Block kaynak durumu", _block_source_status, src, d, inv)
     stage("ES son yükleme (LOADPROT)", _loadprot, src, d, inv)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)

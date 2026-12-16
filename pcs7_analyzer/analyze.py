@@ -2311,6 +2311,42 @@ def _analyze_sources(src: Source, d, an: Analysis) -> None:
     _read_errors(an, "s7asrcom", errors, "source listesi okunamadı")
 
 
+def _analyze_block_sources(src: Source, an: Analysis) -> None:
+    """`an.block_sources` (dahili): her custom block için COMPILED / SOURCE ayrımı, köken sınıfı, kullanım kanıtı
+    (`parsers.source_trace`). Kaynak metni okunmaz; eşleme yalnız isim + tür uyumu ile (aksi halde 'eşleme okunamadı')."""
+    from .parsers import source_trace as st
+    from .parsers import subblk as sb
+    libs = []
+    for mb in master_data_folders(an):
+        libs.append((_project_dir(mb.info), mb.info.owner_name, [("FB", n) for n, _l, _a in mb.fb_library.values()]))
+    exports = st.export_artifacts(e.rel for e in src.entries)
+    chart_nrs: dict = {}
+    for r in getattr(an, "chart_custom", None) or []:
+        for row in r.get("rows", []):
+            for lab in row.get("blocks", []):
+                m = re.match(r"(FB|FC)(\d+)", lab)
+                if m:
+                    chart_nrs.setdefault((r["project_dir"], r["label"]), set()).add((m.group(1), int(m.group(2))))
+    out = []
+    for b in an.as_folders:
+        if not b.custom_blocks:
+            continue
+        pd = _project_dir(b.info)
+        ctx = st.build_context(pd, b.info.path, getattr(an, "source_info", None), libs, an.mp_of, exports)
+        charts = chart_nrs.get((pd, b.as_label), set())
+        prot = set(b.protected)
+        refs = []
+        for x in b.custom_blocks:
+            h = sb.BlockHeader(x.kind, x.number, x.family, x.name, x.version, x.author, x.lang)
+            key = f"{x.kind}{x.number}"
+            callers = len((b.callers if x.kind == "FB" else b.fc_callers).get(x.number, ()))
+            refs.append(st.BlockRef(x.kind, x.number, x.name, x.author, x.lang, sb.origin_class(h, key in prot),
+                                    key in prot, b.code_len.get(key), b.fb_instances.get(x.number, 0), callers,
+                                    (x.kind, x.number) in charts, bool(b.multi_instances.get(key))))
+        out += st.trace_blocks(refs, ctx, b.info.path, b.as_label)
+    an.block_sources = out
+
+
 def collect_loadprot(src: Source, proj_dirs, skip=(), errors: list | None = None) -> list[dict]:
     """AS projelerinin `ES_LOC/<n>/GEN/LOADPROT.LOG` dosyalarından yükleme (download / compile) zaman damgaları. Her başlık yolu
     (`proje\\station\\CPU\\S7 program\\Charts`) ayrı kayıt; bölüm başlığı tarihleri (ilk / son), hata anahtar sözcük sayısı.
@@ -2750,6 +2786,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     # Düz attribute'lar (rapor.json'a girmez; chart adı yalnız envanter Excel'inde): chart deposu / custom block / source listesi
     an.ph_objects, an.chart_store, an.chart_store_info, an.chart_paths, an.chart_custom = {}, [], [], {}, []
     an.sources, an.source_info = [], []
+    an.block_sources = []     # düz attribute (dahili): parsers.source_trace.BlockSource listesi (custom block kaynak izi)
     an.warnings += d.warnings
     an.warnings += an.manual.load_warnings
     _stage(an, "Farklı tarihli backup'lar", log, _analyze_backups, src, d, an)
@@ -2835,6 +2872,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Chart deposu (DOTS02)", log, _analyze_chart_store, src, d, an)
     _stage(an, "Chart başına custom block", log, _analyze_chart_custom, src, d, an)
     _stage(an, "S7 source listesi (s7asrcom)", log, _analyze_sources, src, d, an)
+    _stage(an, "Block kaynak izi", log, _analyze_block_sources, src, an)
     log("OS detayı (picture / bağlantı / dil / script)...")
     _stage(an, "OS detayı", log, _analyze_os_details, src, d, an)
     _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)

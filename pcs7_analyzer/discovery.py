@@ -126,6 +126,7 @@ class DiscoveryResult:
     n_files: int = 0
     total_bytes: int = 0
     marker_examples: dict = field(default_factory=dict)   # işaret -> en çok 3 MASKELİ örnek yol (forensic_coverage.json found_path)
+    unused = None       # (dataclass alanı DEĞİL) forensics.scan_unused özeti; rapor.json'a girmez
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -324,6 +325,11 @@ def discover_source(src: Source) -> DiscoveryResult:
                 res.wincc_exports.append(e.rel)
     res.markers = dict(markers)
     res.marker_examples = examples
+    try:    # kullanılmayan dosya özeti (dahili, alan değil: rapor.json'a girmez; paket = orijinal aynı liste)
+        from .forensics import scan_unused
+        res.unused = scan_unused(src.entries)
+    except Exception as ex:  # noqa: BLE001
+        res.warnings.append(f"Kullanılmayan dosya listesi çıkarılamadı ({type(ex).__name__}: {ex})")
     project_dirs = [p.rsplit("/", 1)[0] if "/" in p else "" for p in res.projects]
     library_dirs = [p.rsplit("/", 1)[0] if "/" in p else "" for p in res.libraries]
 

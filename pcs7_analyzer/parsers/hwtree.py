@@ -78,6 +78,12 @@ class HwNode:
     dp_subnet: int | None = None   # DP head'in bağlı olduğu S7Netze subnet id
     dp_baud: str = ""              # '1.5 Mbit/s' (subnet Baudrate; low)
     dp_baud_conf: str = ""         # '' | 'low'
+    # Dahili FW doğrulama (.s7h komşu dize çapraz kontrolü; _crosscheck_s7h doldurur). Bilerek ANNOTATION'SUZ: dataclass alanı değil,
+    # asdict / rapor.json'a girmez. fw / fw_src / eşleşme davranışı değişmez.
+    fw_source = ""          # 'hwtree' | 'hwtree+s7h' | 's7h komşu dize' (hwtree'de FW yok, yalnız .s7h) | ''
+    fw_confirmed = False    # hwtree FW'si aynı station'ın .s7h komşu dizeleri arasında var
+    fw_conflict = ""        # hwtree FW'si .s7h'dekilerden farklı: 'hwtree V6.0 / s7h V5.0'
+    fw_s7h = ""             # .s7h'de okunan FW (tek değerse; birden çoksa '/' ile)
 
 
 @dataclass
@@ -466,6 +472,21 @@ def _bind_addresses(src, prefix, nodes, objs, codes, unknown) -> None:
             n.pn_net_linked = (n.objtyp, n.obj_id) in linked
 
 
+def mark_fw_source(n: HwNode, s7h_fws: set[str]) -> None:
+    """Dahili FW kaynağı işareti: hwtree FW'sini aynı station'ın .s7h komşu dizeleriyle karşılaştırır. n.fw / n.fw_src DEĞİŞMEZ
+    (Released eşleşmesi aynı kalır). .s7h FW'si MLFB'den hemen sonraki dizedir (komşu değerden çıkarım): tek başına kanıt değil."""
+    n.fw_confirmed, n.fw_conflict, n.fw_s7h = False, "", "/".join(sorted(s7h_fws))
+    if n.fw:
+        n.fw_source = "hwtree"
+        if s7h_fws:
+            if n.fw in s7h_fws:
+                n.fw_confirmed, n.fw_source = True, "hwtree+s7h"
+            else:
+                n.fw_conflict = f"hwtree {n.fw} / s7h {n.fw_s7h}"
+    else:
+        n.fw_source = "s7h komşu dize" if s7h_fws else ""
+
+
 def _crosscheck_s7h(src, prefix, nodes, objs, index, unknown) -> None:
     """Ağaçtaki MLFB kümesi, station'ın .s7h binary taramasında yoksa o station düşük güven (çelişki)."""
     from .hwconfig import scan_s7h
@@ -482,13 +503,18 @@ def _crosscheck_s7h(src, prefix, nodes, objs, index, unknown) -> None:
             continue
         try:
             found: dict[str, int] = {}
+            fws: dict[str, set[str]] = {}
             for (m, _fw), c in scan_s7h(src.materialize(rel)).items():
                 found[m.replace(" ", "")] = found.get(m.replace(" ", ""), 0) + c
+                if _fw:
+                    fws.setdefault(m.replace(" ", ""), set()).add(_fw)
         except Exception as e:
             _unk(unknown, rel, f".s7h okunamadı: {type(e).__name__}", "", str(e)[:60])
             continue
         if not found:
             continue
+        for n in by_station[_s(o.get("NAME"))]:
+            mark_fw_source(n, fws.get(n.mlfb.replace(" ", ""), set()))
         mine: dict[str, int] = {}
         for n in by_station[_s(o.get("NAME"))]:
             if n.mlfb and n.role != "rack":                 # rack MLFB'si .s7h string'lerinde yok (gerçek proje A'da doğrulandı)

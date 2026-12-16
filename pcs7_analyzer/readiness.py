@@ -943,6 +943,29 @@ def coverage_json(o) -> list[dict]:
 FORENSIC_SCHEMA = 1
 MIN_FORENSIC_SUBSYSTEMS = 24
 
+# Coverage / tamlık eşikleri (tek kaynak; report.conf_label ile aynı: 100 / 75 / 40)
+CONF_THRESHOLDS = ((75.0, "most"), (40.0, "partial"))
+
+
+def confidence_level(pct: float, all_ok: bool = False) -> str:
+    """full (hepsi tamam) / most (>=75) / partial (>=40) / low."""
+    if all_ok or pct >= 100:
+        return "full"
+    for lim, lv in CONF_THRESHOLDS:
+        if pct >= lim:
+            return lv
+    return "low"
+
+
+def coverage_pct(o) -> dict:
+    """DAHİLİ coverage %: kapsam tablosunda 'Okundu = Evet' satır oranı (report.backup_confidence ile aynı hesap)."""
+    rows = coverage_table(o)
+    ok = [r for r in rows if str(r.read).strip().startswith("Evet")]
+    pct = round(100.0 * len(ok) / len(rows), 1) if rows else 0.0
+    return {"pct": pct, "read": len(ok), "total": len(rows),
+            "level": confidence_level(pct, bool(rows) and len(ok) == len(rows)),
+            "unread": [r.subsystem for r in rows if r not in ok]}
+
 
 def forensic_coverage(o) -> dict:
     """`forensic_coverage.json` (DAHİLİ, makine okunur; kullanıcı raporuna / rapor.json'a girmez): alt sistem satırları

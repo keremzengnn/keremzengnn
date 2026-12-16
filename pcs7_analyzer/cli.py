@@ -290,9 +290,12 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
 
     def forensic():
         import json as _json
+        from .forensics import forensic_extras
         from .readiness import forensic_coverage
+        data = forensic_coverage(an)
+        data.update(forensic_extras(an))
         (out_dir / "forensic_coverage.json").write_text(
-            _json.dumps(forensic_coverage(an), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            _json.dumps(data, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     out("forensic_coverage.json", forensic)
 
     def bmap():

@@ -78,5 +78,5 @@ def test_inventory_special_blocks_caller_column(demo):
     sh = inv.sheet("Blok detayı")
     # çağıran bilgisi kesin değil: envanterde sütun yok, tek teyit maddesi
     assert not any("Çağıran" in h for h in sh.headers)
-    assert all(len(r) == len(sh.headers) for r in sh.rows) and sh.headers == ["Library (author)", "Dil", "Block'lar", "Nerede"]
+    assert all(len(r) == len(sh.headers) for r in sh.rows) and sh.headers[:4] == ["Library (author)", "Dil", "Block'lar", "Nerede"]
     assert any(c.topic == "Çağıran block'lar" for c in inv.confirm)

@@ -169,3 +169,20 @@ def test_unknown_authors_listed_in_sheet_not_in_confirm(inv):
     assert "ZZINTEG" in unk and not [c for c in inv.confirm if c.topic == "Block author'ları"]
     assert "Tanınmayan author'lar" not in inv.sheet("Bloklar").note
     assert "Tanınmayan author'lar" not in inv.sheet("Blok detayı").note
+
+
+def test_source_status_column(tmp_path_factory):
+    """'Blok detayı' 'Kaynak durumu' sütunu: derlenmiş ≠ kaynak, 'bozuk' denmez; veri yoksa sütun yok."""
+    src = open_source(build_demo_project(tmp_path_factory.mktemp("invsrc")))
+    d = discover_source(src)
+    inv2 = I.Inventory(source="demo", created="", discovery=d)
+    I._blocks(src, d, inv2, lambda m: None)
+    before = list(inv2.sheet("Blok detayı").headers)
+    I._block_source_status(src, d, inv2)
+    sh = inv2.sheet("Blok detayı")
+    if sh.rows:
+        assert sh.headers == before + ["Kaynak durumu"]
+        assert all(len(r) == len(sh.headers) for r in sh.rows)
+        assert all("bozuk" not in str(r[-1]) and r[-1] for r in sh.rows)
+    else:
+        assert sh.headers == before

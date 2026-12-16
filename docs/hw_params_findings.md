@@ -120,3 +120,21 @@ H çiftinin iki CPU'su aynı memo'yu taşımalı; bir projede rack 0 / rack 1 fa
   çelişki / bilinmeyen kod / TSLOT uyumsuzluğu / kod 2 çıkarım notu, DP head baud, PN alanları, subsys değişmedi).
 - Gerçek paketlerde ölçüm (okuma-only, maskeli): 16 / 16 CPU TLV zinciri tam tüketti; 4 projede subnet <-> node baud çelişkisi 0; PN head
   252 / 252 Ethernet node'una bağlı; DP head baud 4 projede dolu (TS_ADR ile bağlanan head'lerde).
+
+## .s7h firmware doğrulaması (P2-7)
+
+`scan_s7h` firmware'i MLFB'den hemen sonraki dizeden alır (komşu değerden çıkarım). `hwtree.mark_fw_source` (`_crosscheck_s7h` çağırır)
+hwtree FW'sini aynı station'ın .s7h dizeleriyle karşılaştırır; sonuç dahili `HwNode` özniteliklerinde (dataclass alanı DEĞİL, rapor.json'a
+girmez): `fw_source` (`hwtree` / `hwtree+s7h` / `s7h komşu dize`), `fw_confirmed`, `fw_conflict`, `fw_s7h`. `fw` / `fw_src` ve
+Released eşleşmesi değişmedi; kullanıcı çıktısında etiket yok. Kapsam tablosu / data_requests bu işareti okuyup 'Firmware: yalnız .s7h
+komşu dizeden okundu' satırını yazabilir (bağlama koordinatörde: readiness.py).
+
+Gerçek paketlerde ölçüm (okuma-only, maskeli; aynı içerikli kopyalar tekil sayıldı, 4 farklı paket, MLFB'li ağaç düğümü 1.468):
+hwtree FW ile tuttu 248 (%17), çelişti 0, hwtree FW'si yok + yalnız .s7h FW'si var 0, hwtree FW'si var ama .s7h'de FW yok 81;
+kalan 1.139 düğümde iki kaynakta da FW yok (rack / IM / I/O gibi FW tutmayan modüller). Bir paketin HW ağacı boş.
+Sonuç: .s7h komşu dize FW'si, karşılaştırılabildiği her yerde hwtree ile uyumlu (248 / 248); hwtree'nin bulamadığı hiçbir FW'yi .s7h
+tek başına sağlamadı.
+
+K-3 önerisi (karar kullanıcıda): .s7h FW'sini Released eşleşmesine katmanın şu veriyle kazancı yok (ek kapsama 0 düğüm) ve tek kaynak
+olduğunda komşu dize çıkarımı kalır; öneri = eşleşmede KULLANMA, yalnız çapraz kontrol olarak tut. Çelişki görülürse (`fw_conflict`)
+teyit maddesi üretilebilir.

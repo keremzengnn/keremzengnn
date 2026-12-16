@@ -207,6 +207,46 @@ def block_category(header, protected: bool, symbol: str = "") -> str | None:
     return None
 
 
+# Dahili köken sınıfı (origin_class; kullanıcıya gösterilmez; `block_category` DEĞİŞMEZ). THIRD PARTY için backup'ta kanıt yok:
+# hiçbir kural bu sınıfı atamaz (üçüncü taraf library author kodu listesi yok).
+ORIGIN_SIEMENS_STANDARD = "SIEMENS STANDARD"
+ORIGIN_PCS7_LIBRARY = "PCS 7 LIBRARY"
+ORIGIN_ADDON = "ADD-ON"
+ORIGIN_CUSTOMER = "CUSTOMER"
+ORIGIN_INTEGRATOR = "SYSTEM INTEGRATOR"
+ORIGIN_THIRD_PARTY = "THIRD PARTY"
+ORIGIN_UNKNOWN = "UNKNOWN"
+ORIGIN_CUSTOMER_OR_INTEGRATOR = "CUSTOMER veya INTEGRATOR (ayrım yok)"     # `_SC` kodları: karar bekliyor K-2
+ORIGIN_CLASSES = (ORIGIN_SIEMENS_STANDARD, ORIGIN_PCS7_LIBRARY, ORIGIN_ADDON, ORIGIN_CUSTOMER, ORIGIN_INTEGRATOR,
+                  ORIGIN_THIRD_PARTY, ORIGIN_UNKNOWN)
+_SC_RE = re.compile(r"_SC$", re.I)
+
+
+def origin_class(header, protected: bool = False, symbol: str = "") -> str:
+    """Block'un dahili köken sınıfı (7 sınıf + `_SC` için 'CUSTOMER veya INTEGRATOR'). ÇIKARIM: author / isim kalıbından."""
+    author = (header.author or "").strip()
+    fam = (getattr(header, "family", "") or "").strip()
+    name = (header.name or symbol or "").strip().upper()
+    lib = classify_author(author, name)
+    cat = block_category(header, protected, symbol)
+    if cat == CAT_CUSTOM or (author and is_known_integrator(author)):
+        return ORIGIN_INTEGRATOR
+    if cat in (CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR, CAT_HEADERLESS):
+        if _SC_RE.search(author) or _SC_RE.search(fam):
+            return ORIGIN_CUSTOMER_OR_INTEGRATOR
+        return ORIGIN_UNKNOWN
+    if cat in (CAT_MODBUS, CAT_ADDON) or lib in ("Redundant IO library", "Drive ES PCS 7 library") or lib.startswith("Siemens add-on"):
+        return ORIGIN_ADDON
+    if cat == CAT_COMM or lib in (STANDARD_LIBRARY, "SIMATIC system / Standard Library", "SFC system") \
+            or name in STANDARD_BLOCK_NAMES:
+        return ORIGIN_SIEMENS_STANDARD
+    if cat in (CAT_LM, CAT_FSYS, CAT_V71) or lib in _STD_LIBS:
+        return ORIGIN_PCS7_LIBRARY
+    if cat == CAT_FSYS:
+        return ORIGIN_PCS7_LIBRARY
+    return ORIGIN_UNKNOWN
+
+
 def unknown_authors(bf_or_headers) -> list[str]:
     """Siemens kalıbına uymayan, bilinen integratör olmayan author'lar (sıralı, tekil)."""
     headers = getattr(bf_or_headers, "blocks", bf_or_headers)
