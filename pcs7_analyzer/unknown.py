@@ -16,19 +16,30 @@ class UnknownEntry:
     reason: str
     where: str = ""      # alan adı / ofset
     raw: str = ""        # ham değer (kısaltılmış)
+    reason_class: str = ""   # DAHİLİ neden sınıfı A–J (boşsa `readiness.classify_reason`); yalnız unknown.log / forensic JSON
+
+    def cls(self) -> str:
+        if self.reason_class:
+            return self.reason_class
+        try:
+            from .readiness import classify_reason
+            return classify_reason(self.reason)
+        except Exception:  # noqa: BLE001
+            return "B"
 
     def line(self) -> str:
         extra = "".join(f" [{k}: {v}]" for k, v in (("alan", self.where), ("ham", self.raw)) if v)
-        return f"{self.module} | {self.path} | {self.reason}{extra}"
+        return f"{self.module} | {self.path} | {self.reason}{extra} [sınıf: {self.cls()}]"
 
 
 @dataclass
 class UnknownRecorder:
     entries: list[UnknownEntry] = field(default_factory=list)
 
-    def add(self, module: str, path: str, reason: str, where: str = "", raw: object = "") -> UnknownEntry:
+    def add(self, module: str, path: str, reason: str, where: str = "", raw: object = "",
+            reason_class: str = "") -> UnknownEntry:
         r = repr(raw) if raw not in ("", None) and not isinstance(raw, str) else (raw or "")
-        e = UnknownEntry(module, path or "-", reason, where, r[:80])
+        e = UnknownEntry(module, path or "-", reason, where, r[:80], reason_class)
         self.entries.append(e)
         return e
 
@@ -43,7 +54,14 @@ class UnknownRecorder:
         return head + "".join(e.line() + "\n" for e in self.entries)
 
     def to_list(self) -> list[dict]:
-        return [asdict(e) for e in self.entries]
+        return [dict(asdict(e), reason_class=e.cls()) for e in self.entries]
+
+    def class_counts(self) -> dict[str, int]:
+        """Neden sınıfı -> kayıt sayısı (DAHİLİ; `quality.reason_class_counts`)."""
+        out: dict[str, int] = {}
+        for e in self.entries:
+            out[e.cls()] = out.get(e.cls(), 0) + 1
+        return dict(sorted(out.items()))
 
 
 __all__ = ["UnknownEntry", "UnknownRecorder"]

@@ -250,7 +250,8 @@ def test_every_qa_check_has_a_firing_fixture():
                "qa_contra_as_count", "qa_contra_blocker", "qa_contra_fsystem", "qa_contra_confirm_count",
                "qa_contra_index_counts", "qa_contra_logic_matrix", "qa_contra_accessory", "qa_contra_clients",
                "qa_contra_offer_opc", "qa_contra_offer_model", "qa_contra_station_counts", "qa_contra_as_total",  # test_qa_contra.py
-               "qa_coverage_table"}  # test_coverage_table.py
+               "qa_coverage_table",  # test_coverage_table.py
+               "qa_claims", "qa_contra_not_found_unsupported", "qa_contra_fw_unknown"}  # test_behavior_guards.py
     assert {c.__name__ for c in QA_CHECKS} == covered
 
 

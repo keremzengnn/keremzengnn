@@ -125,16 +125,41 @@ class DiscoveryResult:
     markers: dict = field(default_factory=dict)     # "ne var / ne yok": {işaret: dosya sayısı}, ör. pdl, mdf, s7asrcom
     n_files: int = 0
     total_bytes: int = 0
+    marker_examples: dict = field(default_factory=dict)   # işaret -> en çok 3 MASKELİ örnek yol (forensic_coverage.json found_path)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def input_kinds(self) -> list[str]:
+        """DAHİLİ girdi türü etiketi (0AS; backup türleri karıştırılmaz): multiproject / project / library / os_only / export_only /
+        diagnostics. Kullanıcı çıktısına girmez (forensic_coverage.json)."""
+        kinds: list[str] = []
+        if self.multiprojects:
+            kinds.append("multiproject")
+        if self.projects:
+            kinds.append("project")
+        if self.libraries:
+            kinds.append("library")
+        real_os = [o for o in self.os_projects if not o.is_library]
+        if real_os and not self.projects:
+            kinds.append("os_only")
+        mk = self.markers or {}
+        if not self.projects and not real_os and (self.cfg_exports or self.symbol_exports or self.wincc_exports
+                                                  or self.installed_sw_files or self.alm_key_files):
+            kinds.append("export_only")
+        if any(mk.get(k) for k in ("sql_errorlog", "evtx", "diagnose")):
+            kinds.append("diagnostics")
+        return kinds
 
 
 # Backup yeterlilik tablosu için sayılan işaretler (path küçük harf, '/' ile)
 _MARKER_DIRS = {"s7asrcom": "/s7asrcom/", "s7cfc": "/s7cfc/", "homsave7": "/homsave7/", "ydbs": "/ydbs/",
                 "gracs": "/gracs/", "s7netze": "/s7netze/"}
 _MARKER_EXT = {".pdl": "pdl", ".mdf": "mdf", ".ldf": "ldf", ".evtx": "evtx", ".awl": "awl", ".scl": "scl",
-               ".gsd": "gsd", ".gse": "gsd", ".gsg": "gsd", ".pck": "pck", ".fct": "fct"}
+               ".gsd": "gsd", ".gse": "gsd", ".gsg": "gsd", ".pck": "pck", ".fct": "fct",
+               ".sbb": "batch", ".sbx": "batch"}      # BATCH proje dosyaları (*.sbb / *.sbx)
+# Route Control proje dosya adı kalıbı kaynakla teyit edilmedi: yalnız klasör adı 'routecontrol' (boşluksuz) sayılır.
+_MARKER_DIRS["routecontrol"] = "/routecontrol/"
 
 
 def _markers(rel: str) -> list[str]:
@@ -144,6 +169,10 @@ def _markers(rel: str) -> list[str]:
     dot = name.rfind(".")
     if dot >= 0 and name[dot:] in _MARKER_EXT:
         out.append(_MARKER_EXT[name[dot:]])
+    if name.startswith("gsdml") and name.endswith(".xml"):          # GSDML-<üretici>-<cihaz>-<tarih>.xml
+        out.append("gsdml")
+    if name == "loadprot.log":                                       # ES yükleme / compile protokolü
+        out.append("loadprot")
     if name.startswith("errorlog"):
         out.append("sql_errorlog")
     if "/diagnose/" in low or "/diagnostics/" in low:
@@ -227,10 +256,19 @@ def discover_source(src: Source) -> DiscoveryResult:
             return b""
     by_dir: dict[str, list[Entry]] = defaultdict(list)
     markers: Counter = Counter()
+    examples: dict[str, list[str]] = {}
+    try:
+        from .inventory import mask_path as _mask       # lazy: inventory discovery'yi import eder
+    except Exception:  # noqa: BLE001 - maskeleme yoksa örnek yol yazılmaz (ham yol sızmaz)
+        _mask = None
     for e in src.entries:
         by_dir[e.parent].append(e)
         for m in _markers(e.rel):
             markers[m] += 1
+            if _mask is not None and len(examples.get(m, ())) < 3:
+                mp = _mask(e.rel)
+                if mp not in examples.setdefault(m, []):
+                    examples[m].append(mp)
         res.n_files += 1
         res.total_bytes += e.size
         low = e.name.lower()
@@ -263,6 +301,7 @@ def discover_source(src: Source) -> DiscoveryResult:
             if looks_like_export(head(e.rel, 16384)):
                 res.wincc_exports.append(e.rel)
     res.markers = dict(markers)
+    res.marker_examples = examples
     project_dirs = [p.rsplit("/", 1)[0] if "/" in p else "" for p in res.projects]
     library_dirs = [p.rsplit("/", 1)[0] if "/" in p else "" for p in res.libraries]
 

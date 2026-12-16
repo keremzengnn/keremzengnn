@@ -358,6 +358,8 @@ class ProtSection:
     date_raw: str = ""
     date_iso: str = ""
     entries: int = 0
+    errors: int = 0                                        # bu bölümdeki error / fehler / failed / abort / fatal satırları
+    warnings: int = 0
 
 
 @dataclass
@@ -425,8 +427,12 @@ def parse_loadprot(path, max_bytes: int = MAX_BYTES) -> LoadProt:
                 msg = m.group("msg")
                 if _ERR_WORDS.search(msg):
                     res.errors += 1
+                    if cur is not None:
+                        cur.errors += 1
                 if _WARN_WORDS.search(msg):
                     res.warnings += 1
+                    if cur is not None:
+                        cur.warnings += 1
                 k = _status_key(msg)
                 if k:
                     res.status_counts[k] += 1

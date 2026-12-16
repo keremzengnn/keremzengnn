@@ -136,6 +136,21 @@ def test_empty_or_unread_folder_gives_no_row():
     assert download_impact(_an(b, _station("AS01"))) == []
 
 
+def test_no_class_requires_no_hw_change_finding():
+    """PK-6 / R13: library'siz AS'te HW değişimi / CPU FW bulgusu varsa 'NO' verilmez (MANUAL); bulgu yoksa NO kalır."""
+    st = _station("AS01", cpu=("6ES7 414-3EM07-0AB0", "V7.0", "CPU 414-3"), station_text='STATION S7400 , "x"')
+    assert _one(_an(_as(), st)).cls == DL_NO
+    for cid, scope in (("HW_RELEASED", "AS01"), ("HW_CPU410_FW_TCIR", "AS01 Station"), ("HW_CPU_PRE_0499", ""),
+                       ("HW_DISCONTINUED", "AS01")):
+        r = _one(_an(_as(), st, [_f(cid, scope, "F-009")]))
+        assert r.cls == DL_MANUAL and r.sources == [INTERNAL] and r.why == ["F-009"], cid
+        assert cid in r.checks and cid in r.fired and "NO" not in r.cls.split()
+    # başka AS'in HW bulgusu bu AS'i etkilemez
+    assert _one(_an(_as(), st, [_f("HW_RELEASED", "AS09", "F-010")])).cls == DL_NO
+    # HW ile ilgisiz check NO'yu bozmaz
+    assert _one(_an(_as(), st, [_f("BLK_CUSTOM", "AS01", "F-011")])).cls == DL_NO
+
+
 # ---------------- sentetik müşteri (mock_customer) ----------------
 
 @pytest.fixture(scope="module")
@@ -165,7 +180,8 @@ def test_mock_rows_complete_sourced_and_no_stop(mock_runs):
 def test_mock_classes_follow_inputs(mock_runs):
     an, _ = mock_runs["M01"]                    # AS01 410-5H H V8.2, AS02 414-5H, AS03 410-5H tek CPU, AS04 S7-300 (APL yok)
     cls = {r.as_label: r.cls for r in download_impact(an)}
-    assert cls["AS01"] == DL_TCIR and cls["AS02"] == DL_COMPLETE and cls["AS03"] == DL_MANUAL and cls["AS04"] == DL_NO
+    assert cls["AS01"] == DL_TCIR and cls["AS02"] == DL_COMPLETE and cls["AS03"] == DL_MANUAL
+    assert cls["AS04"] == DL_MANUAL          # APL yok ama HW_RELEASED AS04'ü (CPU 315-2 PN/DP) anıyor: 'NO' verilmez (PK-6)
     an, _ = mock_runs["M05"]                    # AS01: SFC + F-System + 410-5H, AS02: Logic Matrix
     cls = {r.as_label: r.cls for r in download_impact(an)}
     assert cls["AS01"] == DL_MANUAL and cls["AS02"] == DL_TCIR

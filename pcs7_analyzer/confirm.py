@@ -538,6 +538,17 @@ def data_requests(o) -> list[DataRequest]:
         out.append(DataRequest("batch_rc", "BATCH / Route Control kullanımı (var / yok, sürüm)",
                                "Bu ürünlerin proje dosyaları ayrı backup'tadır; kullanım upgrade yolunu ve lisansı etkiler",
                                "Müşteri bilgisi; varsa ayrı BATCH / Route Control backup'ı"))
+    if f["os_n"] or f["archive_files"]:
+        out.append(DataRequest("archive_move", "Arşivlerin taşınıp taşınmayacağı kararı (WinCC / Process Historian arşivleri)",
+                               "Runtime arşiv proje backup'ında bulunmaz; arşiv taşıma ve PH aktarım planı bu karara bağlıdır",
+                               "Müşteri; arşiv hacmi ve saklama süresi OS server / PH PC'den"))
+    if (f["gsd_devices"] or f["gsd_files"]) and (need("gsd") or need("gsdml")):
+        out.append(DataRequest("gsd", "GSD / GSDML dosyaları (HW Config'te kullanılan 3. parti cihazlar)",
+                               "Cihaz tanımı dosyası backup'ta yok; hedef sürümde cihaz ↔ üretici uyumu bu dosyalarla doğrulanır",
+                               "Cihaz üreticisi veya ES PC'sinin kurulu GSD klasörü"))
+    out.append(DataRequest("hardening", "Hardening durumu (Windows hesap / firewall / USB / uzaktan erişim ayarları)",
+                           "Backup PC ayarlarını içermez; yükseltmede korunacak ayarlar ve tesis kuralları buna bağlı",
+                           "Müşteri BT / OT sorumlusu; ES, OS server ve PH PC'lerinde yerinde kontrol"))
     if f["f_system"]:
         out.append(DataRequest("fsys", "F-System bilgileri (F program şifresi, F-monitoring time, S7 F Systems / Safety Matrix sürümü)",
                                "Update Block Types / compile'da F program şifresi sorulur; F-monitoring time switchover süresinden uzun olmalı",

@@ -1353,6 +1353,58 @@ def _log_shapes(src, gen) -> list[str]:
     return out
 
 
+_SRC_FILES_MAX = 3
+_SRC_HEAD = 4096
+
+
+def source_probe(src) -> list[str]:
+    """S7 source klasörü (`s7asrcom/`) yapı prob'u: dosya sayısı / uzantı / derinlik / maskeli dosya adı şekli + birkaç
+    küçük dosyanın ilk satırlarının maskeli şekli. Block ↔ source eşlemesi için gerçek yapı bu çıktıdan öğrenilecek;
+    ad / içerik yazılmaz (harf dizisi A, rakam dizisi 9)."""
+    try:
+        return _source_probe(src)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- source_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _source_probe(src) -> list[str]:
+    ents = []
+    for e in src.entries:
+        parts = e.rel.split("/")
+        low = [p.lower() for p in parts[:-1]]
+        if "s7asrcom" in low:
+            ents.append((e, parts[low.index("s7asrcom") + 1:]))
+    if not ents:
+        return ["- s7asrcom klasörü yok"]
+    out = [f"- Dosya sayısı: {len(ents)}; s7asrcom klasörü sayısı: "
+           f"{len({e.rel.lower().split('/s7asrcom/')[0] for e, _ in ents})}"]
+    out.append("- Uzantılar: " + ", ".join(f"{k} ×{n}" for k, n in Counter(_ext(e.name) for e, _ in ents).most_common(15)))
+    out.append("- Derinlik (s7asrcom altı): " + ", ".join(f"{k}:{n}" for k, n in sorted(Counter(len(p) for _, p in ents).items())))
+    sizes = [e.size for e, _ in ents]
+    out.append(f"- Boyut: min {min(sizes)}, medyan {sorted(sizes)[len(sizes) // 2]}, max {max(sizes)} bayt")
+    shapes = Counter(shape_of(p[-1]) for _, p in ents)
+    out.append("- Dosya adı şekilleri (ilk 12): " + ", ".join(f"{k} ×{n}" for k, n in shapes.most_common(12)))
+    out.append("- Alt klasör adı şekilleri (ilk 8): " + (", ".join(
+        f"{k} ×{n}" for k, n in Counter(shape_of(q) for _, p in ents for q in p[:-1]).most_common(8)) or "-"))
+    picked, seen_ext = [], set()
+    for e, p in sorted(ents, key=lambda x: x[0].size):
+        x = _ext(e.name)
+        if 0 < e.size <= 256 * 1024 and x not in seen_ext:
+            seen_ext.add(x)
+            picked.append(e)
+        if len(picked) >= _SRC_FILES_MAX:
+            break
+    for e in picked:
+        try:
+            raw = _decode_text(bytes(src.read_head(e.rel, _SRC_HEAD)))
+        except Exception:  # noqa: BLE001
+            out.append(f"- {_ext(e.name)} dosyası okunamadı")
+            continue
+        lines = [ln for ln in raw.splitlines() if any(c.isalnum() for c in ln)][:4]
+        out.append(f"- {_ext(e.name)} ilk satır şekilleri ({e.size} bayt): " + " | ".join(shape_of(ln) for ln in lines))
+    return out
+
+
 _PH_TAG = re.compile(rb"<\s*([A-Za-z_][\w.:-]*)")
 _PH_XML_MAX = 1024 * 1024
 

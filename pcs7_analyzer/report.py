@@ -569,9 +569,66 @@ def _finding_text(f: Finding, group: str, short: bool = False, words: int = WORD
     return d
 
 
-def decision(an: Analysis) -> tuple[str, str]:
-    """(başlık, son cümle) — yalnız doğrulanmış bulgulardan."""
+def os_script_summary(an: Analysis, o) -> str:
+    """OS projesinin script hücresi (Ek A tablosu + Excel 'Script'): script dosyası sayısı + PDL içi gömülü C / VBS action
+    (`an.os_details`). 0 'yok' diye okunmaz: dosya sisteminde bulunmadı yazılır; okunamayan 'okunamadı', PDL özeti yoksa belirtilir."""
+    from .analyze import os_key
+    from .parsers.os_detail import FOUND, NOT_IN_BACKUP
+    files = len(o.scripts)
+    det = (getattr(an, "os_details", None) or {}).get(os_key(o.info))
+    sst = det.status.get("scripts") if det is not None else None
+    base = f"{files} dosya" if files else "0 dosya (dosya sisteminde tespit edilmedi)"
+    if sst is not None and sst.status != FOUND:
+        base = f"script dosyaları okunamadı ({files} dosya listelendi)"
+    est = det.status.get("embedded") if det is not None else None
+    if est is None:
+        return base + "; PDL içi action: PDL özeti yok, incelenmedi"
+    e, custom = det.embedded, det.pdl.get("custom", 0)
+    if est.status == NOT_IN_BACKUP:
+        return base + "; PDL içi action: backup'ta PDL yok"
+    if est.status == FOUND:
+        if not custom:
+            return base + "; PDL içi action: custom picture yok"
+        if e.get("any", 0):
+            return base + f"; PDL içi action: {e['any']} picture (C {e.get('c', 0)} · VBS {e.get('vbs', 0)})"
+        return base + f"; PDL içi action tespit edilmedi ({e.get('examined', 0)} picture incelendi)"
+    return base + f"; PDL içi action okunamadı ({e.get('examined', 0)}/{custom} picture incelendi)"
+
+
+def decision(an: Analysis, dims_note: bool = False) -> tuple[str, str]:
+    """(başlık, son cümle) — yalnız doğrulanmış bulgulardan; boyut durumları `readiness_dimensions` ile aynı kaynaktan
+    (`verdict_state`): blocking = Hazır değil, hiçbir boyut değerlendirilemediyse = Veri yetersiz. `dims_note=True` (çalışma raporu):
+    'Koşullu' boyutlar cümleye eklenir; boyut adları Word müşteri raporuna girmez."""
     an = verified_view(an)
+    state, dims = verdict_state(an)
+    if state == DIM_NO_DATA and an.pcs7_family and not no_as_data(an) and not any(f.blocking for f in an.findings):
+        return ("Sonuç: Veri yetersiz, hüküm verilemedi",
+                "Backup'tan okunabilen boyutların hiçbirinde değerlendirme yapılamadı: " + "; ".join(n.rstrip(".") for l, _s, n in dims if l in _VERDICT_DIMS) + ".")
+    title, last = _decision_base(an)
+    if state == DIM_COND and dims_note:
+        cond = [lab for lab, st, _n in dims if st == DIM_COND]
+        last += f" Koşullu boyut: {', '.join(cond)} (kontrol yapılamayan / teyit bekleyen madde var; Teyit edilecek noktalar)."
+    return title, last
+
+
+# Backup'tan belirlenebilen boyutlar; software (Installed Software export'u) ve saha dış veriyle değerlendirilir, genel hükmü belirlemez
+_VERDICT_DIMS = ("Proje (library / block)", "Hardware", "OS / WinCC", "Lisans")
+
+
+def verdict_state(an: Analysis) -> tuple[str, list]:
+    """Genel hüküm durumu = backup'tan belirlenebilen boyutların (proje, hardware, OS, lisans) en kötüsü; hiçbiri değerlendirilemediyse
+    'Veri yetersiz'. (durum, [(boyut, durum, not)]). Boyut hesabı patlarsa ('Analysis' eksik) durum boş döner."""
+    try:
+        dims = readiness_dimensions(an)
+    except Exception:  # noqa: BLE001 - eksik alanlı Analysis: eski karar metni geçerli
+        return "", []
+    rated = [st for lab, st, _n in dims if lab in _VERDICT_DIMS and st != DIM_NO_DATA]
+    if not rated:
+        return DIM_NO_DATA, dims
+    return max(rated, key=lambda s: _STATE_RANK.get(s, 0)), dims
+
+
+def _decision_base(an: Analysis) -> tuple[str, str]:
     blocking = [f for f in an.findings if f.blocking]
     if blocking:
         return ("Sonuç: Proje mevcut haliyle upgrade edilemez",
@@ -607,6 +664,7 @@ def no_as_data(an: Analysis) -> bool:
 
 DIM_READY, DIM_ENG, DIM_HW, DIM_COND, DIM_NOT_READY, DIM_NO_DATA = (
     "Hazır", "Mühendislik aksiyonuyla hazır", "Donanım değişimiyle hazır", "Koşullu", "Hazır değil", "Veri yetersiz")
+_STATE_RANK = {DIM_READY: 0, DIM_ENG: 1, DIM_HW: 2, DIM_COND: 3, DIM_NOT_READY: 4}      # genel hüküm = en kötü boyut
 DIMENSIONS = [("project", "Proje (library / block)"), ("hardware", "Hardware"), ("software", "Software"),
               ("os", "OS / WinCC"), ("license", "Lisans"), ("site", "Saha")]
 _OS_CHECKS = {"CONS_ES_SERVER", "CONS_CLIENTS", "WINCC_DIFF", "OPC_3RD_PARTY", "SFC_VISU", "ARCHIVES", "CAS_PH", "WINCC_SCRIPT_RISK"}
@@ -1628,7 +1686,7 @@ def build_document(an: Analysis, full: bool = True) -> list:
         return f"Tablo {t}: {text}"
 
     # ---------------- ÖZET ----------------
-    title, last = decision(an)
+    title, last = decision(an, dims_note=full)
     doc.append(Topline("ÖZET"))
     doc.append(Heading(1, title))
     if fam:
@@ -1650,7 +1708,10 @@ def build_document(an: Analysis, full: bool = True) -> list:
     if arch:
         doc.append(Heading(2, "Mevcut mimari"))
         doc.append(Bullets(arch))
-    if full:        # çalışma raporu: 6 boyutlu hazırlık hükmü (Word müşteri raporu yapısı değişmez)
+    if full:        # çalışma raporu: önce backup kapsamı (ne var / ne yok), sonra 6 boyutlu hazırlık hükmü (Word yapısı değişmez)
+        from .readiness import COVERAGE_COLUMNS, coverage_user_rows
+        doc.append(Heading(2, "Backup kapsamı (alt sistem bazında)"))
+        doc.append(Table(list(COVERAGE_COLUMNS), coverage_user_rows(an), widths=[11, 16, 14, 12, 33, 14]))
         doc.append(Heading(2, "Hazırlık boyutları"))
         doc.append(Bullets([f"**{lab}:** {st}. {note}" for lab, st, note in readiness_dimensions(an_all)]))
     summ = _summary_rows(an, by_group)
@@ -1911,9 +1972,7 @@ def _readiness_section(an: Analysis, doc: list) -> None:
     gaps = [r for r in cov if r[1] != "Var" or str(r[3]).strip() not in ("", "-")]
     ok = [r[0] for r in cov if r not in gaps]
     doc.append(Heading(1, "Backup içeriği ve yeterlilik", fold=True))
-    from .readiness import COVERAGE_COLUMNS, coverage_user_rows
-    doc.append(Heading(2, "Backup kapsamı (alt sistem bazında)"))
-    doc.append(Table(list(COVERAGE_COLUMNS), coverage_user_rows(an), widths=[11, 16, 14, 12, 33, 14]))
+    doc.append(Para("Alt sistem bazında backup kapsamı tablosu uyumluluk sonuçlarından önce (ÖZET) verilmiştir."))
     doc.append(Heading(2, "Analize etkisi (kontrol bazında)"))
     doc.append(Para(f"**Var ({len(ok)}/{len(cov)}):** {', '.join(ok) or '-'}. Eksik / kısmi olanlar ve analize etkisi "
                     "aşağıda; ayrıntılı liste Excel 'Backup_Yeterlilik'."))
@@ -1955,6 +2014,11 @@ def _diag_section(an: Analysis, doc: list) -> None:
                          _cap_rows([[e.ts or "-", e.category, e.text, e.source] for e in key], "Diagnostics", 20),
                          widths=[16, 10, 54, 20]))
     doc.append(Note(".evtx okunmaz; Event Viewer'dan CSV export alınmalı."))
+
+
+INPUT_KIND_LABELS = {"multiproject": "multiproject", "project": "STEP 7 projesi", "library": "library projesi (.s7l)",
+                     "os_only": "yalnız OS (WinCC) projesi", "export_only": "yalnız export / liste dosyaları",
+                     "diagnostics": "diagnostics dosyaları"}
 
 
 def _appendix(an: Analysis, doc: list) -> None:
@@ -2089,11 +2153,11 @@ def _appendix(an: Analysis, doc: list) -> None:
     if an.os_projects:
         from .licenses import role_label
         doc.append(Heading(2, "OS projeleri"))
-        doc.append(Table(["OS projesi", "Rol", "Yer", "WinCC", "Custom picture", "Faceplate", "Script", "OPC", "Klasör"],
+        doc.append(Table(["OS projesi", "Rol", "Yer", "WinCC", "Custom picture", "Faceplate", "Script (dosya; PDL içi action)", "OPC", "Klasör"],
                          [[o.info.name, role_label(o), "ES" if o.in_es else "OS PC kopyası",
                            "" if not o.info.wincc_build or o.info.wincc_build.endswith(".00.00") else o.info.wincc_build,
                            str(o.pictures.get("custom", 0)), str(o.pictures.get("faceplate", 0) + o.pictures.get("f_faceplate", 0)),
-                           str(len(o.scripts)), _fmt_list(o.opc, 3), o.info.path]
+                           os_script_summary(an, o), _fmt_list(o.opc, 3), o.info.path]
                           for o in an.os_projects]))
     comp = compile_option_rows(an)
     if comp:
@@ -2124,6 +2188,9 @@ def _appendix(an: Analysis, doc: list) -> None:
              f"Block klasörü: {len(d.block_folders)} ({sum(1 for b in d.block_folders if b.is_empty)} boş); "
              f".cfg: {len(d.cfg_exports)}, .s7h: {len(d.s7h_files)}, symbol table: {len(d.symbol_tables)}, "
              f"symbol export: {len(d.symbol_exports)}, OS projesi: {len(d.os_projects)}"]
+    kinds = [INPUT_KIND_LABELS.get(k, k) for k in (d.input_kinds() if hasattr(d, "input_kinds") else [])]
+    if kinds:                    # 0AS: backup türleri karıştırılmaz (proje / OS-only / library / export / diagnostics)
+        items.insert(1, "Girdi türü: " + ", ".join(kinds))
     if an.stale_dirs:
         items.append(f"Analiz dışı bırakılan eski kopyalar: {_fmt_list(an.stale_dirs, 4)}")
     items += [f"Uyarı: {_first_sentence(w, 40)}" for w in warns[:FULL_LIST_MAX]]
@@ -2423,6 +2490,10 @@ def render_json(an: Analysis) -> str:
         for c in np_.get("connections", []):
             for k in ("art_code", "type_code", "station_type_code"):
                 c.pop(k, None)
+    if isinstance(d, dict):                           # genel hüküm + 6 boyut (decision ile aynı kaynak)
+        st, dims = verdict_state(verified_view(an))
+        if dims:
+            d["readiness"] = {"state": st, "dimensions": [{"dimension": lab, "state": s, "note": n} for lab, s, n in dims]}
     if isinstance(d, dict) and d.get("hw_tree"):      # dahili güven / katalog alanları kullanıcı JSON'unda yok
         d["hw_tree"] = [{k: v for k, v in n.items() if k not in _TREE_JSON_DROP} for n in d["hw_tree"]]
     return json.dumps(_clean_json(d), ensure_ascii=False, indent=2, default=str)

@@ -65,7 +65,7 @@ def test_long_lists_capped(big):
     assert hw.count("bulunamadı, teyit edilmeli") <= 16
     assert "dosya_39" not in md and "Excel 'Acik_Konular_Kaynak'" in md
     for t in (b for b in build_document(big, full=True) if isinstance(b, Table) and not b.caption.startswith("Tablo")):
-        if t.headers[0] != "ID":                                            # Ek C: tüm bulgular kalır
+        if t.headers[0] not in ("ID", "Alt sistem"):                        # Ek C: tüm bulgular kalır; kapsam tablosu sabit alt sistem listesi
             assert len(t.rows) <= max(FULL_LIST_MAX, 15) + 1, t.headers
 
 

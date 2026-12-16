@@ -1884,6 +1884,108 @@ def os_language(c, an):
                        "update sonrası eklenecek display dillerini sor.")]
 
 
+def _os_details_of(an) -> list:
+    """[(OsProject, OsDetail | None)] gerçek OS projeleri (`_os_pool`); detay `analyze._analyze_os_details` çıktısı."""
+    from .analyze import os_key
+    dets = getattr(an, "os_details", None) or {}
+    return [(o, dets.get(os_key(o.info))) for o in _os_pool(an)]
+
+
+def _os_src(det, key: str) -> str:
+    return (det.sources or {}).get(key, "") if det else ""
+
+
+def _os_names(items, n: int = 6) -> str:
+    return _short([o.info.name for o in items], n)
+
+
+def os_picture_tree_ph(c, an):
+    """Picture tree'deki picture sayısı ↔ Plant Hierarchy'deki picture nesnesi sayısı (yalnız sayı farkı)."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.picture_tree and d.picture_tree.get("ph_picture_links") is not None]
+    if not ok:
+        raise NotChecked("picture tree (TM_Hierarchie) veya Plant Hierarchy (AMObjs/AMDBase.db) okunamadı")
+    diff = [(o, d) for o, d in ok if d.picture_tree["pictures"] != d.picture_tree["ph_picture_links"]]
+    if not diff:
+        return []
+    txt = "; ".join(f"{o.info.name}: picture tree {d.picture_tree['pictures']}, PH {d.picture_tree['ph_picture_links']}"
+                    for o, d in diff[:6])
+    return [_f(c, f"Picture tree ile Plant Hierarchy'deki picture sayısı farklı ({txt}). Fark nedeni OS Project Editor / "
+                  "PH'de netleştirilmeli.", [_os_src(d, "picture_tree") for _o, d in diff[:3]],
+               scope=diff[0][0].info.name if len(diff) == 1 else "")]
+
+
+def os_time_sync(c, an):
+    """OS time synchronization: yapılandırma kaydı yok / devre dışı. Okunamayan OS bulgu değil."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    read = [(o, d) for o, d in rows if d and d.time_sync]
+    if not read:
+        raise NotChecked("TimeSyncGeneral / TimeSyncDevices okunamadı (OS .mdf)")
+    none = [o for o, d in read if d.time_sync.get("configured") is False]
+    off = [o for o, d in read if d.time_sync.get("configured") and not d.time_sync.get("active")]
+    if not none and not off:
+        return []
+    parts = ([f"yapılandırma kaydı yok: {_os_names(none)}"] if none else []) + ([f"devre dışı: {_os_names(off)}"] if off else [])
+    src = [_os_src(d, "time_sync") for o, d in read if o in none + off][:3]
+    return [_f(c, "OS time synchronization " + "; ".join(parts) + ". Update sonrası OS ve AS saat senkronizasyonu "
+                  "ayrıca kontrol edilmeli.", src)]
+
+
+def os_custom_pdl_script(c, an):
+    """Custom PDL'lerde gömülü C / VBS action (OS migration hacmi); akış boyutundan sayılır, içerik okunmaz."""
+    from .parsers.os_detail import FOUND
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.status.get("embedded") and d.status["embedded"].status == FOUND]
+    if not ok:
+        raise NotChecked("custom PDL gömülü action tespiti yapılamadı (PDL okunamadı / eksik incelendi)")
+    hit = [(o, d) for o, d in ok if d.embedded.get("any", 0) > 0]
+    if not hit:
+        return []
+    txt = "; ".join(f"{o.info.name}: {d.embedded['any']} picture (C {d.embedded.get('c', 0)}, VBS {d.embedded.get('vbs', 0)})"
+                    for o, d in hit[:6])
+    return [_f(c, f"Custom PDL'lerde gömülü action var ({txt}). OS migration kapsamında bu picture'lar V10.0 SP2'de "
+                  "açılıp test edilmeli.", [_os_src(d, "pdl") for _o, d in hit[:3]])]
+
+
+def os_lang_mismatch(c, an):
+    """Proje (text library) dil sayısı ↔ alarm metni dil sayısı. OS_LANGUAGE (Asian / PC dili) ile çakışmaz; yalnız sayı."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.languages and d.alarm_languages]
+    if not ok:
+        raise NotChecked("proje dilleri (TXTLanguages) veya alarm metin dilleri (Alg.mdf) okunamadı")
+    diff = [(o, d) for o, d in ok if len(d.languages) != len(d.alarm_languages)]
+    if not diff:
+        return []
+    txt = "; ".join(f"{o.info.name}: proje {len(d.languages)} dil, alarm metni {len(d.alarm_languages)} dil" for o, d in diff[:6])
+    return [_f(c, f"Proje dili sayısı ile alarm metni dili sayısı farklı ({txt}).",
+               [_os_src(d, "languages") for _o, d in diff[:3]])]
+
+
+def os_conn_types(c, an):
+    """OS'te TCP/IP bağlantı varsa (named connection değil) adedi ve partner teyidi."""
+    rows = _os_details_of(an)
+    if not rows:
+        return []
+    ok = [(o, d) for o, d in rows if d and d.connections]
+    if not ok:
+        raise NotChecked("OS bağlantı tabloları (MCPTCONNECTION) okunamadı")
+    hit = [(o, d) for o, d in ok if d.connections.get("tcpip", 0) > 0]
+    if not hit:
+        return []
+    txt = "; ".join(f"{o.info.name}: {d.connections['tcpip']} TCP/IP"
+                    + (f" / {d.connections['named']} named" if d.connections.get("named") else "") for o, d in hit[:6])
+    return [_f(c, f"OS'te TCP/IP bağlantı var ({txt}). Partner'ın (AS / 3rd party) belirlenmesi ve V10.0 SP2'de bağlantı "
+                  "testi gerekir.", [_os_src(d, "connections") for _o, d in hit[:3]])]
+
+
 CHECKS: list[Check] = [
     # --- Hardware ---
     Check("HW_RELEASED", "Hardware uyumluluğu", "Released Modules listesinde bulunamayan MLFB/FW", H, RELEASED, hw_released),
@@ -1997,6 +2099,14 @@ CHECKS: list[Check] = [
     # Sona eklendi: mevcut bulguların Finding ID sırası değişmez (teklif Dayanak / Riskler aynı fid'leri kullanır)
     Check("LIB_MASTERDATA_DIFF", "Master data ↔ AS block klasörü", "Master data library ile AS block klasörü arasında FB tipi / sürüm farkı", L,
           "-", lib_masterdata_diff),
+    # PK-4: OS detayı (parsers.os_detail) bulguları; sona eklendi (mevcut Finding ID sırası korunur)
+    Check("OS_PICTURE_TREE_PH", "Picture tree", "Picture tree picture sayısı ↔ Plant Hierarchy picture nesnesi sayısı", L, "-",
+          os_picture_tree_ph),
+    Check("OS_TIME_SYNC", "OS saat senkronizasyonu", "OS time synchronization kapalı / yapılandırma kaydı yok", L, "-", os_time_sync),
+    Check("OS_CUSTOM_PDL_SCRIPT", "Custom PDL action'ları", "Custom PDL'lerde gömülü C / VBS action (OS migration hacmi)", L, "-",
+          os_custom_pdl_script),
+    Check("OS_LANG_MISMATCH", "OS dilleri", "Proje dili sayısı ↔ alarm metni dili sayısı", L, "-", os_lang_mismatch),
+    Check("OS_CONN_TYPES", "OS bağlantı türleri", "TCP/IP bağlantı kullanımı (partner ve V10.0 SP2 testi)", L, "-", os_conn_types),
 ]
 
 
@@ -2112,6 +2222,11 @@ ACTIONS: dict[str, tuple[str, str]] = {
                             "Siemens + Müşteri"),
     "OS_LANGUAGE": ("PC işletim sistemi dilini ve eklenecek display dillerini müşteriden teyit et; Asian text varsa USB hardlock planla.", "Müşteri"),
     "WINCC_SCRIPT_RISK": ("Script'leri V10.0 SP2'de test et; 3rd party bileşenlerin uyumunu teyit et.", "Siemens"),
+    "OS_PICTURE_TREE_PH": ("Picture tree ile PH picture sayısı farkının nedenini OS Project Editor / PH'de netleştir.", "Siemens"),
+    "OS_TIME_SYNC": ("OS PC time synchronization ayarını (AS saat kaynağı dahil) müşteriyle teyit et.", "Müşteri"),
+    "OS_CUSTOM_PDL_SCRIPT": ("Gömülü action'lı custom picture'ları V10.0 SP2'de aç ve test et; migration süresine ekle.", "Siemens"),
+    "OS_LANG_MISMATCH": ("Proje ve alarm metni dillerini karşılaştır; eksik dil metinlerini müşteriyle tamamla.", "Müşteri"),
+    "OS_CONN_TYPES": ("TCP/IP bağlantıların partner'ını belirle; AS ise named connection'a çevirmeyi değerlendir.", "Siemens"),
 }
 
 

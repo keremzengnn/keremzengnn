@@ -426,7 +426,9 @@ class Analysis:
     comm_matches: list = field(default_factory=list)                 # list[parsers.comm_params.CommMatch] (instance ID <-> NetPro bağlantısı)
     tcon_pars: dict = field(default_factory=dict)                    # {AS etiketi: [parsers.comm_params.TconPar]} (Modbus TCON_PAR IP / port)
     plant_hierarchies: dict = field(default_factory=dict)            # {proje adı: PlantHierarchy.summary() + root_names / source} (AMObjs/AMDBase.db)
-    plant_hier_libraries: list = field(default_factory=list)         # AMDBase.db'si olan library (.s7l) proje adları (PH okunmadı, ayrı not)    chart_counts: list = field(default_factory=list)                 # [dict(label, project_dir, scope, charts, sfc, system)] (`chart_count_rows`)
+    plant_hier_libraries: list = field(default_factory=list)         # AMDBase.db'si olan library (.s7l) proje adları (PH okunmadı, ayrı not)
+    chart_counts: list = field(default_factory=list)                 # [dict(label, project_dir, scope, charts, sfc, system)] (`chart_count_rows`)
+    loadprot: dict = field(default_factory=dict)                     # {AS etiketi: {first, last, errors, ...}} (ES_LOC/<n>/GEN/LOADPROT.LOG; bilgi, online karşılaştırma yok)
 
     @property
     def as_folders(self) -> list:
@@ -1989,6 +1991,108 @@ def _analyze_chart_counts(src: Source, d, an: Analysis) -> None:
     an.chart_counts = chart_count_rows(folders, ph, items)
 
 
+def collect_loadprot(src: Source, proj_dirs, skip=(), errors: list | None = None) -> list[dict]:
+    """AS projelerinin `ES_LOC/<n>/GEN/LOADPROT.LOG` dosyalarından yükleme (download / compile) zaman damgaları. Her başlık yolu
+    (`proje\\station\\CPU\\S7 program\\Charts`) ayrı kayıt; bölüm başlığı tarihleri (ilk / son), hata anahtar sözcük sayısı.
+    16 MB üstü kesilen log'da son bölüm eksik olabilir: tarih yazılmaz (`errors`'a düşer). Döner: [{project_dir, rel, station,
+    cpu, program, first, last, sections, errors, warnings}]. Hata istisna fırlatmaz."""
+    from .parsers.loadrefs import parse_loadprot
+    projs, skipped = set(proj_dirs), set(skip)
+    out: list[dict] = []
+    for e in sorted(src.entries, key=lambda x: x.rel.lower()):
+        if e.name.lower() != "loadprot.log":
+            continue
+        low = e.rel.lower()
+        i = low.find("/es_loc/")
+        if i < 0 or "/gen/" not in low[i:]:
+            continue
+        pd = e.rel[:i]
+        if pd not in projs or pd in skipped:
+            continue
+        try:
+            lp = parse_loadprot(src.materialize(e.rel))
+        except Exception as ex:  # noqa: BLE001 - bozuk log analizi düşürmez
+            if errors is not None:
+                errors.append((e.rel, f"okunamadı ({type(ex).__name__}: {ex})"))
+            continue
+        if lp.error:
+            if errors is not None:
+                errors.append((e.rel, lp.error))
+            continue
+        if lp.truncated:
+            if errors is not None:
+                errors.append((e.rel, "16 MB üstü, son bölüm okunamadı: son yükleme tarihi yazılmadı"))
+            continue
+        groups: dict = {}
+        for sec in lp.sections:
+            parts = sec.path_parts
+            if len(parts) < 5:               # proje\station\CPU\S7 program\Charts değil: ada göre eşlenemez
+                continue
+            groups.setdefault(tuple(parts[-4:-1]), []).append(sec)
+        for (station, cpu, program), secs in groups.items():
+            dates = [s.date_iso for s in secs if s.date_iso]
+            if not dates:
+                continue
+            out.append({"project_dir": pd, "rel": e.rel, "station": station, "cpu": cpu, "program": program,
+                        "first": min(dates), "last": max(dates), "sections": len(secs),
+                        "errors": sum(s.errors for s in secs), "warnings": sum(s.warnings for s in secs)})
+    return out
+
+
+def loadprot_by_label(folders, items) -> dict:
+    """AS etiketi -> {first, last, sections, errors, warnings, source}. folders: `chart_count_rows` ile aynı
+    [(proje klasörü, AS etiketi, station adı, S7 program adı)]; eşleme `_lr_match` (station + program adı). Veri yoksa AS yazılmaz."""
+    by_proj: dict = {}
+    for pd, label, station, program in folders:
+        unit = by_proj.setdefault(pd, {}).setdefault((station or label).casefold(), {"label": label, "progs": []})
+        if len(label) < len(unit["label"]):
+            unit["label"] = label
+        unit["progs"].append((station or label, program or ""))
+    out: dict = {}
+    for pd, units in by_proj.items():
+        for u in units.values():
+            hit = {}
+            for station, program in u["progs"]:
+                for it in items:
+                    if it["project_dir"] == pd and _lr_match(it, station, program):
+                        hit[(it["rel"], it["station"], it["cpu"], it["program"])] = it
+            if not hit:
+                continue
+            its = list(hit.values())
+            cur = out.get(u["label"])
+            row = {"first": min(i["first"] for i in its), "last": max(i["last"] for i in its),
+                   "sections": sum(i["sections"] for i in its), "errors": sum(i["errors"] for i in its),
+                   "warnings": sum(i["warnings"] for i in its), "source": sorted({i["rel"] for i in its})[0]}
+            if cur:                                   # aynı etiket birden çok projede: aralığı birleştir
+                row.update(first=min(row["first"], cur["first"]), last=max(row["last"], cur["last"]),
+                           sections=row["sections"] + cur["sections"], errors=row["errors"] + cur["errors"],
+                           warnings=row["warnings"] + cur["warnings"], source=cur["source"])
+            out[u["label"]] = row
+    return out
+
+
+def loadprot_text(rows: dict) -> str:
+    """'AS01: 2022-07-27; AS02: 2021-03-02' (yalnız tarih; saat log'ta yerel, saat dilimi yok)."""
+    return "; ".join(f"{k}: {v['last'][:10]}" for k, v in sorted(rows.items()) if v.get("last"))
+
+
+def _analyze_loadprot(src: Source, d, an: Analysis) -> None:
+    """`an.loadprot`: AS başına ES'te son yükleme zamanı (LOADPROT.LOG). Bilgi: online AS ile karşılaştırma yapılmaz."""
+    folders = []
+    for b in an.as_folders:
+        if not b.counts:
+            continue
+        link = an.blockmap.for_folder(b.info.path) if getattr(an, "blockmap", None) else None
+        folders.append((_project_dir(b.info), b.as_label, link.station_name if link else "", link.program_name if link else ""))
+    if not folders:
+        return
+    errors: list = []
+    items = collect_loadprot(src, {f[0] for f in folders}, errors=errors)
+    for rel, why in errors:
+        _unk(an, "loadprot", rel, f"LOADPROT.LOG okunamadı: {why}")
+    an.loadprot = loadprot_by_label(folders, items)
+
+
 def _analyze_project_class(an: Analysis) -> None:
     """Proje standart sınıfı: sayılabilir ölçütler (eşikler PROJECT_CLASS_*). Plant hierarchy okunuyor (`an.plant_hierarchies`)
     ama ölçüt DEĞİL: mevcut bir eşik kuralı yok (kullanıcı kararı bekliyor), yalnız metrics'te bilgi."""
@@ -2404,6 +2508,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Gerekli setup / add-on", log, _analyze_required_setups, an)
     _stage(an, "Plant Hierarchy (AMDBase.db)", log, _analyze_plant_hierarchy, src, d, an)
     _stage(an, "Chart sayımı (PH + LOADREFS)", log, _analyze_chart_counts, src, d, an)
+    _stage(an, "ES son yükleme (LOADPROT)", log, _analyze_loadprot, src, d, an)
     log("OS detayı (picture / bağlantı / dil / script)...")
     _stage(an, "OS detayı", log, _analyze_os_details, src, d, an)
     _stage(an, "Proje standart sınıfı", log, _analyze_project_class, an)

@@ -12,13 +12,16 @@ from pcs7_analyzer.readiness import (COVERAGE_COLUMNS, REASON_CLASSES, VAR, back
 
 SUBSYSTEMS = ["STEP 7 projesi", "HW Config", "NetPro", "Block klasörleri", "Symbol table", "CFC / SFC chart", "Plant Hierarchy",
               "OS (WinCC)", "OS .mdf", "Process Historian", "Lisans / Installed Software", "Diagnostics"]
+FORENSIC = ["S7 source dosyaları", "SFC", "PROFIBUS DP", "PROFINET IO", "GSD dosyaları", "GSDML dosyaları", "PDM", "Script'ler (C / VBS)",
+            "PC station'lar", "Runtime arşiv verisi", "ArchiveManager / Tag Logging konfigürasyonu", "BATCH", "Route Control",
+            "Master data library", "CPU parametreleri", "Time synchronization", "ES compile / download log'u"]
 _LABELS = re.compile(FORBIDDEN.pattern + r"|kanıt|güven|\b(high|medium|low)\b", re.I)
 
 
 def test_table_shape_and_language(tmp_path):
     an = analyze(build_demo_project(tmp_path))
     rows = coverage_user_rows(an)
-    assert [r[0] for r in rows] == SUBSYSTEMS
+    assert [r[0] for r in rows] == SUBSYSTEMS + FORENSIC
     assert all(len(r) == len(COVERAGE_COLUMNS) == 6 for r in rows)
     for r in rows:
         assert r[2].startswith(("Evet", "Kısmen", "Hayır")) and r[3].startswith(("Evet", "Kısmen", "Hayır"))
@@ -94,7 +97,7 @@ def test_excel_sheets_and_inventory_agree(tmp_path):
     inv = build_inventory(tmp_path / "d")
     assert {"Backup kapsamı", "İstenecek veri", "Saha doğrulama"} <= {s.name for s in inv.sheets}
     cov = inv.sheet("Backup kapsamı")
-    assert [r[0] for r in cov.rows] == SUBSYSTEMS and cov.headers == COVERAGE_COLUMNS
+    assert [r[0] for r in cov.rows] == SUBSYSTEMS + FORENSIC and cov.headers == COVERAGE_COLUMNS
     # Analiz ile envanter aynı alt sistem için aynı 'Bulundu' (discovery tek kaynak)
     a = {r[0]: r[2].split(" · ")[0] for r in coverage_user_rows(an)}
     assert {r[0]: r[2].split(" · ")[0] for r in cov.rows} == a

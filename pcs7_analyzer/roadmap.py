@@ -317,6 +317,7 @@ def _apl_procedure_step(an) -> Step | None:
 #   APL / Basis zaten V10.x (SP1, SP1 Upd1, SP2 ara adımı)  -> CHANGES-ONLY APL Readme 5.2.3 / 5.3.2 / 5.4.3, Basis 6.2.3
 #   CPU 410-5H FW >= V8.1 + H-system, library ≤V9.x         -> TCiR       Basis Readme 5.2, APL Readme 4.4, [1] 4.3
 #   APL / Basis / SFC block'u yok                           -> NO         (kaynak: genel prosedür (iç): update bu AS'in programını değiştirmez)
+#       ... ancak bu AS'te HW değişimi / CPU FW bulgusu (HW_RELEASED, HW_CPU*, HW_DISCONTINUED …) varsa -> MANUAL (PK-6)
 # Kaynaksız kombinasyonlar (MANUAL): SFC + TCiR birlikte; 410-5H H-system dışında; CPU / FW okunamadı; F-System'li AS'te
 # TCiR / CHANGES-ONLY / NO; Logic Matrix / V7.1 / Modbus / eski library'li AS'te library bulgusuz 'NO'; sürümü okunamayan library.
 # STOP: şu an hiçbir kural bu sınıfı atamaz (kaynaklı kural yok; 'AS STOP' ifadesi kullanıcı kararıyla çıktıdan kaldırıldı).
@@ -339,6 +340,28 @@ _SRC_TCIR = [f"{BASIS_README}, 5.2", "APL Readme V10.0 SP2, 4.4", f"{SW_UPDATE},
 _SRC_SFC = f"{SW_UPDATE}, 9.5"
 # Library kapsamında olup download şekli kaynakta yazmayan özellikler (APL / Basis / SFC dışında): 'NO' dendirmez
 _OTHER_LIB_CHECKS = ("LIB_LOGIC_MATRIX", "LIB_PCS7_V71", "LIB_MODBUS_TCP", "LIB_STD_LIB", "LIB_LEGACY_AUTHOR")
+
+
+# HW değişimi / CPU FW gerektirebilen check'ler: bu AS'te bulgu varsa 'NO' (program değişmez) sonucu verilmez.
+_HW_CHANGE_CHECKS = ("HW_RELEASED", "HW_RELEASED_DROPPED", "HW_DISCONTINUED", "HW_UNSUPPORTED_CP", "HW_ET200SP_IM",
+                     "HW_DIAG_REPEATER", "HW_BOX_RTX", "HW_AS_RTX", "HW_APL_S7400_ONLY", "HW_FF_AB7000")
+
+
+def _is_hw_change_check(cid: str) -> bool:
+    return cid in _HW_CHANGE_CHECKS or (cid or "").startswith("HW_CPU")
+
+
+def _scope_matches(f, keys, others=()) -> bool:
+    """HW bulgusu bu AS'e / station'ına ait mi: kapsam eşleşir, ya da bulgu metni AS / station adını anar. Kapsamı boş ve
+    başka AS'i anan bulgu bu AS'e atfedilmez; kapsamı boş, hiçbir AS'i anmayan bulgu atfedilemez -> ilgili sayılır (temkinli)."""
+    sc = (f.scope or "").casefold().strip()
+    if sc and any(sc == k or sc.startswith((k + " ", k + ":", k + "/")) for k in keys):
+        return True
+    text = (getattr(f, "detail", "") or "").casefold()
+    word = lambda k: re.search(r"(?<![\w])" + re.escape(k) + r"(?![\w])", text) is not None   # noqa: E731
+    if any(word(k) for k in keys):
+        return True
+    return not sc and not any(word(o) for o in others)
 
 
 @dataclass
@@ -383,6 +406,7 @@ def download_impact(an) -> list[DownloadRow]:
         if f.verified and f.scope:
             fired_by.setdefault(f.check_id, {}).setdefault(f.scope, []).append(f.fid)
     rows: list[DownloadRow] = []
+    all_keys = {k.casefold() for x in an.as_folders for k in [x.as_label] if k}
     for b in sorted(an.as_folders, key=lambda x: (x.as_label or "")):
         if not b.counts or getattr(b, "as_kind", "proses") == "boş":
             continue
@@ -391,6 +415,10 @@ def download_impact(an) -> list[DownloadRow]:
         sts = _folder_stations(an, b)
         cpu_text, h, st = _cpu_state(sts)
         sfc, iface, fsys = fired("LIB_SFC"), fired("LIB_INTERFACE"), fired("LIB_F_SYSTEM")
+        keys = [k.casefold() for k in [lab] + [s.name for s in sts] if k]
+        other_keys = all_keys - set(keys)
+        hw_hits = [f for f in an.findings if f.verified and _is_hw_change_check(f.check_id)
+                   and _scope_matches(f, keys, other_keys)]
         other = [c for c in _OTHER_LIB_CHECKS if fired(c)]
         vers: dict[str, set] = {}
         for lib in ("APL", "Basis Library"):
@@ -453,6 +481,12 @@ def download_impact(an) -> list[DownloadRow]:
             cls, srcs = DL_MANUAL, [INTERNAL]
             reason = ("Logic Matrix / PCS 7 Library V7.1 / Modbus / eski library veya F-System kapsamında block var; "
                       "bu özellikler için download şeklini veren kaynaklı kural yok.")
+        elif hw_hits:
+            cls, srcs = DL_MANUAL, [INTERNAL]
+            reason = ("APL / Basis / SFC block'u yok, ancak bu AS için HW değişimi / CPU FW bulgusu var "
+                      f"({', '.join(_uniq(f.check_id for f in hw_hits))}): download şekli için kaynaklı kural yok; "
+                      "'program değişmez' sonucu verilmedi.")
+            checks += [f.check_id for f in hw_hits]
         else:
             cls, srcs = DL_NO, [INTERNAL]
             reason = "APL / Basis / SFC block'u yok: Update Block Types bu AS'in programını değiştirmez."
@@ -467,6 +501,9 @@ def download_impact(an) -> list[DownloadRow]:
         checks = _uniq(checks)
         fired_ids = [c for c in checks if fired(c)]
         why = sorted({fid for c in fired_ids for fid in fired_by.get(c, {}).get(lab, []) if fid}, key=_fid_key)
+        if cls == DL_MANUAL and hw_hits:             # HW bulguları station adıyla da kapsanmış olabilir
+            fired_ids = _uniq(fired_ids + [f.check_id for f in hw_hits])
+            why = sorted(set(why) | {f.fid for f in hw_hits if f.fid}, key=_fid_key)
         rows.append(DownloadRow(lab, cpu_text, cls, reason, checks, fired_ids, _uniq(_ref_pages(srcs)), why))
     return rows
 
@@ -504,6 +541,131 @@ def _download_step(an) -> Step | None:
                 confidence=CIKARIM if manual or any(INTERNAL in r.sources for r in rows) else KANIT, generic=not why)
 
 
+# ---------------------------------------------------------------------------
+# PK-6: compile sırası, dry-run test planı, rol bazında update / clean install
+# ---------------------------------------------------------------------------
+COMPILE_COLUMNS = ["Sıra", "Adım", "Detay", "Kapsam", "Kaynak"]
+DRY_RUN_COLUMNS = ["Alan", "Test case", "Neden (Finding ID)", "Sorumlu", "Kaynak"]
+INSTALL_COLUMNS = ["Rol", "Mevcut sürüm", "Yöntem", "OS gereksinimi", "Kaynak"]
+_SRC_PCS7_README = "PCS 7 Readme, 4.4.1.3"
+
+
+def compile_sequence(an) -> list[list[str]]:
+    """Dry-run'da uygulanacak compile / download sırası (12 adım; sıra iç prosedür, kaynaklı kısımlar Readme'den).
+    Satır: COMPILE_COLUMNS sırasıyla; projede uygulanmayan adımın Kapsam'ı 'Bu projede gerekmez (...)' yazar."""
+    feats = _feats(an)
+    apl = bool({"APL", "Basis"} & feats)
+    has_as = bool(an.as_folders)
+    has_os = bool(an.os_projects)
+    sfc = bool(_findings(an, "LIB_SFC")) or "SFC" in feats
+    no_as = "Bu projede gerekmez (AS block klasörü okunmadı)"
+    no_os = "Bu projede gerekmez (OS projesi okunmadı)"
+    as_scope = "Tüm AS" if has_as else no_as
+    os_scope = "Tüm OS" if has_os else no_os
+    apl_srcs = "APL Readme V10.0 SP2, 5.1.3; Basis Library Readme V10.0 SP2, 6.1.3"
+    rows = [
+        ("Update Block Types", "APL / Basis library update, ardından Update Block Types ve tüm block'ları tek versiyona getirme.",
+         as_scope if apl else "Bu projede gerekmez (APL / Basis block'u yok)", apl_srcs),
+        ("HW Config: save and compile", "Station'lar V10 ES'te açılır; HW Config save and compile (CPU properties kontrolü).",
+         as_scope, f"{INTERNAL}; {SW_UPDATE}, 9.3.3"),
+        ("NetPro: save and compile", "Connection / Local ID tutarlılığı için NetPro save and compile; hata varsa AS compile'dan önce giderilir.",
+         as_scope, INTERNAL),
+        ("Close Textual Interconnections", "V9.1 SP2 >= Update 4 -> V10.0 geçişinde Close Textual Interconnections = Yes.",
+         as_scope if apl else "Bu projede gerekmez (APL / Basis block'u yok)", "APL Readme V10.0 SP2, 5.1.3"),
+        ("AS: complete compile (CFC / SFC)", "CFC chart'lar için entire program compile"
+         + ("; SFC system block'ları elle kopyalandıysa complete compile zorunlu." if sfc else "."),
+         as_scope, (f"{SW_UPDATE}, 9.5; " if sfc else "") + apl_srcs),
+        ("Generate module drivers", "Basis V10.x ara adımlarında 'generate module drivers' ile complete compile.",
+         as_scope if apl else "Bu projede gerekmez (APL / Basis block'u yok)", "Basis Library Readme V10.0 SP2, 6.2.3"),
+        ("AS: download", "Complete / changes / TCiR sınıfı AS bazında 'Download etkisi' tablosundan alınır.",
+         as_scope, "roadmap.download_impact; " + INTERNAL),
+        ("OS Project Editor", "Area -> OS ataması, compile seçenekleri ve server / standby / client dağılımı kontrol edilir.",
+         os_scope, INTERNAL),
+        ("OS: complete compilation", "APL / Basis V10.0 update'inde OS complete compilation.",
+         os_scope, "APL Readme V10.0 SP2, 5.1.3 / 5.2.3"),
+        ("Picture object generation", "Picture object update: @TemplateAPLVer10.PDL / @PCS7TypicalsAPLVer10.PDL + TemplateControl.cfg; "
+         "block icon'lar yeniden üretilir.", os_scope, f"{SW_UPDATE}, 9.6.1"),
+        ("OS: download", "Server / standby / client'lara dağıtım; redundant çiftte sıralı download.",
+         os_scope, INTERNAL),
+        ("Save and reorganize", "Multiproject save and reorganize, ardından archive (backup) alınır.", "Tüm proje", INTERNAL),
+    ]
+    return [[str(i), t, d, k, s] for i, (t, d, k, s) in enumerate(rows, 1)]
+
+
+def dry_run_plan(an) -> list[list[str]]:
+    """Dry-run test planı: yalnız bulgudan türeyen (kaynaklı) veya genel prosedür (iç) test case'leri.
+    Satır: DRY_RUN_COLUMNS sırasıyla. Bulgusuz özellik için case üretilmez."""
+    rows: list[list[str]] = []
+
+    def add(area, case, check_ids=(), owner=OWNER_BOTH, base=(INTERNAL,)):
+        fs = _findings(an, *check_ids) if check_ids else []
+        if check_ids and not fs:
+            return
+        hit = _uniq(f.check_id for f in fs)
+        srcs = _uniq(_refs(hit) + list(base)) if fs else list(base)
+        rows.append([area, case, ", ".join(f.fid for f in fs if f.fid) or "-", owner, "; ".join(srcs)])
+
+    dl = download_impact(an)
+    if an.as_folders:
+        add("AS", "Download sonrası CPU RUN durumu ve diagnostic buffer'da hata yok (AS bazında).")
+        add("AS", "Update Block Types sonrası entire program compile hatasız; block interface farkları kontrol edilir.",
+            ["LIB_INTERFACE", "LIB_APL_V8", "LIB_MIXED_VERSIONS"], OWNER_SIEMENS)
+        if any(r.cls == DL_TCIR for r in dl):
+            add("AS", "TCiR ile library update sonrası H-system sync durumu ve CPU'ların RUN-Redundant durumu.", (),
+                OWNER_SIEMENS, tuple(_SRC_TCIR))
+        add("AS", "SFC chart'ları start / stop / step geçişleri (system block'lar elle kopyalandıktan sonra).",
+            ["LIB_SFC"], OWNER_SIEMENS)
+        add("AS", "Custom block'ların fonksiyon testi (compile + davranış).", ["BLK_CUSTOM", "BLK_KNOW_HOW"])
+        add("AS", "Update sonrası CPU properties (Local Data, clock, OB1 PIP, OB85) kontrolü.", ["HW_CPU_PROPS"],
+            OWNER_SIEMENS)
+        add("AS", "Değişen / halefi seçilen donanımın STOP-RUN geçişi ve HW diagnostic'i.",
+            ["HW_RELEASED", "HW_RELEASED_DROPPED", "HW_DISCONTINUED", "HW_UNSUPPORTED_CP", "HW_ET200SP_IM",
+             "HW_CPU_PRE_0499", "HW_CPU_EXT_DRIVER_FW", "HW_CPU_INT_PN"], OWNER_BOTH)
+    if an.os_projects:
+        add("OS", "AS ↔ OS connection'ları: tag değerleri, alarm ve archive akışı.")
+        add("OS", "Faceplate ve picture'lar V10 template ile açılır; picture object / block icon'lar çalışır.")
+        add("OS", "SFC visualization: chart listesi ve durum gösterimi.", ["SFC_VISU"])
+        add("OS", "OPC bağlantıları: 3rd party OPC server veri alışverişi.", ["OPC_3RD_PARTY", "OS_OPC"])
+        add("OS", "Arşiv segmentleri, SQL log ve (varsa) Process Historian aktarımı.", ["ARCHIVES", "CAS_PH"])
+        add("OS", "Client içerik farkları: client'lar baz alınan OS ile aynı içeriğe sahip.", ["CONS_CLIENTS", "CONS_ES_SERVER"])
+        if any(o.role == "standby" for o in an.os_projects):
+            add("OS", "OS server ↔ standby redundancy ve sıralı download sonrası senkron durumu.")
+    if any(is_h_station(s) for s in an.stations):
+        add("AS", "H-system redundancy switchover (master / reserve değişimi) sırasında alarm ve veri sürekliliği.")
+    add("F", "F program signature (collective signature) karşılaştırması; değiştiyse safety acceptance (re-validation).",
+        ["LIB_F_SYSTEM"], OWNER_BOTH)
+    add("F", "F-I/O modülleri HW'de görünüyor ve F-monitoring time / passivation davranışı.", ["HW_F_EXPORT_MISSING"], OWNER_BOTH)
+    add("Haberleşme", "AS-AS / harici haberleşme (partner, Local ID, bağlantı durumu) çalışıyor.",
+        ["COMM_STD", "COMM_AS_AS", "COMM_ID_CONFLICT", "COMM_PEER_UNREAD"])
+    add("Haberleşme", "Modbus TCP / Siemens add-on block'ları ile cihaz veri alışverişi.", ["LIB_MODBUS_TCP"])
+    add("Haberleşme", "3rd party GSD cihazları V10 ES'te kuruldu ve cihaz diagnostic'i çalışıyor.", ["HW_GSD_3RD_PARTY"])
+    return rows
+
+
+def install_mode_rows(an) -> list[list[str]]:
+    """Rol bazında PC yazılımı: yerinde update mi, temiz kurulum mu (kural `report.DIRECT_UPDATE_RULE`: V9.1 SP2 ve V10.0
+    yerinde, daha eski sıfırdan). Satır: INSTALL_COLUMNS sırasıyla (ES / OS server / OS client / PH)."""
+    from .report import DIRECT_UPDATE_RULE
+    fam = an.pcs7_family
+    v = _ver(fam)
+    src = f"{_SRC_PCS7_README}; {SW_UPDATE}, 4.3"
+    if v is None:
+        method = ("Sürüm okunamadı: V9.1 SP2 ve V10.0 yerinde güncellenir; daha eski sürümde Windows ve PCS 7 V10.0 SP2 "
+                  "sıfırdan kurulur, proje upgrade edilir. Kurulu sürümü müşteriden al.")
+    elif v < (9, 1):
+        method = "Temiz kurulum: " + DIRECT_UPDATE_RULE
+    elif v == (9, 1):
+        method = ("V9.1 SP2 ise yerinde update; V9.1 / V9.1 SP1 ise temiz kurulum (Windows ve PCS 7 V10.0 SP2 sıfırdan, "
+                  "proje upgrade). Servis paketi SIMATIC Manager'dan kontrol edilmeli.")
+    else:
+        method = "Yerinde update (V10.0 kurulumu)."
+    roles = [("ES", "Windows 10 Enterprise LTSC 2019/2021 veya Windows 11 Enterprise LTSC 2024; central ES için server OS."),
+             ("OS server", "Windows Server 2019/2022/2025; SQL Server 2019."),
+             ("OS client", "Windows 10 Enterprise LTSC 2019/2021 veya Windows 11 Enterprise LTSC 2024."),
+             ("PH (Process Historian)", "Windows Server 2019/2022/2025; SQL Server 2019.")]
+    return [[r, fam or "okunamadı", method, req, src] for r, req in roles]
+
+
 def _phase3(an) -> list:
     return [
         _from_checks(an, "Master data: eski block'ları sil", ["LIB_MASTERDATA_DELETE"]),
@@ -528,6 +690,9 @@ def _phase3(an) -> list:
         _from_checks(an, "Custom block'lar: source + compile", ["BLK_CUSTOM", "BLK_KNOW_HOW"]),
         _from_checks(an, "Symbol table ↔ block klasörü / kullanılmayan block'lar", ["BLK_SYMBOL_MISMATCH", "BLK_UNUSED"]),
         _from_checks(an, "Büyük AS: compile / test süresi", ["AS_SIZE"]),
+        _generic("HW Config / NetPro: save and compile",
+                 "AS compile'dan önce HW Config ve NetPro save and compile; connection / Local ID hataları giderilir.",
+                 sources=[INTERNAL]) if an.as_folders else None,
         _generic("Update sonrası CPU properties (bilgi)",
                  "Update sonrası CPU properties'te Local Data boyutu, Diagnostics/Clock ('In AS' = As slave, 'On MPI' = None), "
                  "OB1 process image ve OB85 ayarlarına bak.",
@@ -545,6 +710,11 @@ def _phase4(an) -> list:
                               "OS design 'WinCC 3D' olmalı (diğer design'lar PCS 7'de onaylı değil); picture object "
                               "update için @TemplateAPLVer10.PDL / @PCS7TypicalsAPLVer10.PDL + TemplateControl.cfg.",
                               sources=[f"{SW_UPDATE}, 9.6.1"]))
+    if an.os_projects:
+        steps.append(_generic("OS Project Editor ve picture object generation",
+                              "AS compile + download sonrası OS Project Editor ayarları (area -> OS ataması) kontrol edilir; "
+                              "picture object generation (block icon'lar) yeniden çalıştırılır; sonra OS compile.",
+                              sources=[INTERNAL, f"{SW_UPDATE}, 9.6.1"]))
     steps += [
         _from_checks(an, "OPC / 3rd party OPC server", ["OPC_3RD_PARTY", "OS_OPC"]),
         _from_checks(an, "OS bağlantısı: named connection", ["OS_CONN_REDUNDANCY"]),
@@ -581,6 +751,9 @@ def _phase5(an) -> list:
                               "Redundant OS çiftine iki server aynı anda download edilmez; sıralı complete download, ardından "
                               "yeni archive segment / redundancy durumu kontrolü (iç doküman: redundant OS download donma analizi).",
                               sources=[INTERNAL], owner=OWNER_BOTH))
+    steps.append(_generic("Save and reorganize + final backup",
+                          "Dry-run sonunda multiproject save and reorganize, ardından archive (backup) alınır.",
+                          sources=[INTERNAL]))
     fat = ["AS ↔ OS connection'ları", "alarm ve archive", "faceplate / picture'lar"]
     from .readiness import is_h_station          # H sayımının tek kaynağı
     if any(is_h_station(s) for s in an.stations):
@@ -643,6 +816,23 @@ def _title(an) -> str:
     return f"Upgrade yol haritası {fam} → {an.target.replace('SP', ' SP')}"
 
 
+def extra_tables(an) -> list[tuple[str, list[str], list[list[str]]]]:
+    """yol_haritasi ek tabloları: compile sırası, dry-run test planı, rol bazında update / clean install (boş olmayanlar)."""
+    out = []
+    for title, cols, fn in (("Compile sırası (dry-run)", COMPILE_COLUMNS, compile_sequence),
+                            ("Dry-run test planı", DRY_RUN_COLUMNS, dry_run_plan),
+                            ("PC yazılımı: update / temiz kurulum (rol bazında)", INSTALL_COLUMNS, install_mode_rows)):
+        try:
+            rows = fn(an)
+        except Exception as e:  # noqa: BLE001 - gerçek backup'ta çökme yok
+            if hasattr(an, "warnings"):
+                an.warnings.append(f"Yol haritası ek tablo '{title}': {e}\n{traceback.format_exc()}")
+            continue
+        if rows:
+            out.append((title, cols, rows))
+    return out
+
+
 def render_markdown(an, phases: list[Phase] | None = None) -> str:
     phases = phases if phases is not None else build_roadmap(an)
     cell = lambda s: str(s).replace("|", "\\|").replace("\n", " ")  # noqa: E731
@@ -659,6 +849,10 @@ def render_markdown(an, phases: list[Phase] | None = None) -> str:
             t = ("**BLOCKER** " if s.blocking else "") + s.title + (" (genel)" if s.generic else "")
             lines.append("| " + " | ".join(cell(x) for x in (s.id, t, s.detail, ", ".join(s.why) or "-", s.owner,
                                                                ", ".join(s.scope) or "-", "; ".join(s.sources))) + " |")
+        lines.append("")
+    for title, cols, rows in extra_tables(an):
+        lines += [f"## {title}", "", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+        lines += ["| " + " | ".join(cell(x) for x in r) + " |" for r in rows]
         lines.append("")
     return "\n".join(lines)
 
@@ -737,6 +931,11 @@ def render_html(an, phases: list[Phase] | None = None, meta=None) -> str:
         body.append(f'<section id="{e(p.id)}"><div class="topline">FAZ {e(p.id[1:])}</div><h2>{e(p.title)}</h2>'
                     f'<div class="tw"><table><colgroup>{cols}</colgroup><thead><tr>{head}</tr></thead>'
                     f"<tbody>{''.join(rows)}</tbody></table></div></section>")
+    for title, cols, rows in extra_tables(an):
+        head = "".join(f"<th>{e(h)}</th>" for h in cols)
+        trs = "".join("<tr>" + "".join(f"<td>{e(c)}</td>" for c in r) + "</tr>" for r in rows)
+        body.append(f'<div class="ek" style="background:#fff;padding:16px 24px;margin:0 0 18px"><h2>{e(title)}</h2>'
+                    f'<div class="tw"><table><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table></div></div>')
     classification = getattr(meta, "classification", "Restricted") if meta else "Restricted"
     return f"""<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8">
@@ -767,4 +966,5 @@ def write_roadmap(an, out_dir, meta=None) -> Path:
 
 __all__ = ["Phase", "Step", "PHASES", "ROADMAP_COLUMNS", "INTERNAL", "build_roadmap", "roadmap_rows", "render_markdown",
            "render_html", "write_roadmap", "DownloadRow", "DOWNLOAD_CLASSES", "DOWNLOAD_COLUMNS", "download_impact",
-           "download_impact_rows", "download_impact_summary"]
+           "download_impact_rows", "download_impact_summary", "compile_sequence", "dry_run_plan", "install_mode_rows",
+           "extra_tables", "COMPILE_COLUMNS", "DRY_RUN_COLUMNS", "INSTALL_COLUMNS"]

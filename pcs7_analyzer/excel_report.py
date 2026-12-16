@@ -28,7 +28,7 @@ from .parsers.subblk import lang_name
 from .report import (display_author, display_lib, REFERENCES, SETUP_HEADERS, generic_open_items, _clean_status, _natkey, confirm_items, coverage_rows,
                      decision, manual_items, offer_inputs, prep_list, quote_rows, required_setup_rows, tr_upper,
                      unique_stations, _mlfb_text, os_role_note, cpu_label, setup_unused, hw_status, module_model,
-                     is_accessory)
+                     is_accessory, os_script_summary)
 from .xlsx import Cell, Workbook, col_letter
 
 PETROL = "009999"
@@ -349,7 +349,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
 
     # ---------------- 6 OS_WinCC ----------------
     rows = [[Cell("A) OS projeleri", "section")], ["MP", "OS projesi", "Rol", "Rol notu", "Yer", "Client grubu", "Dosya", "Custom picture",
-                                  "Faceplate", "Script", "SFC görselleştirme", "Arşiv segment", "Klasör"]]
+                                  "Faceplate", "Script (dosya; PDL içi action)", "SFC görselleştirme", "Arşiv segment", "Klasör"]]
     headers = {1}
     group_of = {}
     for i, g in enumerate(an.client_groups, 1):
@@ -361,7 +361,7 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
         rows.append([tr_upper(an.mp_of(o.info.project)) if o.in_es else "-", o.info.name, role_label(o), os_role_note(o),
                      "ES" if o.in_es else "OS PC kopyası", group_of.get(o.info.path, ""), o.info.n_files,
                      o.pictures.get("custom", 0), o.pictures.get("faceplate", 0) + o.pictures.get("f_faceplate", 0),
-                     len(o.scripts),
+                     os_script_summary(an, o),
                      (f"{s.get('charts', 0)} chart" if s.get("filled") else "boş şablon") if s.get("present") else "-",
                      len((o.archives or {}).get("segments", [])), o.info.path])
     _no_data(rows, "backup'ta WinCC OS projesi (.mcp) bulunamadı", header_index=1)

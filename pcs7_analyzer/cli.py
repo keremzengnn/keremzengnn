@@ -288,6 +288,13 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
         (out_dir / "unknown.log").write_text(an.unknown.to_log(), encoding="utf-8")
     out("findings.json / unknown.log", extras)
 
+    def forensic():
+        import json as _json
+        from .readiness import forensic_coverage
+        (out_dir / "forensic_coverage.json").write_text(
+            _json.dumps(forensic_coverage(an), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    out("forensic_coverage.json", forensic)
+
     def ir_and_rev():
         from .report_ir import PROFILES, build_ir, dumps
         ir = build_ir(an, build_document(an, full=PROFILES.get(profile, False)), profile, src_hash,

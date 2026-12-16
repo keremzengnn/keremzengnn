@@ -83,6 +83,7 @@ class Inventory:
     plant_hier: list = field(default_factory=list)       # [(proje etiketi, AMDBase.db rel, parsers.plant_hierarchy.PlantHierarchy)] (eski kopyalar hariç)
     folder_rows: list = field(default_factory=list)      # 'Block klasörleri' satırlarıyla paralel: (proje klasörü, AS etiketi, station, S7 program, dolu mu)
     chart_rows: list = field(default_factory=list)       # analyze.chart_count_rows sonucu (AS başına chart sayımı)
+    loadprot: dict = field(default_factory=dict)         # analyze.loadprot_by_label sonucu (AS başına ES'te son yükleme, LOADPROT.LOG)
     os_details: dict = field(default_factory=dict)       # {OS proje yolu: parsers.os_detail.OsDetail} (analizden ya da burada okunur)
     po: object = None                                    # parsers.po_count.PoEstimate (Mevcut durum 'Lisans / PO'; analizle aynı okuyucu)
 
@@ -1556,7 +1557,7 @@ def _format_probe(src: Source, max_records: int = 200_000, timer: _StepTimer | N
     out += ["", "## hOmSave7 HW yapısı"] + timer.run("hw_probe", _hw)
     out += ["", "## NetPro bağlantıları (CONN)"] + timer.run("netpro_probe", probes.netpro_probe, src)
     for title, fn in (("CPU parametre memo", probes.cpu_param_probe), ("chart (DOTS / GEN)", probes.chart_probe),
-                      ("Plant Hierarchy adayları", probes.ph_probe)):
+                      ("Plant Hierarchy adayları", probes.ph_probe), ("S7 source yapısı (s7asrcom)", probes.source_probe)):
         out += ["", f"## {title}"] + timer.run(title, fn, src)
     toks = Counter()
     with timer.step(".mcp versiyon dizileri"):
@@ -2044,6 +2045,9 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
     if inv.chart_rows:      # AS başına tek satırda: 'AS01: N chart (hiyerarşide) · M sistem chart'ı · K SFC'
         from .analyze import chart_line
         rows.append(["Chart", "Chart sayımı", chart_line(inv.chart_rows)])
+    if inv.loadprot:        # yalnız LOADPROT.LOG okunduysa: AS başına ES'te son yükleme tarihi (bilgi; online AS ile karşılaştırılmadı)
+        from .analyze import loadprot_text
+        rows.append(["Yükleme", "Son yükleme (log)", loadprot_text(inv.loadprot)])
 
     # 3) Hardware: station başına tek satır (export); export'u olmayan proje -> backup taraması (çıkarım)
     for st in sorted(inv.hw_stations, key=lambda s: s["name"].lower()):
@@ -2182,6 +2186,20 @@ def _chart_counts(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
             "Birden çok AS'li projede hiyerarşiye atanmış chart AS'e bölünemez, proje toplamı: " + "; ".join(proj) + ".")
 
 
+def _loadprot(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
+    """AS başına ES'te son yükleme tarihi (`inv.loadprot`; LOADPROT.LOG yoksa / okunamazsa boş, satır yazılmaz)."""
+    from .analyze import collect_loadprot, loadprot_by_label
+    if not inv.folder_rows:
+        return
+    stale, _ = _stale_dirs(inv)
+    folders = [(pd, lab, st, prog) for pd, lab, st, prog, filled in inv.folder_rows if filled and pd not in stale]
+    errors: list = []
+    items = collect_loadprot(src, {f[0] for f in folders}, skip=stale, errors=errors)
+    for rel, why in errors:
+        inv.warnings.append(f"{rel}: LOADPROT.LOG okunamadı: {why}")
+    inv.loadprot = loadprot_by_label(folders, items)
+
+
 def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
     """'Bağlantılar' sayfası (NetPro, backup'tan): station · bağlantı adı · partner · aynı proje. Bağlantı yoksa sayfa yazılmaz."""
     from . import netpro_view
@@ -2253,6 +2271,7 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
     stage("Symbol table", _symbols, src, d, inv)
     stage("Plant Hierarchy", _plant_hierarchy, src, d, inv)
     stage("Chart sayımı", _chart_counts, src, d, inv)
+    stage("ES son yükleme (LOADPROT)", _loadprot, src, d, inv)
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
     stage("WinCC bağlantıları", _wincc_conn, src, d, inv)

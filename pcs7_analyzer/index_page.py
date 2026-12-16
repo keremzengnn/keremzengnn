@@ -259,6 +259,18 @@ def summary_lines(out_dir: Path) -> list[str]:
     return lines
 
 
+def dimension_lines(out_dir: Path) -> list[str]:
+    """Genel hüküm + 6 boyut durumu (rapor.json 'readiness', `report.verdict_state` ile aynı kaynak). summary_lines'a girmez:
+    özet satır sayısı sabit kalır. rapor.json yoksa / alan yoksa boş."""
+    rep = _load(Path(out_dir) / "rapor.json")
+    rd = rep.get("readiness") if isinstance(rep, dict) else None
+    if not isinstance(rd, dict) or not rd.get("dimensions"):
+        return []
+    out = [f"Genel hüküm: {rd.get('state') or 'belirlenemedi'}"]
+    out += [f"{x.get('dimension')}: {x.get('state')}" for x in rd["dimensions"] if isinstance(x, dict)]
+    return out
+
+
 def _unverified(x) -> bool:
     """findings.json kaydı teyit listesinde mi (ana tabloda değil): confidence low / assumption, VERİ YOK hariç."""
     return (isinstance(x, dict) and x.get("status") != "VERİ YOK"
@@ -417,6 +429,10 @@ def render(out_dir: Path, source=None, mode: str = "analysis") -> str:
     if lines:
         parts.append("<section><h2>Proje özeti</h2><ul class=\"summary\">"
                      + "".join(f"<li>{e(x)}</li>" for x in lines) + "</ul></section>")
+    dim = dimension_lines(out_dir)
+    if dim:
+        parts.append("<section><h2>Hazırlık boyutları</h2><ul class=\"summary\">"
+                     + "".join(f"<li>{e(x)}</li>" for x in dim) + "</ul></section>")
     steps = next_steps(names, confirm_count(out_dir))
     if steps:
         parts.append("<section><h2>Sonraki adımlar</h2><ol>" + "".join(f"<li>{s}</li>" for s in steps) + "</ol></section>")

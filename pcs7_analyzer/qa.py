@@ -833,6 +833,62 @@ def qa_coverage_table(q):
             yield Issue(HATA, "COVERAGE_TABLE", f"{sub}: Bulundu rapor.xlsx '{by['rapor.xlsx'][0]}' ↔ envanter.xlsx '{by['envanter.xlsx'][0]}'")
 
 
+# ---------------- yasak iddialar (docs/PROMPT_KAPSAM.md §3: R2, R4, R7, R17, R18, R24) ----------------
+# Her kalıp kullanıcı çıktısında YAZILMAMASI gereken bir iddiadır; kod yazmıyor, QA ileride yazılırsa yakalar.
+CLAIM_PATTERNS = [
+    ("R17", re.compile(r"62443[^.\n|]{0,60}\b(?:uyumlu|uyumludur|compliant|compliance|conform\w*|sertifikalı)\b"
+                       r"|\b(?:uyumlu|compliant)\b[^.\n|]{0,40}62443", re.I),
+     "IEC 62443 uyumluluğu backup'tan söylenemez"),
+    ("R24", re.compile(r"Windows[^.\n|]{0,40}\b(?:çalışıyor|çalıştığı|çalıştığından)\b[^.\n|]{0,40}\b(?:desteklen\w*|uyumlu\w*)", re.I),
+     "Windows çalışıyor diye platform desteklenir denmez"),
+    ("R7", re.compile(r"\bbackup\b[^.\n|]{0,30}\b(?:online|çalışan)\s+(?:AS|PLC)\b[^.\n|]{0,30}\b(?:ile aynı|ile birebir|ile tutarlı|ile uyumlu)\b"
+                      r"|\b(?:AS|PLC)(?:'(?:te|de)|’(?:te|de))?\s+(?:şu an\s+)?yüklü(?:dür)?\s+(?:program|block)\w*\s+backup(?:'|’)?\w*\s+ile aynı", re.I),
+     "backup online PLC durumunu göstermez"),
+    ("R4", re.compile(r"\bdiscontinued\b[^.\n|]{0,60}\b(?:uyumsuz\w*|desteklenmiyor|desteklenmez|upgrade edilemez)\b"
+                      r"|\b(?:uyumsuz\w*)\b[^.\n|]{0,40}\bdiscontinued\b", re.I),
+     "discontinued uyumsuz demek değildir"),
+]
+
+
+def qa_claims(q):
+    """Yasak iddia kalıpları (62443 uyumlu, Windows çalışıyor = desteklenir, backup = online AS, discontinued = uyumsuz)."""
+    seen = Counter()
+    for where, t in _all_lines(q):
+        for rid, pat, why in CLAIM_PATTERNS:
+            m = pat.search(t)
+            if m and seen[(rid, where.split("/")[0])] < 3:
+                seen[(rid, where.split("/")[0])] += 1
+                yield Issue(HATA, "CLAIM_" + rid, f"{why}: '{m.group()[:80]}'", where)
+
+
+_NOT_FOUND = re.compile(r"\bbulunamadı\b|\blistede (?:yok|değil)\b", re.I)
+_UNSUPPORTED = re.compile(r"\b(?:desteklenmiyor|desteklenmez|uyumsuz\w*)\b", re.I)
+
+
+def qa_contra_not_found_unsupported(q):
+    """R2: Released Modules'ta 'bulunamadı' ≠ 'desteklenmiyor': aynı cümle / hücre parçasında ikisi birden yazılmaz."""
+    for where, t in _all_lines(q):
+        for part in re.split(r"[.|;]\s*|\n", t):
+            if _NOT_FOUND.search(part) and _UNSUPPORTED.search(part) and not re.search(r"\bdeğil\b", part):
+                yield Issue(HATA, "CONTRA_NOT_FOUND_UNSUPPORTED", f"'bulunamadı' ve 'desteklenmiyor / uyumsuz' aynı yerde: '{part.strip()[:80]}'", where)
+                break
+
+
+_FW_UNKNOWN = re.compile(r"FW okunamadı", re.I)
+_FW_OK = re.compile(r"Değişim gerekmiyor|\buyumlu\b(?! değil)|değişim gerekmez", re.I)
+
+
+def qa_contra_fw_unknown(q):
+    """R18: FW okunamadı olan modül satırı 'uyumlu / Değişim gerekmiyor' demez (tablo satırı = ' | ' ile birleşik hücreler)."""
+    for where, t in _all_lines(q):
+        if not t or "bulunamadı" in t:
+            continue
+        for part in t.split("\n"):
+            if _FW_UNKNOWN.search(part) and _FW_OK.search(part) and not re.search(r"\b(?:denmez|denemez|değil|söylenemez)\b", part):
+                yield Issue(HATA, "CONTRA_FW_UNKNOWN", f"FW okunamadı ama 'uyumlu / değişim gerekmiyor': '{part.strip()[:80]}'", where)
+                break
+
+
 QA_CHECKS = [qa_unreadable,
              qa_placeholders, qa_actions, qa_glossary, qa_counts, qa_highlight, qa_direct_format, qa_excel_errors,
              qa_forbidden_words, qa_source_paths,
@@ -841,7 +897,8 @@ QA_CHECKS = [qa_unreadable,
              # çelişki kontrolleri
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
              qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
-             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total, qa_coverage_table]
+             qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total, qa_coverage_table,
+             qa_claims, qa_contra_not_found_unsupported, qa_contra_fw_unknown]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

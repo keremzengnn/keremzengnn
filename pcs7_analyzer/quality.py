@@ -27,6 +27,23 @@ def compute(an) -> dict:
             "warnings": len(getattr(an, "warnings", []) or [])}
 
 
+def reason_class_counts(an, coverage_rows=None) -> dict:
+    """DAHİLİ neden sınıfı sayımı (A–J; kullanıcı çıktısında yok): kapsam satırları (Var olmayan), unknown.log kayıtları ve
+    kontrol edilemeyen check'ler (`an.not_checked`). -> {"coverage": {sınıf: n}, "unknown": {...}, "not_checked": {...}}"""
+    from .readiness import classify_reason, coverage_json
+
+    def tally(classes) -> dict:
+        out: dict[str, int] = {}
+        for c in classes:
+            out[c] = out.get(c, 0) + 1
+        return dict(sorted(out.items()))
+    rows = coverage_rows if coverage_rows is not None else coverage_json(an)
+    unk = getattr(an, "unknown", None)
+    return {"coverage": tally(r["reason_class"] for r in rows if r.get("reason_class")),
+            "unknown": unk.class_counts() if unk is not None and hasattr(unk, "class_counts") else {},
+            "not_checked": tally(classify_reason(reason) for _cid, reason in (getattr(an, "not_checked", None) or []))}
+
+
 def station_sure(an, s) -> bool:
     """HW kesin: .cfg export, doğrulanmış hOmSave7 ağacı veya .s7h taraması. .s7h station'ı, dosya adı (ID hex) aynı
     klasördeki HOBJECT1'de bir station kaydına (OBJLEVEL 5) karşılık geliyorsa VE CPU okunduysa kesindir; HW'si okunamayan

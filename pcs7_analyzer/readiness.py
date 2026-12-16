@@ -391,6 +391,19 @@ def classify_reason(text: str) -> str:
     return "B"
 
 
+# DAHİLİ girdi türü: eksik / dış girdi gereken alt sistemin verisi hangi türde bir girdiyle gelir (backup / export / customer / online).
+INPUT_KINDS = ("backup", "export", "customer", "online")
+_KIND_BY_REASON = {"E": "online", "F": "online", "G": "export", "H": "export", "I": "customer", "J": "customer", "D": "customer"}
+
+
+def input_kind_of(r) -> str:
+    """Satırın girdi türü: Var -> backup; eksikse neden sınıfından (online PLC / çalışan OS = online, kurulu yazılım / ALM = export,
+    müşteri dokümanı / 3. parti / backup'ta saklanmayan = customer, aksi backup)."""
+    if r.status == VAR:
+        return "backup"
+    return _KIND_BY_REASON.get(r.reason, "backup")
+
+
 COVERAGE_COLUMNS = ["Alt sistem", "Beklenen konum", "Bulundu", "Okundu", "Eksik ve etkisi", "Dış girdi gerekir mi"]
 
 
@@ -406,13 +419,18 @@ class CoverageRow:
     status: str = VAR    # Var / Kısmen / Yok / VERİ YOK (sayfa rengi; sütun değil)
     reason: str = ""     # DAHİLİ neden sınıfı A–J (yalnız status != Var)
     internal_conf: str = "high"     # DAHİLİ güven (high / medium / low)
+    input_kind: str = ""            # DAHİLİ girdi türü: backup / export / customer / online (boşsa `input_kind_of`)
+    found_path: tuple = ()          # DAHİLİ: maskeli örnek yollar (FOUND_PATH)
+    method: str = ""                # DAHİLİ: okuma yöntemi (EXTRACTION_METHOD)
 
     def user_row(self) -> list[str]:
         return [self.subsystem, self.expected, self.found, self.read, self.missing, self.external]
 
     def internal(self) -> dict:
         return {"key": self.key, "subsystem": self.subsystem, "found": self.found, "read": self.read, "status": self.status,
-                "reason_class": self.reason, "reason": REASON_CLASSES.get(self.reason, ""), "confidence": self.internal_conf}
+                "reason_class": self.reason, "reason": REASON_CLASSES.get(self.reason, ""), "confidence": self.internal_conf,
+                "input_kind": self.input_kind or input_kind_of(self), "found_path": list(self.found_path),
+                "extraction_method": self.method, "missing": self.missing, "external_input": self.external}
 
 
 def cov_facts(o) -> dict:
@@ -461,6 +479,23 @@ def cov_facts(o) -> dict:
         "f_system": any("F-System" in getattr(b, "features", []) for b in getattr(o, "as_folders", None) or []),
         "as_n": len(stations) or len(getattr(o, "folder_rows", None) or []) or len(g("hw_stations", "hw_tree_stations") or []),
         "has_manual_lic": bool(getattr(o, "manual", None) and (o.manual.as_rt_po or o.manual.os_po or o.manual.archive_tags)),
+        # PK-1: forensic alt sistemleri (Bulundu = discovery işaretleri; Okundu = analiz / envanter olguları)
+        "src_files": sum(int(mk.get(k, 0)) for k in ("s7asrcom", "awl", "scl")),
+        "sfc_blocks": any("SFC" in str(x) for b in (getattr(o, "as_folders", None) or []) for x in (getattr(b, "features", None) or [])),
+        "gsd_files": int(mk.get("gsd", 0)), "gsdml_files": int(mk.get("gsdml", 0)),
+        "gsd_devices": sum(sum((getattr(s, "gsd", None) or {}).values()) for s in stations),
+        "pdm_known": any(getattr(s, "pdm_used", None) is not None for s in stations),
+        "pdm_n": sum(1 for s in stations if getattr(s, "pdm_used", None)),
+        "pc_n": len(getattr(netpro, "pc_stations", None) or []) if netpro else 0,
+        "script_files": sum(getattr(p, "vbs_modules", 0) + getattr(p, "vbs_actions", 0) + getattr(p, "c_actions", 0)
+                            for p in d.os_projects if not getattr(p, "is_library", False)) + int(mk.get("fct", 0)),
+        "scripts_read": any(getattr(v, "scripts", None) for v in (getattr(o, "os_details", None) or {}).values()),
+        "archive_files": len(getattr(d, "archives", None) or []),
+        "archive_cfg": any(getattr(v, "archive", None) for v in (getattr(o, "os_details", None) or {}).values()),
+        "time_sync_os": any((getattr(v, "time_sync", None) or {}).get("configured") for v in (getattr(o, "os_details", None) or {}).values()),
+        "batch_files": int(mk.get("batch", 0)), "rc_files": int(mk.get("routecontrol", 0)),
+        "loadprot_files": int(mk.get("loadprot", 0)), "loadprot_read": bool(getattr(o, "loadprot", None)),
+        "hw_found": bool(d.cfg_exports or d.s7h_files or mk.get("homsave7")),
     }
 
 
@@ -469,7 +504,7 @@ def _n(n: int, unit: str) -> str:
 
 
 def coverage_table(o) -> list[CoverageRow]:
-    """Backup kapsamı: 12 alt sistem x (beklenen konum, bulundu, okundu, eksik ve etkisi, dış girdi). Tek kaynak: `cov_facts`
+    """Backup kapsamı: 29 alt sistem (ilk 12 temel, sonrası `_forensic_rows`) x (beklenen konum, bulundu, okundu, eksik ve etkisi, dış girdi). Tek kaynak: `cov_facts`
     (+ `IMPACT` cümleleri, `backup_coverage` ile ortak). Analysis ve Inventory aynı satırları üretir (aynı olgulardan)."""
     f = cov_facts(o)
     rows: list[CoverageRow] = []
@@ -610,7 +645,226 @@ def coverage_table(o) -> list[CoverageRow]:
         add("diag", "Diagnostics", exp_d, "Hayır", "Hayır",
             "Server arızası analizi yapılamaz (normal proje backup'ında bulunmaz; yalnız arıza incelemesinde gerekir)",
             "Hayır (yalnız server arızasında: ERRORLOG / event log)", YOK, "D")
+    rows += _forensic_rows(f)
+    _decorate(rows, o, f)
     return rows
+
+
+def _forensic_rows(f: dict) -> list[CoverageRow]:
+    """PK-1: ek alt sistemler (0G / 0I / 0L / 0M / 0O / 0P / 0Q / 0V / 0Z / 0AA / 0AD / 0AK / 0AL / 0J / 0K / time sync / compile log).
+    Kural: Okundu 'Evet' yalnız Bulundu 'Evet' iken (rapor ↔ envanter aynı Bulundu); okunmayan ayrıntı 'Eksik ve etkisi'nde yazılır."""
+    rows: list[CoverageRow] = []
+
+    def add(key, sub, exp, found, read, missing, ext, status, reason="", conf="high"):
+        rows.append(CoverageRow(key, sub, exp, found, read, missing or "-", ext, status, reason if status != VAR else "", conf))
+
+    def yes(n, unit):
+        return f"Evet · {_n(n, unit)}" if n else "Hayır"
+
+    hw = f["hw_found"]
+    hw_txt = "Evet · HW Config verisi içinde" if hw else "Hayır"
+    # S7 source
+    exp = "s7asrcom/, *.awl, *.scl"
+    if f["src_files"]:
+        add("source", "S7 source dosyaları", exp, yes(f["src_files"], "dosya"), "Hayır",
+            "Source içeriği okunmaz, block ↔ source eşlemesi yapılmadı: custom block'un recompile edilebilirliği source'tan doğrulanamaz",
+            "Hayır", KISMEN, "B")
+    else:
+        add("source", "S7 source dosyaları", exp, "Hayır", "Hayır",
+            "Custom block source'u backup'ta yok: recompile edilebilirlik kontrol edilemez", "Evet: custom block source'ları (AWL / SCL)", YOK, "A")
+    # SFC
+    exp = "s7cfc/ (SFC chart'ları), SFC system block'ları (FB300 instance), OS'te SfcRtBase / ChartLst"
+    read = "Kısmen · SFC instance'ları block klasöründen sayıldı" if f["sfc_blocks"] else "Hayır"
+    if f["s7cfc"]:
+        add("sfc", "SFC", exp, yes(f["s7cfc"], "dosya"), read if f["sfc_blocks"] else "Hayır",
+            "SFC chart içeriği (step / transition) okunmaz: yalnız chart ve instance sayısı var", "Hayır", KISMEN, "C")
+    elif f["sfc_blocks"]:
+        add("sfc", "SFC", exp, "Hayır", read, "SFC chart dosyaları backup'ta yok: SFC yalnız block klasöründeki system block'lardan görüldü",
+            "Hayır", KISMEN, "A")
+    else:
+        add("sfc", "SFC", exp, "Hayır", "Hayır",
+            "SFC izi bulunamadı: SFC kullanılmadığı anlamına gelmez, chart dosyaları ve system block'lar backup'ta görünmüyor",
+            "Hayır", YOK, "A", "medium")
+    # PROFIBUS / PROFINET (HW Config verisi içinde; adres / baud / topoloji okunmaz)
+    for key, sub, exp, miss in (
+            ("profibus", "PROFIBUS DP", "HW Config: DP master system, slave modülleri (hOmSave7/, .cfg export)",
+             "DP slave adresi, baud hızı ve master system ataması okunmadı: PROFIBUS topolojisi HW Config'ten alınmalı"),
+            ("profinet", "PROFINET IO", "HW Config: PN IO system, PN cihazları (hOmSave7/, .cfg export)",
+             "PN device number, IO system kodu ve topoloji okunmadı: PROFINET yapısı HW Config / NetPro'dan alınmalı")):
+        if hw:
+            add(key, sub, exp, hw_txt, "Kısmen · yalnız slave / cihaz modülleri" if f["hw_read"] else "Hayır", miss,
+                "Evet: HW Config export'u (.cfg)" if not f["cfg"] else "Hayır", KISMEN, "B", "medium")
+        else:
+            add(key, sub, exp, "Hayır", "Hayır", "HW Config verisi backup'ta yok: " + miss.split(": ")[0],
+                "Evet: HW Config export'u (.cfg)", YOK, "A")
+    # GSD / GSDML
+    exp = "*.gsd / *.gse / *.gsg (HW Config'te kullanılan cihaz tanım dosyaları)"
+    dev = f["gsd_devices"]
+    if f["gsd_files"]:
+        add("gsd", "GSD dosyaları", exp, yes(f["gsd_files"], "dosya"),
+            f"Kısmen · {_n(dev, 'GSD cihaz tipi')} HW Config'ten" if dev else "Hayır",
+            "GSD dosya içeriği okunmaz: cihaz ↔ üretici uyumu hedef sürümde doğrulanamaz", "Evet: cihaz üreticisinden güncel GSD", KISMEN, "B")
+    else:
+        add("gsd", "GSD dosyaları", exp, "Hayır", f"Kısmen · {_n(dev, 'GSD cihaz tipi')} HW Config'ten" if dev else "Hayır",
+            "GSD dosyaları backup'ta yok (kurulu GSD klasöründe durur): cihaz ↔ üretici uyumu doğrulanamaz",
+            "Evet: GSD dosyaları (üretici / kurulu PC)" if dev else "Hayır", KISMEN if dev else YOK, "D")
+    exp = "GSDML-*.xml (PROFINET cihaz tanımı)"
+    if f["gsdml_files"]:
+        add("gsdml", "GSDML dosyaları", exp, yes(f["gsdml_files"], "dosya"), "Hayır",
+            "GSDML içeriği okunmaz: PROFINET cihaz tanımları doğrulanamaz", "Hayır", KISMEN, "B")
+    else:
+        add("gsdml", "GSDML dosyaları", exp, "Hayır", "Hayır",
+            "GSDML dosyaları backup'ta yok (kurulu GSD klasöründe durur): PROFINET cihaz tanımı doğrulanamaz",
+            "Evet: GSDML dosyaları (3. parti PROFINET cihaz varsa üretici)", YOK, "D")
+    # PDM
+    exp = "HW Config export'unda PDM_PARAM (.cfg)"
+    if f["cfg"]:
+        add("pdm", "PDM", exp, yes(f["cfg"], ".cfg export"),
+            f"Evet · {_n(f['pdm_n'], 'station')}'da PDM ile parametrelenmiş cihaz" if f["pdm_known"] and f["pdm_n"] else
+            ("Evet · PDM ile parametrelenmiş cihaz yok" if f["pdm_known"] else "Hayır"),
+            "Kurulu PDM sürümü ve EDD library'leri backup'ta yok: hedef sürümle uyumu başka yoldan görülür",
+            "Evet: Installed Software (PDM sürümü)", KISMEN, "G")
+    else:
+        add("pdm", "PDM", exp, "Hayır", "Hayır", "HW Config export'u (.cfg) yok: PDM kullanımı okunamaz",
+            "Evet: HW Config export'u (.cfg)", YOK, "A")
+    # Script'ler
+    exp = "<OS>/ScriptLib/*.bmo, ScriptAct/*.bac, <PC>/PAS/*.pas, *.fct"
+    if f["os_n"] and f["script_files"]:
+        add("scripts", "Script'ler (C / VBS)", exp, yes(f["script_files"], "dosya"),
+            "Kısmen · dosya sayısı ve standart / custom ayrımı" if f["scripts_read"] else "Hayır",
+            "Script içeriği okunmaz; PDL'e gömülü script ve C function ayrımı sınırlı", "Hayır", KISMEN, "C")
+    elif f["os_n"]:
+        add("scripts", "Script'ler (C / VBS)", exp, "Hayır", "Hayır",
+            "Script dosyası tespit edilmedi: bu script olmadığı anlamına gelmez (wincproj kopyası eksik olabilir)",
+            "Evet: OS PC'lerinden wincproj kopyası", YOK, "A")
+    else:
+        add("scripts", "Script'ler (C / VBS)", exp, "Hayır", "Hayır", "OS projesi yok: script analizi yapılamaz",
+            "Evet: OS (wincproj) klasörleri", YOK, "A")
+    # PC station (uygulamalar)
+    exp = "NetPro (S7Netze/) ve hOmSave7 PC station kayıtları: WinCC Appl., Process Historian"
+    pc_found = f["s7netze"] or f["homsave"]
+    if pc_found and f["netpro"]:
+        add("pc_station", "PC station'lar", exp, "Evet · NetPro / hOmSave7", f"Evet · {_n(f['pc_n'], 'PC station')}" if f["pc_n"] else
+            "Evet · PC station kaydı yok", "BATCH / Route Control / Web / Information Server uygulama kodları ayrıştırılmadı",
+            "Hayır", KISMEN, "B", "medium")
+    elif pc_found:
+        add("pc_station", "PC station'lar", exp, "Evet · NetPro / hOmSave7", "Hayır",
+            "PC station kayıtları okunamadı: ES / OS / PH PC listesi NetPro'dan alınmalı", "Evet: NetPro PC station listesi", KISMEN, "B")
+    else:
+        add("pc_station", "PC station'lar", exp, "Hayır", "Hayır", "NetPro / hOmSave7 backup'ta yok: PC station listesi çıkarılamaz",
+            "Evet: NetPro PC station listesi", YOK, "A")
+    # Runtime arşiv + ArchiveManager
+    exp = "Archive segment dosyaları (WinCC / Process Historian runtime)"
+    if f["archive_files"]:
+        add("runtime_archive", "Runtime arşiv verisi", exp, yes(f["archive_files"], "segment dosyası"), "Hayır",
+            "Arşiv içeriği okunmaz; arşivlerin yeni sürüme taşınıp taşınmayacağı kararı gerekli", "Evet: arşiv taşıma kararı (müşteri)",
+            KISMEN, "D")
+    else:
+        add("runtime_archive", "Runtime arşiv verisi", exp, "Hayır", "Hayır",
+            "Runtime arşiv proje backup'ında bulunmaz (beklenen durum): arşivlerin taşınıp taşınmayacağı müşteriden alınmalı",
+            "Evet: arşiv taşıma kararı (müşteri)", YOK, "D")
+    exp = "<OS>.mdf (Tag Logging), PDE#ARCHIVES / Configuration Studio export"
+    if f["archive_cfg"] and (f["mdf"] or f["os_n"]):
+        add("archive_cfg", "ArchiveManager / Tag Logging konfigürasyonu", exp,
+            yes(f["mdf"], ".mdf") if f["mdf"] else "Evet · OS proje dosyalarında", "Evet", "-", "Hayır", VAR)
+    elif f["mdf"] or f["os_n"]:
+        add("archive_cfg", "ArchiveManager / Tag Logging konfigürasyonu", exp,
+            yes(f["mdf"], ".mdf") if f["mdf"] else "Evet · OS proje dosyalarında", "Hayır",
+            "Arşiv konfigürasyonu okunamadı: archive tag sayısı ve archive konfigürasyonu export'tan alınmalı",
+            "Evet: Configuration Studio export'u", KISMEN, "B")
+    else:
+        add("archive_cfg", "ArchiveManager / Tag Logging konfigürasyonu", exp, "Hayır", "Hayır",
+            "OS projesi / .mdf yok: arşiv konfigürasyonu çıkarılamaz", "Evet: OS (wincproj) klasörleri", YOK, "A")
+    # BATCH / Route Control
+    for key, sub, exp, n, ext in (
+            ("batch", "BATCH", "*.sbb / *.sbx (SIMATIC BATCH proje dosyaları, çoğunlukla ayrı backup)", f["batch_files"],
+             "Evet: BATCH kullanımı (var / yok) ve ayrı BATCH backup'ı"),
+            ("route_control", "Route Control", "Route Control proje klasörü (ayrı backup)", f["rc_files"],
+             "Evet: Route Control kullanımı (var / yok) ve ayrı backup")):
+        if n:
+            add(key, sub, exp, yes(n, "dosya"), "Hayır", f"{sub} dosya içeriği okunmaz: kullanım var, upgrade yolu ürün bazında ayrıca değerlendirilmeli",
+                "Hayır", KISMEN, "B", "medium")
+        else:
+            add(key, sub, exp, "Hayır", "Hayır",
+                f"{sub} dosyası backup'ta görünmüyor: kullanılmadığı anlamına gelmez, proje çoğunlukla ayrı backup'tadır", ext, YOK, "D", "medium")
+    # Master data library
+    exp = "*.s7l (master data library projesi)"
+    if f["libs"] and f["folders_read"]:
+        add("master_data", "Master data library", exp, yes(f["libs"], "library projesi"), "Evet", "-", "Hayır", VAR)
+    elif f["libs"]:
+        add("master_data", "Master data library", exp, yes(f["libs"], "library projesi"), "Hayır",
+            "Library block klasörleri okunamadı: master data karşılaştırması yapılamadı", "Hayır", KISMEN, "B")
+    else:
+        add("master_data", "Master data library", exp, "Hayır", "Hayır",
+            "Master data library backup'ta yok: OB_DIAG / OR_M_16 / OR_M_32 kontrolü yalnız AS block klasörlerinde yapıldı",
+            "Evet: master data library (.s7l)", YOK, "A")
+    # CPU parametreleri
+    exp = "HW Config CPU properties (hOmSave7/, .cfg export)"
+    miss = "Local data boyutu, saat modu, OB1 PIP ve OB85 ayarları okunmadı: CPU properties HW Config'ten alınmalı"
+    if hw:
+        add("cpu_param", "CPU parametreleri", exp, hw_txt, "Hayır", miss, "Evet: HW Config CPU properties (offline proje veya export)",
+            KISMEN, "B")
+    else:
+        add("cpu_param", "CPU parametreleri", exp, "Hayır", "Hayır", miss, "Evet: HW Config CPU properties (offline proje veya export)", YOK, "A")
+    # Time synchronization
+    exp = "NetPro time-of-day modu (S7Netze/), WinCC TimeSync (OS .mdf)"
+    if f["time_sync_os"]:
+        add("time_sync", "Time synchronization", exp, "Evet · OS TimeSync tabloları", "Kısmen · yalnız OS tarafı",
+            "NetPro time-of-day modu ve time master AS / PC tarafında okunmadı", "Evet: NetPro time-of-day ayarı", KISMEN, "C")
+    else:
+        add("time_sync", "Time synchronization", exp, yes(f["s7netze"], "NetPro dosyası") if f["s7netze"] else "Hayır", "Hayır",
+            "Time synchronization ayarı okunmadı: saat kaynağı ve time-of-day modu NetPro / WinCC'den alınmalı",
+            "Evet: NetPro time-of-day ayarı", KISMEN if f["s7netze"] else YOK, "B" if f["s7netze"] else "D")
+    # ES compile / load log
+    exp = "LOADPROT.LOG (ES yükleme protokolü); online CPU"
+    if f["loadprot_files"] and f["loadprot_read"]:
+        add("compile_log", "ES compile / download log'u", exp, yes(f["loadprot_files"], "dosya"), "Evet",
+            "Backup online CPU'yu göstermez: AS'teki program ile ES karşılaştırması sahada yapılır", "Evet: online AS (son download)", KISMEN, "E")
+    elif f["loadprot_files"]:
+        add("compile_log", "ES compile / download log'u", exp, yes(f["loadprot_files"], "dosya"), "Hayır",
+            "Yükleme protokolü okunmadı: son compile / download zamanı çıkarılamadı", "Evet: online AS (son download)", KISMEN, "B")
+    else:
+        add("compile_log", "ES compile / download log'u", exp, "Hayır", "Hayır",
+            "Son compile / download zaman damgaları backup'ta yok: ES ile AS'deki program aynı mı görülemez",
+            "Evet: online AS ve ES compile log'u", YOK, "E")
+    return rows
+
+
+# alt sistem anahtarı -> (okuma yöntemi, discovery işareti / örnek yol kaynağı)
+_METHODS = {
+    "project": "discovery: *.s7f / *.s7p", "hw": "hwtree (hOmSave7) / .cfg export / .s7h taraması", "netpro": "netpro (S7Netze)",
+    "blocks": "subblk (SUBBLK.DBF + DBT)", "symbol": "symbols (SYMLIST.DBF / .asc)", "chart": "ES_MAP / LOADREFS sayımı",
+    "plant": "plant_hierarchy (AMDBase.db)", "os": "discovery + os_detail", "mdf": "wincc_mdf / Configuration Studio export",
+    "ph": "netpro PC station uygulamaları", "license": "installed_sw / alm_keys / manuel giriş", "diag": "parsers/diag",
+    "source": "discovery işareti (içerik okunmaz)", "sfc": "block features + s7cfc işareti", "profibus": "hwtree (modül düzeyi)",
+    "profinet": "hwtree (modül düzeyi)", "gsd": "discovery işareti + HW Config GSD cihazları", "gsdml": "discovery işareti (içerik okunmaz)",
+    "pdm": ".cfg PDM_PARAM", "scripts": "os_detail scripts", "pc_station": "netpro / hOmSave7 ccs7pcxx",
+    "runtime_archive": "discovery arşiv uzantıları", "archive_cfg": "os_detail archive / wincc_mdf", "batch": "discovery işareti (içerik okunmaz)",
+    "route_control": "discovery işareti (içerik okunmaz)", "master_data": "discovery .s7l + block klasörü okuma",
+    "cpu_param": "okunmadı (CPU properties eşlenmedi)", "time_sync": "os_detail time_sync", "compile_log": "loadrefs (LOADPROT.LOG)",
+}
+_EXAMPLE_MARKERS = {"source": ("s7asrcom", "awl", "scl"), "sfc": ("s7cfc",), "gsd": ("gsd",), "gsdml": ("gsdml",), "scripts": ("fct",),
+                    "runtime_archive": (), "batch": ("batch",), "route_control": ("routecontrol",), "chart": ("s7cfc",),
+                    "mdf": ("mdf",), "os": ("pdl",), "netpro": ("s7netze",), "hw": ("homsave7",), "compile_log": ("loadprot",),
+                    "time_sync": ("s7netze",), "pc_station": ("s7netze", "homsave7"), "symbol": ("ydbs",)}
+
+
+def _decorate(rows: list[CoverageRow], o, f: dict) -> None:
+    """Dahili alanlar: okuma yöntemi, maskeli örnek yollar (discovery.marker_examples) ve girdi türü (.cfg / export = export)."""
+    ex = getattr(o.discovery, "marker_examples", None) or {}
+    for r in rows:
+        r.method = r.method or _METHODS.get(r.key, "")
+        paths: list[str] = []
+        for m in _EXAMPLE_MARKERS.get(r.key, ()):
+            paths += [p for p in ex.get(m, ()) if p not in paths]
+        r.found_path = tuple(paths[:3])
+        if not r.input_kind:
+            r.input_kind = input_kind_of(r)
+    for r in rows:      # export ile okunan alt sistemler
+        if r.key == "hw" and f["cfg"] and r.status == VAR:
+            r.input_kind = "export"
+        if r.key == "mdf" and f["wincc_exports"] and not f["mdf"]:
+            r.input_kind = "export"
 
 
 def coverage_user_rows(o) -> list[list[str]]:
@@ -621,6 +875,28 @@ def coverage_user_rows(o) -> list[list[str]]:
 def coverage_json(o) -> list[dict]:
     """Dahili makine çıktısı: satır + neden sınıfı (A–J) + güven (high / medium / low)."""
     return [r.internal() for r in coverage_table(o)]
+
+
+FORENSIC_SCHEMA = 1
+MIN_FORENSIC_SUBSYSTEMS = 24
+
+
+def forensic_coverage(o) -> dict:
+    """`forensic_coverage.json` (DAHİLİ, makine okunur; kullanıcı raporuna / rapor.json'a girmez): alt sistem satırları
+    (Bulundu / Okundu / Eksik / Dış girdi + neden sınıfı + girdi türü + maskeli örnek yol + okuma yöntemi), girdi türleri ve
+    neden sınıfı sayımı (kapsam satırları + unknown.log + NotChecked). Müşteri adı / mutlak yol içermez."""
+    rows = coverage_json(o)
+    try:
+        from .quality import reason_class_counts
+        rc = reason_class_counts(o, rows)
+    except Exception:  # noqa: BLE001 - sayım kapsam JSON'unu engellemez
+        rc = {}
+    kinds: dict[str, int] = {}
+    for r in rows:
+        kinds[r["input_kind"]] = kinds.get(r["input_kind"], 0) + 1
+    return {"schema_version": FORENSIC_SCHEMA, "subsystem_count": len(rows),
+            "backup_input_kinds": o.discovery.input_kinds(), "row_input_kinds": kinds,
+            "reason_classes": dict(REASON_CLASSES), "reason_counts": rc, "rows": rows}
 
 
 def folder_read_gaps(an) -> tuple[int, int]:
@@ -792,7 +1068,8 @@ def findings_json(an) -> list[dict]:
     return out
 
 
-__all__ = ["backup_coverage", "coverage_table", "coverage_user_rows", "coverage_json", "cov_facts", "classify_reason",
+__all__ = ["backup_coverage", "coverage_table", "coverage_user_rows", "coverage_json", "forensic_coverage", "input_kind_of",
+           "INPUT_KINDS", "cov_facts", "classify_reason",
            "CoverageRow", "COVERAGE_COLUMNS", "REASON_CLASSES", "REASON_PLAIN", "IMPACT", "quote_inputs", "findings_rows", "findings_json", "finding_status", "conf_label",
            "status_counts", "FINDING_STATUSES", "ST_BLOCKER", "ST_RISK", "ST_INFO",
            "verified_findings", "unverified_findings", "VAR", "KISMEN", "YOK", "VERI_YOK",
