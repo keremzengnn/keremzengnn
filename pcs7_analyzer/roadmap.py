@@ -21,10 +21,10 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .analyze import staged_path_from
-from .checks import BASIS_README, SW_UPDATE, action_for, get_check
+from .analyze import author_version, staged_path_from
+from .checks import BASIS_README, SW_UPDATE, _folder_stations, _fw_tuple, _is_410h, action_for, get_check
 from .model import Confidence
-from .readiness import CIKARIM, KANIT, VERI_YOK, YOK, backup_coverage, quote_inputs
+from .readiness import CIKARIM, KANIT, VERI_YOK, YOK, backup_coverage, is_h_station, quote_inputs
 
 INTERNAL = "genel prosedür (iç)"
 OWNER_SIEMENS, OWNER_CUSTOMER, OWNER_BOTH = "Siemens", "Müşteri", "Siemens + Müşteri"
@@ -308,9 +308,206 @@ def _apl_procedure_step(an) -> Step | None:
                 confidence=KANIT, generic=True)
 
 
+# ---------------------------------------------------------------------------
+# Download etkisi (AS başına)
+# ---------------------------------------------------------------------------
+# Sınıf yalnız kaynaklı bir kuraldan atanır; kaynağı olmayan kombinasyon MANUAL (ekip belirler). Kurallar:
+#   SFC system block'ları (FB245/246/300, FC240…250)        -> COMPLETE   [1] 9.5 (elle kopyalanır, complete compile zorunlu)
+#   APL / Basis ≤V9.x -> V10.0 (V9.1 SP2 >= Upd4 -> V10.0)   -> COMPLETE   APL Readme 5.1.3 / Basis Readme 6.1.3
+#   APL / Basis zaten V10.x (SP1, SP1 Upd1, SP2 ara adımı)  -> CHANGES-ONLY APL Readme 5.2.3 / 5.3.2 / 5.4.3, Basis 6.2.3
+#   CPU 410-5H FW >= V8.1 + H-system, library ≤V9.x         -> TCiR       Basis Readme 5.2, APL Readme 4.4, [1] 4.3
+#   APL / Basis / SFC block'u yok                           -> NO         (kaynak: genel prosedür (iç): update bu AS'in programını değiştirmez)
+# Kaynaksız kombinasyonlar (MANUAL): SFC + TCiR birlikte; 410-5H H-system dışında; CPU / FW okunamadı; F-System'li AS'te
+# TCiR / CHANGES-ONLY / NO; Logic Matrix / V7.1 / Modbus / eski library'li AS'te library bulgusuz 'NO'; sürümü okunamayan library.
+# STOP: şu an hiçbir kural bu sınıfı atamaz (kaynaklı kural yok; 'AS STOP' ifadesi kullanıcı kararıyla çıktıdan kaldırıldı).
+DL_NO, DL_CHANGES, DL_COMPLETE, DL_STOP, DL_TCIR, DL_MANUAL = "NO", "CHANGES-ONLY", "COMPLETE", "STOP", "TCiR", "MANUAL"
+DOWNLOAD_CLASSES = {
+    DL_NO: "update bu AS'in programını değiştirmez",
+    DL_CHANGES: "changes compile + changes download",
+    DL_COMPLETE: "complete compile + complete download",
+    DL_STOP: "CPU STOP gerektiren download (şu an hiçbir kural atamaz)",
+    DL_TCIR: "CPU 410-5H'de TCiR ile library update",
+    DL_MANUAL: "kaynaklı kural yok, ekip belirler",
+}
+DOWNLOAD_COLUMNS = ["AS", "CPU", "Download etkisi", "Gerekçe", "Dayanak (check)", "Kaynak"]
+
+_SRC_APL_UPD = "APL Readme V10.0 SP2, 5.1.3"
+_SRC_BASIS_UPD = "Basis Library Readme V10.0 SP2, 6.1.3"
+_SRC_APL_V10 = "APL Readme V10.0 SP2, 5.2.3 / 5.3.2 / 5.4.3"
+_SRC_BASIS_V10 = "Basis Library Readme V10.0 SP2, 6.2.3"
+_SRC_TCIR = [f"{BASIS_README}, 5.2", "APL Readme V10.0 SP2, 4.4", f"{SW_UPDATE}, 4.3"]
+_SRC_SFC = f"{SW_UPDATE}, 9.5"
+# Library kapsamında olup download şekli kaynakta yazmayan özellikler (APL / Basis / SFC dışında): 'NO' dendirmez
+_OTHER_LIB_CHECKS = ("LIB_LOGIC_MATRIX", "LIB_PCS7_V71", "LIB_MODBUS_TCP", "LIB_STD_LIB", "LIB_LEGACY_AUTHOR")
+
+
+@dataclass
+class DownloadRow:
+    as_label: str
+    cpu: str                 # okunan CPU'lar + H durumu
+    cls: str                 # DL_*
+    reason: str
+    checks: list = field(default_factory=list)       # karar kuralının dayandığı check id'leri
+    fired: list = field(default_factory=list)        # bunlardan bu AS'te bulgu üretenler
+    sources: list = field(default_factory=list)      # manual bölümü / INTERNAL
+    why: list = field(default_factory=list)          # Finding ID'leri
+
+    def checks_text(self) -> str:
+        return ", ".join(c if c in self.fired else f"{c} (bulgu yok)" for c in self.checks) or "-"
+
+
+def _cpu_state(sts) -> tuple[str, bool | None, str]:
+    """(CPU metni, H mi, durum): durum ok | fw_low | fw_unknown | not_h | no410 | cpu_unknown (TCiR uygunluğu; eşik V8.1)."""
+    cpus = [(o, fw, n) for s in sts for o, fw, n in s.cpus]
+    h = any(is_h_station(s) for s in sts) if sts else None
+    if not cpus:
+        return "CPU okunamadı", h, "cpu_unknown"
+    text = "; ".join(_uniq(f"{n or o} {fw}".strip() for o, fw, n in cpus)) + (" · H" if h else " · H değil")
+    c410 = [(o, fw, n) for o, fw, n in cpus if _is_410h(o)]
+    if not c410:
+        return text, h, "no410"
+    tuples = [_fw_tuple(fw) for _, fw, _ in c410]
+    if any(t is None for t in tuples):
+        return text, h, "fw_unknown"
+    if any(t < (8, 1, 0) for t in tuples):
+        return text, h, "fw_low"
+    return text, h, ("ok" if h else "not_h")
+
+
+def download_impact(an) -> list[DownloadRow]:
+    """AS başına download etkisi (sınıflar `DOWNLOAD_CLASSES`). Girdiler: H / H değil (`readiness.is_h_station`), CPU 410-5H FW
+    (HW_CPU410_FW_TCIR eşiği), LIB_INTERFACE / LIB_SFC / LIB_F_SYSTEM bulguları ve library sürümü. Kural kaynakları modül
+    başındaki yorumda; kaynaksız kombinasyon = MANUAL. Block klasörü boş / okunmamış AS satır üretmez."""
+    fired_by: dict[str, dict[str, list]] = {}
+    for f in an.findings:
+        if f.verified and f.scope:
+            fired_by.setdefault(f.check_id, {}).setdefault(f.scope, []).append(f.fid)
+    rows: list[DownloadRow] = []
+    for b in sorted(an.as_folders, key=lambda x: (x.as_label or "")):
+        if not b.counts or getattr(b, "as_kind", "proses") == "boş":
+            continue
+        lab = b.as_label
+        fired = lambda cid: bool(fired_by.get(cid, {}).get(lab))          # noqa: E731
+        sts = _folder_stations(an, b)
+        cpu_text, h, st = _cpu_state(sts)
+        sfc, iface, fsys = fired("LIB_SFC"), fired("LIB_INTERFACE"), fired("LIB_F_SYSTEM")
+        other = [c for c in _OTHER_LIB_CHECKS if fired(c)]
+        vers: dict[str, set] = {}
+        for lib in ("APL", "Basis Library"):
+            for a in b.libraries.get(lib, {}):
+                vers.setdefault(lib, set()).add(author_version(a))
+        flat = {v for vs in vers.values() for v in vs}
+        has_lib = bool(vers)
+        unk_ver = has_lib and "" in flat
+        all_v10 = has_lib and not unk_ver and all(v.startswith("V10") for v in flat)
+        old = has_lib and any(v and not v.startswith("V10") for v in flat)
+        upd_src = ([_SRC_APL_UPD] if "APL" in vers else []) + ([_SRC_BASIS_UPD] if "Basis Library" in vers else [])
+        v10_src = ([_SRC_APL_V10] if "APL" in vers else []) + ([_SRC_BASIS_V10] if "Basis Library" in vers else [])
+        checks = ["LIB_SFC", "LIB_INTERFACE"]
+        for cid in ("LIB_MIXED_VERSIONS", "LIB_APL_V8"):
+            if fired(cid) and has_lib:
+                checks.append(cid)
+        srcs: list[str] = []
+        n300 = b.fb_instances.get(300, 0)
+
+        def tcir_text() -> str:
+            return {"ok": "CPU 410-5H (FW >= V8.1) H-system'de",
+                    "fw_low": "CPU 410-5H FW < V8.1 (TCiR yok)",
+                    "fw_unknown": "CPU 410-5H FW okunamadı",
+                    "not_h": "CPU 410-5H H-system değil (tek CPU)",
+                    "no410": "CPU 410-5H değil (TCiR yok)",
+                    "cpu_unknown": "CPU okunamadı"}[st]
+
+        if sfc:
+            checks = ["LIB_SFC"] + [c for c in checks if c != "LIB_SFC"]
+            if st == "ok" and (old or iface):
+                cls = DL_MANUAL
+                reason = ("SFC system block'ları (complete compile zorunlu, [1] 9.5) ve CPU 410-5H TCiR birlikte: "
+                          "bu kombinasyon için kaynaklı kural yok.")
+                srcs = [INTERNAL]
+                checks.append("HW_CPU410_FW_TCIR")
+            else:
+                cls = DL_COMPLETE
+                reason = ("SFC system block'ları elle kopyalanır, complete compile zorunlu [1, 9.5]"
+                          + (f"; {n300} SFC instance (FB300)" if n300 else "") + ".")
+                srcs = [_SRC_SFC]
+        elif all_v10:
+            cls = DL_CHANGES
+            reason = "APL / Basis block'ları zaten V10.x: V10.x ara adımlarında changes compile + changes download (OS'ta complete compilation)."
+            srcs = v10_src
+        elif old or (iface and not unk_ver):
+            checks.append("HW_CPU410_FW_TCIR")
+            if st == "ok":
+                cls, srcs = DL_TCIR, list(_SRC_TCIR) + upd_src
+                reason = "Library ≤V9.x -> V10.0 update: " + tcir_text() + ", TCiR ile update mümkün."
+            elif st in ("fw_low", "no410"):
+                cls, srcs = DL_COMPLETE, upd_src or [_SRC_APL_UPD]
+                reason = f"Library ≤V9.x -> V10.0 update: {tcir_text()}; complete compile + complete download."
+            else:
+                cls, srcs = DL_MANUAL, [INTERNAL]
+                reason = f"Library ≤V9.x -> V10.0 update: {tcir_text()}; TCiR uygunluğu için kaynaklı kural yok (CPU / FW / H-system bilgisi gerekli)."
+        elif unk_ver:
+            cls, srcs = DL_MANUAL, [INTERNAL]
+            reason = "APL / Basis block'larının sürümü author kodundan okunamadı; download şekli için kaynaklı kural yok."
+        elif other or fsys:
+            cls, srcs = DL_MANUAL, [INTERNAL]
+            reason = ("Logic Matrix / PCS 7 Library V7.1 / Modbus / eski library veya F-System kapsamında block var; "
+                      "bu özellikler için download şeklini veren kaynaklı kural yok.")
+        else:
+            cls, srcs = DL_NO, [INTERNAL]
+            reason = "APL / Basis / SFC block'u yok: Update Block Types bu AS'in programını değiştirmez."
+        if fsys:
+            checks.append("LIB_F_SYSTEM")
+            if cls in (DL_TCIR, DL_CHANGES, DL_NO):
+                reason = (f"F-System'li AS: {cls} için kaynaklı kural yok (F program download'u); "
+                          f"library kuralına göre {cls} olurdu.")
+                cls, srcs = DL_MANUAL, [INTERNAL]
+        if other and cls != DL_MANUAL:
+            checks += [c for c in other if c not in checks]
+        checks = _uniq(checks)
+        fired_ids = [c for c in checks if fired(c)]
+        why = sorted({fid for c in fired_ids for fid in fired_by.get(c, {}).get(lab, []) if fid}, key=_fid_key)
+        rows.append(DownloadRow(lab, cpu_text, cls, reason, checks, fired_ids, _uniq(_ref_pages(srcs)), why))
+    return rows
+
+
+def _ref_pages(srcs) -> list[str]:
+    """Kaynak etiketlerine doküman sayfası (docrefs; sayfa bilinmiyorsa değişmez)."""
+    from .checks import _ref
+    return [s if s == INTERNAL else _ref(s) for s in srcs]
+
+
+def download_impact_rows(an, rows: list[DownloadRow] | None = None) -> list[list[str]]:
+    """DOWNLOAD_COLUMNS sırasıyla satırlar (başlık hariç); rapor Ek A, Excel ve yol haritası aynı kaynağı kullanır."""
+    rows = rows if rows is not None else download_impact(an)
+    return [[r.as_label, r.cpu, r.cls, r.reason, r.checks_text(), "; ".join(r.sources) or "-"] for r in rows]
+
+
+def download_impact_summary(rows: list[DownloadRow]) -> str:
+    """'COMPLETE: AS01, AS02; TCiR: AS03; MANUAL: AS04' (sınıf sırası sabit)."""
+    order = [DL_NO, DL_CHANGES, DL_COMPLETE, DL_STOP, DL_TCIR, DL_MANUAL]
+    return "; ".join(f"{c}: {', '.join(r.as_label for r in rows if r.cls == c)}" for c in order if any(r.cls == c for r in rows))
+
+
+def _download_step(an) -> Step | None:
+    rows = download_impact(an)
+    if not rows:
+        return None
+    manual = [r for r in rows if r.cls == DL_MANUAL]
+    detail = ("AS başına download etkisi: " + download_impact_summary(rows) + ". "
+              + "; ".join(f"{c}: {DOWNLOAD_CLASSES[c]}" for c in dict.fromkeys(r.cls for r in rows)) + "."
+              + (" MANUAL: kaynaklı kural yok, ekip belirler (rapor Ek A 'Download etkisi')." if manual else ""))
+    why = sorted({f for r in rows for f in r.why}, key=_fid_key)
+    return Step("", "Download etkisi (AS bazında)", detail, why=why,
+                checks=_uniq(c for r in rows for c in r.fired), owner=OWNER_SIEMENS,
+                scope=[r.as_label for r in rows], sources=_uniq(s for r in rows for s in r.sources),
+                confidence=CIKARIM if manual or any(INTERNAL in r.sources for r in rows) else KANIT, generic=not why)
+
+
 def _phase3(an) -> list:
     return [
         _from_checks(an, "Master data: eski block'ları sil", ["LIB_MASTERDATA_DELETE"]),
+        _from_checks(an, "Master data ↔ AS block klasörü farkları", ["LIB_MASTERDATA_DIFF"]),
         _from_checks(an, "IM_DRV block'larını system chart'tan taşı", ["IM_DRV"]),
         _from_checks(an, "SFC için ayrılmış block numaraları (rename)", ["LIB_RESERVED_NUMBERS"]),
         _from_checks(an, "Eski library block'ları / PA_CPU / OS-AS APL şartı",
@@ -367,6 +564,7 @@ def _phase5(an) -> list:
                               + (" (CPU 410-5H'de TCiR)" if has_410 else "")      # TCiR adımıyla çelişmesin
                               + ". Download'da CPU local data yeterliliği kontrol edilmeli.",
                               sources=[INTERNAL], why_an=an, check_ids=["LIB_INTERFACE", "LIB_SFC", "BLK_FC_SIZE"]))
+        steps.append(_download_step(an))
     steps.append(_from_checks(an, "Custom block fonksiyon testleri", ["BLK_CUSTOM"],
                               detail="Custom block'lar için dry-run'da compile ve fonksiyon testi (AS bazında)."))
     steps.append(_from_checks(an, "F-System: safety acceptance", ["LIB_F_SYSTEM"],
@@ -568,4 +766,5 @@ def write_roadmap(an, out_dir, meta=None) -> Path:
 
 
 __all__ = ["Phase", "Step", "PHASES", "ROADMAP_COLUMNS", "INTERNAL", "build_roadmap", "roadmap_rows", "render_markdown",
-           "render_html", "write_roadmap"]
+           "render_html", "write_roadmap", "DownloadRow", "DOWNLOAD_CLASSES", "DOWNLOAD_COLUMNS", "download_impact",
+           "download_impact_rows", "download_impact_summary"]

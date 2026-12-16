@@ -15,3 +15,4 @@ Ajan kuralları: dosya sahipliği ayrı; yalnız Edit / Write; ortak ağaçta gi
 | 8 | Yeni exe / derin paket CI kontrolü (kullanıcı) | kullanıcıda |
 
 Kaynak: `siemens_prompt_ozet.md` (scratchpad), kullanıcının verdiği iç AI promptu.
+| 9 | Download etkisi (AS başına), `LIB_MASTERDATA_DIFF`, 6 boyutlu hazırlık özeti | YAPILDI; SFC + 410-5H H-system ve F-System kombinasyonları kaynaksız = MANUAL (karar bekliyor) |

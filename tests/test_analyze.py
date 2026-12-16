@@ -109,7 +109,8 @@ def test_expected_checks(an):
             "CONS_CLIENTS"} <= _ids(an)
     assert not {"OS_CUSTOM_TYPICALS", "AS_STOP_NO_TCIR"} & _ids(an)
     assert not any("PCS7TypicalsDemoAPL" in f.detail or "iç prosedürde" in f.detail for f in an.findings)
-    assert not an.not_checked
+    # demo'da master data library (.s7l) yok: LIB_MASTERDATA_DIFF 'kontrol edilmedi' (iç sınıf A) tek beklenen madde
+    assert [c for c, _ in an.not_checked] in ([], ["LIB_MASTERDATA_DIFF"])
 
 
 def test_report_structure(an):

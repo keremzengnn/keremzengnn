@@ -2055,6 +2055,86 @@ def author_version_confirmed(author: str) -> str:
     return author_version(author) if m else ""
 
 
+# ---------------------------------------------------------------------------
+# Master data library (.s7l) <-> AS block klasörü karşılaştırması (LIB_MASTERDATA_DIFF)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class MasterDataDiff:
+    """Bir AS block klasörünün master data library (.s7l projeleri) ile block tipi / sürüm farkı. Yalnız backup'taki
+    SUBBLK header'ları (isim + author) kullanılır; sürüm = author kodunun sürümü (`author_version`)."""
+    as_label: str
+    master: str                                     # karşılaştırılan library proje / klasör adları
+    compared: int = 0                               # iki tarafta da bulunan FB tipi sayısı
+    version_diff: list = field(default_factory=list)   # [(FB adı, master author'ları, AS author'u)]
+    as_only: list = field(default_factory=list)        # [(FB adı, AS author'u)]: APL / Basis block'u, master data'da yok
+    source: str = ""                                # AS block klasörü (SUBBLK.DBF yolu)
+
+    @property
+    def differs(self) -> bool:
+        return bool(self.version_diff or self.as_only)
+
+
+def _classify_author(author: str) -> str:
+    from .parsers.subblk import classify_author
+    return classify_author(author)
+
+
+def master_data_folders(an: Analysis) -> list:
+    """Master data olarak kullanılan library (.s7l) projelerinin okunmuş block klasörleri."""
+    return [b for b in an.block_folders if b.info.is_library and b.counts]
+
+
+def author_label(author: str) -> str:
+    """'AdvLib91' -> 'AdvLib91 (V9.1)'; sürüm taşımayan author aynen."""
+    v = author_version(author or "")
+    return f"{author} ({v})" if v else (author or "-")
+
+
+def _fb_name_authors(b) -> dict:
+    """{FB adı (BÜYÜK HARF): (ad, {author})}: yalnız header'ı ve author'u olan FB'ler."""
+    out: dict = {}
+    for _nr, (name, _lib, author) in (getattr(b, "fb_library", None) or {}).items():
+        a = (author or "").strip()
+        if name and a:
+            out.setdefault(name.upper(), (name, set()))[1].add(a)
+    return out
+
+
+def masterdata_diff(an: Analysis) -> list[MasterDataDiff]:
+    """Her AS block klasörü için master data farkı. Master data (.s7l) okunamadıysa veya AS klasörü yoksa boş liste.
+    Sürüm farkı: aynı FB adı, farklı author (library sürümü). AS'te olup master data'da olmayan: yalnız APL / Basis Library
+    block'ları (custom / header'sız block'lar master data'da beklenmez; ES_MAP üretilmiş block'lar da değil)."""
+    masters = master_data_folders(an)
+    if not masters:
+        return []
+    m_fb: dict = {}
+    m_names: set = set()
+    for mb in masters:
+        for key, (name, auths) in _fb_name_authors(mb).items():
+            m_fb.setdefault(key, (name, set()))[1].update(auths)
+        m_names |= {n.upper() for n in mb.block_names}
+    label = ", ".join(sorted({mb.info.owner_name for mb in masters}))
+    out = []
+    for b in an.as_folders:
+        if not b.counts:
+            continue
+        d = MasterDataDiff(b.as_label, label, source=b.info.dbf)
+        for key, (name, auths) in sorted(_fb_name_authors(b).items()):
+            mine = {a.upper() for a in auths}
+            if key in m_fb:
+                d.compared += 1
+                theirs = {a.upper() for a in m_fb[key][1]}
+                if not mine <= theirs:
+                    d.version_diff.append((name, sorted(m_fb[key][1]), sorted(a for a in auths if a.upper() not in theirs)[0]))
+            elif key not in m_names:
+                a = sorted(auths)[0]
+                if _classify_author(a) in ("APL", "Basis Library"):
+                    d.as_only.append((name, a))
+        out.append(d)
+    return out
+
+
 def _versions(an: Analysis) -> None:
     """Versiyon kaynakları: WinCC build (en güvenilir), APL author çoğunluğu, STEP 7 USED_S7_VERSIONS."""
     cands: list[tuple[str, str, bool]] = []      # (aile, kaynak türü, doğrulanmış)

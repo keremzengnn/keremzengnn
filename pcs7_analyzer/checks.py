@@ -568,6 +568,32 @@ def lib_masterdata(c, an):
                        "(backup'ta library projesi yok).")]
 
 
+def lib_masterdata_diff(c, an):
+    """Master data library (.s7l) ile her AS block klasörünün FB tipi / author sürümü farkı (analyze.masterdata_diff).
+    Master data (library projesi) backup'ta yoksa kontrol yapılamaz (NotChecked)."""
+    from .analyze import author_label, master_data_folders, masterdata_diff
+    masters = master_data_folders(an)
+    if not masters:
+        raise NotChecked("master data library projesi (.s7l) backup'ta yok: block tip / sürüm karşılaştırması yapılamadı")
+    msrc = sorted({b.info.dbf for b in masters})
+    out = []
+    for d in masterdata_diff(an):
+        if not d.differs:
+            continue
+        parts = []
+        if d.version_diff:
+            parts.append(f"{len(d.version_diff)} FB tipinde sürüm farkı (" + _short(
+                [f"{n}: master data {' / '.join(author_label(a) for a in ms)}, AS {author_label(a)}"
+                 for n, ms, a in d.version_diff], 5) + ")")
+        if d.as_only:
+            parts.append(f"{len(d.as_only)} APL / Basis block tipi master data'da yok (" + _short(
+                [f"{n} ({author_label(a)})" for n, a in d.as_only], 6) + ")")
+        out.append(_f(c, f"{d.as_label}: master data library ({d.master}) ile AS block klasörü farklı: " + "; ".join(parts)
+                         + f". Karşılaştırılan ortak FB tipi: {d.compared}.",
+                      [d.source] + msrc, severity=L, scope=d.as_label))
+    return out
+
+
 def blk_custom(c, an):
     from .parsers.subblk import CAT_CUSTOM, CAT_FSYS, CAT_PROTECTED_NON_SIEMENS
     out = []
@@ -1968,6 +1994,9 @@ CHECKS: list[Check] = [
           f"{SW_UPDATE}, 4.2 / 9.5.3", os_language),
     Check("WINCC_SCRIPT_RISK", "WinCC script'leri", "Script'lerde 3rd party ProgID / dış DLL / SQL / Shell kullanımı", M, "-",
           wincc_script_risk),
+    # Sona eklendi: mevcut bulguların Finding ID sırası değişmez (teklif Dayanak / Riskler aynı fid'leri kullanır)
+    Check("LIB_MASTERDATA_DIFF", "Master data ↔ AS block klasörü", "Master data library ile AS block klasörü arasında FB tipi / sürüm farkı", L,
+          "-", lib_masterdata_diff),
 ]
 
 
@@ -2021,6 +2050,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
                      "S7 F Systems sürümünü teyit et.", "Müşteri"),
     "LIB_MODBUS_TCP": ("Modbus TCP add-on'un V10 sürümünü ve lisansını teyit et.", "Siemens"),
     "LIB_MASTERDATA_DELETE": ("Library update öncesi master data'dan OB_DIAG / OR_M_16 / OR_M_32'yi sil.", "Siemens"),
+    "LIB_MASTERDATA_DIFF": ("Farklı sürümlü / master data'da olmayan block tiplerini library update öncesi master data ile hizala; "
+                            "hangi tarafın güncel olduğunu SIMATIC Manager'da (library / block tipleri) kontrol et.", "Siemens"),
     "LIB_INTERFACE": ("Interface'i değişen tipler için pin bağlantılarını dry-run'da kontrol et.", "Siemens"),
     "IM_DRV": ("IM_DRV instance'ları system chart'taysa update öncesi geçici CFC chart'lara taşı.", "Siemens"),
     "HW_BOX_RTX": ("BOX RTX için yeni donanım / çözüm teklif et.", "Siemens + Müşteri"),

@@ -34,7 +34,7 @@ from .xlsx import Cell, Workbook, col_letter
 PETROL = "009999"
 SHEETS = ["Ozet", "AS_Envanter", "HW_Moduller", "HW_Ozet", "Custom_Blocklar", "Instance_Sayilari", "Setup_Addon", "OS_WinCC",
           "Baglantilar", "ENG_SRV1_Farklar", "Acik_Konular_Kaynak", "Backup_Yeterlilik", "Teklif_Girdileri", "Lisans_Upgrade", "Bulgular",
-          "Istenecek_Veri", "Saha_Dogrulama"]
+          "Istenecek_Veri", "Saha_Dogrulama", "Download_Etkisi"]
 # DIAGNOSTICS arşivi varsa ayrıca "Diagnostics" sayfası eklenir.
 DIFF_CATEGORIES = ["Picture / script", "Connection", "Tag", "Tag adres", "Alarm", "Alarm metni", "Alarm class"]
 
@@ -515,6 +515,11 @@ def build_workbook(an: Analysis, meta=None) -> Workbook:
     rows = [list(confirm.SITE_COLUMNS)] + [[Cell(c, "wrap") for c in r.row()] for r in confirm.site_checks(an)]
     _no_data(rows, "saha kontrolü yok")
     wb.add_sheet(confirm.SHEET_SITE, rows, header_rows={0}, filter_row=0, freeze=1, widths=[56, 36, 70, 12])
+    from .roadmap import DOWNLOAD_COLUMNS, download_impact_rows       # AS başına download etkisi (rapor Ek A ile aynı kaynak)
+    rows = [list(DOWNLOAD_COLUMNS)] + [[r[0], r[1], r[2], Cell(r[3], "wrap"), Cell(r[4], "wrap"), Cell(r[5], "wrap")]
+                                       for r in download_impact_rows(an)]
+    _no_data(rows, "AS block klasörü okunamadı: download etkisi belirlenemedi")
+    wb.add_sheet("Download_Etkisi", rows, header_rows={0}, filter_row=0, freeze=1, widths=[10, 30, 14, 70, 44, 50])
     from .report import COMM_HEADERS, TCON_HEADERS, comm_rows, tcon_rows
     crows, trows = comm_rows(an), tcon_rows(an)
     if crows or trows:

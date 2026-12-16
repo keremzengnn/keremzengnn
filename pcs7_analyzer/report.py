@@ -142,6 +142,7 @@ GROUPS = {
     "CAS_PH": ("Arşiv (CAS / PH)", 85),
     "HW_GSD_3RD_PARTY": ("3rd party GSD", 90),
     "LIB_MASTERDATA_DELETE": ("Diğer notlar", 99), "OS_PO_INCREASE": ("Diğer notlar", 99),
+    "LIB_MASTERDATA_DIFF": ("Diğer notlar", 99),
     # Yeni donanım kontrolleri: "AS hardware" satırında toplanır
     "HW_CPU_PRE_0499": ("AS hardware", 10), "HW_CPU_EXT_DRIVER_FW": ("AS hardware", 10),
     "HW_CPU_INT_PN": ("AS hardware", 10), "HW_ET200SP_IM": ("AS hardware", 10),
@@ -602,6 +603,98 @@ NO_AS_TEXT = "AS verisi yok, AS kontrolleri yapılmadı (hardware, block, librar
 def no_as_data(an: Analysis) -> bool:
     """Backup'tan hiç AS verisi okunmadı (HW station / HW ağacı / dolu block klasörü yok): yalnız-OS girdi."""
     return not (an.stations or getattr(an, "hw_tree", None) or any(b.counts for b in an.block_folders))
+
+
+DIM_READY, DIM_ENG, DIM_HW, DIM_COND, DIM_NOT_READY, DIM_NO_DATA = (
+    "Hazır", "Mühendislik aksiyonuyla hazır", "Donanım değişimiyle hazır", "Koşullu", "Hazır değil", "Veri yetersiz")
+DIMENSIONS = [("project", "Proje (library / block)"), ("hardware", "Hardware"), ("software", "Software"),
+              ("os", "OS / WinCC"), ("license", "Lisans"), ("site", "Saha")]
+_OS_CHECKS = {"CONS_ES_SERVER", "CONS_CLIENTS", "WINCC_DIFF", "OPC_3RD_PARTY", "SFC_VISU", "ARCHIVES", "CAS_PH", "WINCC_SCRIPT_RISK"}
+_LICENSE_CHECKS = {"LICENSES", "OS_PO_INCREASE", "AS_MIN_PO_MEMORY"}
+
+
+def dimension_of(check_id: str) -> str:
+    """Check -> hüküm boyutu (docs/PROMPT_KAPSAM.md §5: project / hardware / software / os / license / site).
+    Software ve site boyutlarında check yok (veri kaynağı: Installed Software export / saha doğrulaması)."""
+    if check_id.startswith("HW_"):
+        return "hardware"
+    if check_id in _LICENSE_CHECKS or check_id.startswith("LIC_"):
+        return "license"
+    if check_id in _OS_CHECKS or check_id.startswith("OS_"):
+        return "os"
+    return "project"                 # PROJ_*, LIB_*, BLK_*, COMM_*, IM_DRV, AS_SIZE
+
+
+def _dim_state(fs: list, gap: int, hardware: bool = False) -> str:
+    """Boyut durumu = en kötü doğrulanmış bulgu; kontrol edilemeyen / teyit bekleyen madde varsa Yüksek ile 'Koşullu',
+    Orta / Yüksek yoksa 'Veri yetersiz' (docs/PROMPT_KAPSAM.md §5)."""
+    high = any(f.severity is Severity.HIGH for f in fs)
+    med = any(f.severity is Severity.MEDIUM for f in fs)
+    if any(f.blocking for f in fs):
+        return DIM_NOT_READY
+    if gap and high:
+        return DIM_COND
+    if hardware and any(f.check_id in _HW_HIGH_IDS and f.severity is Severity.HIGH for f in fs):
+        return DIM_HW
+    if high or med:
+        return DIM_ENG
+    return DIM_NO_DATA if gap else DIM_READY
+
+
+def readiness_dimensions(an: Analysis) -> list[tuple[str, str, str]]:
+    """6 boyutlu hüküm: [(boyut, durum, kısa not)]. Yalnız doğrulanmış bulgular durumu belirler; kontrol edilemeyen veya teyit
+    bekleyen maddeler 'Koşullu' / 'Veri yetersiz' yapar. `decision()` ile çelişmez (blocking = 'Hazır değil')."""
+    allf = list(getattr(an, "all_findings", None) or an.findings)
+    ver = [f for f in allf if f.verified]
+    unv = [f for f in allf if not f.verified]
+    by_dim: dict[str, list] = defaultdict(list)
+    unv_dim: Counter = Counter()
+    gap_dim: Counter = Counter()
+    for f in ver:
+        by_dim[dimension_of(f.check_id)].append(f)
+    for f in unv:
+        unv_dim[dimension_of(f.check_id)] += 1
+    for cid, _why in an.not_checked:
+        gap_dim[dimension_of(cid)] += 1
+    out = []
+    for key, label in DIMENSIONS:
+        fs = by_dim.get(key, [])
+        gap = gap_dim.get(key, 0) + unv_dim.get(key, 0)
+        if key == "site":
+            out.append((label, DIM_NO_DATA, "PC, ağ, sanallaştırma ve online AS ↔ ES farkı backup'tan okunmaz; "
+                                            "saha doğrulama planı: Excel 'Saha_Dogrulama'."))
+            continue
+        if key == "software":
+            sw = getattr(an, "installed_software", None)
+            miss = [s.name for s in (getattr(an, "required_setups", None) or []) if str(s.installed).startswith("Listede yok")]
+            if sw is None:
+                out.append((label, DIM_NO_DATA, "Installed Software export'u yok: kurulu SIMATIC yazılımı, OS / SQL sürümü "
+                                                "ve clean install / update kararı değerlendirilemedi."))
+            elif miss:
+                out.append((label, DIM_ENG, f"Kurulu yazılımda olmayan gerekli setup / add-on: {_fmt_list(miss, 4)}."))
+            else:
+                out.append((label, DIM_READY, "Installed Software export'una göre gerekli setup / add-on kurulu."))
+            continue
+        if key in ("project", "hardware") and no_as_data(an):
+            out.append((label, DIM_NO_DATA, NO_AS_TEXT))
+            continue
+        if key == "hardware" and not (an.stations or getattr(an, "hw_tree", None)):
+            out.append((label, DIM_NO_DATA, "HW verisi yok, hardware kontrolü yapılmadı."))
+            continue
+        if key == "os" and not (an.os_projects or an.wincc):
+            out.append((label, DIM_NO_DATA, "OS projesi backup'ta yok."))
+            continue
+        st = _dim_state(fs, gap, hardware=(key == "hardware"))
+        sev = Counter(f.severity for f in fs)
+        parts = []
+        if fs:
+            parts.append(f"{len(fs)} bulgu (" + ", ".join(f"{n} {sev[s]}" for n, s in
+                                                       (("Yüksek", Severity.HIGH), ("Orta", Severity.MEDIUM), ("Düşük", Severity.LOW))
+                                                       if sev[s]) + ")")
+        if gap:
+            parts.append(f"{gap} kontrol yapılamadı / teyit bekliyor")
+        out.append((label, st, "; ".join(parts) or "bulgu yok"))
+    return out
 
 
 # PCS 7 Readme 4.4.1.3: V9.1 SP2 ve V10.0 doğrudan V10.0 SP2'ye güncellenebilir; V9.1 SP2'den eski kurulum güncellenemez.
@@ -1557,6 +1650,9 @@ def build_document(an: Analysis, full: bool = True) -> list:
     if arch:
         doc.append(Heading(2, "Mevcut mimari"))
         doc.append(Bullets(arch))
+    if full:        # çalışma raporu: 6 boyutlu hazırlık hükmü (Word müşteri raporu yapısı değişmez)
+        doc.append(Heading(2, "Hazırlık boyutları"))
+        doc.append(Bullets([f"**{lab}:** {st}. {note}" for lab, st, note in readiness_dimensions(an_all)]))
     summ = _summary_rows(an, by_group)
     if not full:
         summ = [[a, b, _wcap(c)] for a, b, c in summ]
@@ -1921,6 +2017,14 @@ def _appendix(an: Analysis, doc: list) -> None:
         doc.append(Note("SUBBLK LOCDATALEN: block'un kendi local data'sı; iç içe çağrılarla priority class toplamı ve CPU "
                         "ayarı backup'tan hesaplanmadı. V10'da güncellenen block'lar daha fazla local data "
                         "isteyebilir -> download öncesi CPU local data ayarı kontrol edilmeli."))
+    from .roadmap import DOWNLOAD_CLASSES, DOWNLOAD_COLUMNS, download_impact, download_impact_rows
+    dl = download_impact(an)
+    if dl:
+        doc.append(Heading(2, "Download etkisi (AS bazında)"))
+        doc.append(Table(DOWNLOAD_COLUMNS, download_impact_rows(an, dl), widths=[8, 18, 12, 34, 14, 14],
+                         badge_cols=[2], row_ids=[r.why for r in dl]))
+        doc.append(Note("Sınıflar: " + "; ".join(f"{c} = {DOWNLOAD_CLASSES[c]}" for c in dict.fromkeys(r.cls for r in dl))
+                        + ". Sınıf yalnız manual / readme kuralından atanır; MANUAL satırlarda kural yoktur, ekip belirler."))
     sure_links = [lk for lk in (an.blockmap.links if an.blockmap is not None else []) if lk.confidence == "KANIT"]
     if sure_links:
         doc.append(Heading(2, "S7 program ↔ CPU ↔ station"))
