@@ -931,18 +931,30 @@ def _version_bullets(an: Analysis) -> list[str]:
         items.append("**Kurulu yazılım (Installed Software export'u):** "
                      + "; ".join(f"{v.item.replace(' (kurulu)', '')} {v.value}" for v in kurulu) + ".")
     mps = defaultdict(set)
+    solo_n: dict[str, int] = defaultdict(int)         # multiproject dışı proje -> AS sayısı
     for b in an.block_folders:
         if b.counts:
+            if _is_standalone(an, b.info.project):
+                solo_n.setdefault(b.info.project, 0)
+                continue
             mps[an.mp_of(b.info.project)].add(b.as_label)
     st_by_mp: dict[str, int] = defaultdict(int)       # AS sayısı = HW station sayısı (block klasörü sayısı değil)
     for s in unique_stations(an):
+        if _is_standalone(an, s.project):
+            solo_n[s.project] += 1
+            continue
         st_by_mp[an.mp_of(s.project) if s.project != "-" else "-"] += 1
-    if an.discovery.multiprojects:
+    if an.discovery.multiprojects and not (solo_n and not (mps or st_by_mp)):
         items.append("**Multiproject'ler:** " + ", ".join(
             f"{tr_upper(mp) if mp != '-' else '-'} ({st_by_mp.get(mp) or len(mps[mp])} AS)"
             for mp in sorted(set(mps) | set(st_by_mp))) or
                      "**Multiproject'ler:** " + _fmt_list([Path(m).stem for m in an.discovery.multiprojects]))
-    pdm = [s.pdm_used for s in an.stations if s.pdm_used is not None]
+    solo = _standalone_projects(an)
+    if solo:                                # yalnız .s7f varken; etiket discovery.project_label
+        sd = {(p.rsplit("/", 1)[0] if "/" in p else ""): Path(p).stem for p in solo}
+        items.append(f"**{STANDALONE_LABEL.capitalize()}:** " + ", ".join(
+            f"{tr_upper(stem)}" + (f" ({solo_n[d]} AS)" if solo_n.get(d) else "") for d, stem in sorted(sd.items())) + ".")
+    pdm =[s.pdm_used for s in an.stations if s.pdm_used is not None]
     n_no_export = max(0, len(unique_stations(an)) - len(pdm)) if pdm else 0
     if pdm and not any(pdm) and n_no_export:
         items.append(f"**PDM:** export'u olan station'larda tespit edilmedi (PDM_PARAM 0); {n_no_export} station'ın HW export'u yok, "
@@ -1100,6 +1112,25 @@ def _unsure_hw_stations(an: Analysis) -> list[str]:
     return sorted((n for k, n in all_keys.items() if k not in sure_keys and k not in unread), key=_natkey)
 
 
+STANDALONE_LABEL = "multiproject dışı proje"      # discovery.project_label; yalnız backup'ta .s7f varken
+
+
+def _standalone_projects(an: Analysis) -> list[str]:
+    """MP'ye bağlı olmayan .s7p'ler; aynı projenin analiz dışı bırakılan eski kopyaları hariç; .s7f yoksa boş."""
+    stale = an.stale_dirs or []
+    return [p for p in an.discovery.standalone_projects()
+            if not any(p == s or p.startswith(s + "/") or (p.rsplit("/", 1)[0] if "/" in p else "") == s for s in stale)]
+
+
+def _standalone_dirs(an: Analysis) -> set[str]:
+    """MP'ye bağlı olmayan projelerin klasörleri (rel)."""
+    return {p.rsplit("/", 1)[0] if "/" in p else "" for p in _standalone_projects(an)}
+
+
+def _is_standalone(an: Analysis, project: str) -> bool:
+    return bool(project) and project != "-" and project in _standalone_dirs(an)
+
+
 def _as_rows(an: Analysis) -> list[list[str]]:
     from . import hw_view
     summary = hw_view.station_summary(hw_view.analysis_rows(an))
@@ -1128,7 +1159,8 @@ def _as_rows(an: Analysis) -> list[list[str]]:
             lines.append("F-System")
         label = s.name if name_n[(s.name or "").strip().lower()] < 2 else \
             f"{s.name} ({(s.project or '-').rsplit('/', 1)[-1]})"      # aynı varsayılan station adı iki projede
-        rows.append([label, tr_upper(an.mp_of(s.project)) if s.project != "-" else "-",
+        rows.append([label, STANDALONE_LABEL if _is_standalone(an, s.project)
+                     else tr_upper(an.mp_of(s.project)) if s.project != "-" else "-",
                      ", ".join(comm) or "-", "\n".join(l for l in lines if l) or "-",
                      summary.get(s.name, "-")])
     return rows

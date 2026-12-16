@@ -144,7 +144,7 @@ def _projects(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
         inv.projects_meta.append((Path(p).stem, pd, newest))
         name = Path(p).stem + (f" ({pd})" if stems[Path(p).stem.lower()] > 1 else "")   # aynı isimli kopya: konum
         roles = (["Automation system"] if pd in as_dirs else []) + (["Engineering-OS"] if pd in os_dirs else [])
-        sh.rows.append(["Proje", name, _mp_of(d, pd), newest, " + ".join(roles), pd or "."])
+        sh.rows.append(["Proje", name, d.project_label(p) or _mp_of(d, pd), newest, " + ".join(roles), pd or "."])
     for lp in d.libraries:           # .s7l: master data library (OS / block şablonları); AS değil
         ld = lp.rsplit("/", 1)[0] if "/" in lp else ""
         newest = _iso(max((e.mtime for e in src.entries if not ld or e.rel.startswith(ld + "/")), default=0))

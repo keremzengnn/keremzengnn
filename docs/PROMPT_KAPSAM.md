@@ -1,9 +1,8 @@
 # Siemens iç AI promptu ↔ araç kapsamı (PROMPT_KAPSAM)
 
-Tarih: 2026-12-16 · HEAD `100da74` üzerinde salt-okur doğrulama (kod değişmedi). Önceki pass `36b0eec` (2026-12-16 sabahı); bu sürüm
-her maddeyi `100da74` koduna ve testlerine bakarak yeniden işaretler. Kanıt: fonksiyon / check adı ve test adı; ilgili 8 test dosyası
-(`test_forensic_coverage`, `test_loadprot_wiring`, `test_os_checks`, `test_roadmap_procedure`, `test_behavior_guards`,
-`test_download_impact`, `test_coverage_table`, `test_qa`) çalıştırıldı: 131 geçti.
+Tarih: 2026-12-16 · HEAD `8d7d91f` (+ PK-1b etiketi, çalışma ağacında). Önceki pass `100da74`; bu sürüm 2, 13, 32, 35, 42, 44, 45, 53, 64, 66,
+74, 75 / R13, 0U, 0AP, 0AR, 0AS maddelerini koda ve teste bakarak yeniden işaretler (kanıt: fonksiyon / check adı ve test adı).
+Tam `pytest` yeşil (1753 geçti, 2 atlandı).
 Kaynak: kullanıcının verdiği "PCS 7 migration / upgrade analiz mühendisi" promptu (bölüm 0–75 + 0A–0AT backup forensic locator), hedef
 PCS 7 V10.0 SP2. Müşteri verisi yok.
 Kısa liste: `docs/PROMPT_CHECKLIST.md`. Paket kuyruğu: `docs/GECE_PLANI.md` (#10–#16). İlgili: `docs/COVERAGE.md`, `docs/ACIK_ISLER.md`.
@@ -34,6 +33,7 @@ gerekir** (araç yalnız "istenecek veri" / "saha doğrulama" maddesi üretir). 
 | R2–R4, R7, R10, R11, R17, R18, R23, R24, 34: çıktı korumaları (PK-2) | `100da74` | `report.os_script_summary` (Ek A / Excel 'Script': gömülü action + 'okunamadı'), `verdict_state`, `qa.qa_claims` (R4 / R7 / R17 / R24), `qa_contra_not_found_unsupported` (R2), `qa_contra_fw_unknown` (R18); `tests/test_behavior_guards.py` |
 | 64 LOADPROT bağlama (PK-3, analiz + envanter) | `100da74` | `analyze.collect_loadprot` → `an.loadprot` (`loadprot_by_label`); envanter 'Yükleme' satırı; `probes.source_probe` (s7asrcom yapı prob'u); `tests/test_loadprot_wiring.py` |
 | 61 / 62 / 67 PC kurulum, compile sırası, dry-run (PK-6) | `100da74` | `roadmap.install_mode_rows`, `compile_sequence` (12 adım), `dry_run_plan` (AS / OS / F / haberleşme); yol_haritasi.html'de üç tablo; `tests/test_roadmap_procedure.py` |
+| 2 / 13 / 32 / 44 / 45 / 53 / 66 / 74 / 75 / 0U / 0AP / 0AR / 0AS (PK-1 / 2 / 4 / 6 kalanı) | `8d7d91f` + PK-1b | MP dışı proje etiketi (`discovery.project_label` → `report._as_rows` MP sütunu + `_version_bullets`, envanter 'Projeler' Multiproject sütunu); `driver_compile_lines`; OS_TEMPLATE_CONTROL / OS_WEB_OPTION / OS_USER_ADMIN (+ OS_TAG_KIND, OS_LIFEBEAT); `data_requests` 'hardening'; `_decision_base(an, state)`; `qa.py` R13 kalıbı; `readiness.backup_map`; `qa_reason_missing`; 'Analiz_Edilemeyenler'; `BACKUP_KINDS` | `test_standalone_project_label`, `test_report_standalone.py`, `test_appendix_has_driver_and_loadprot_lines_only_when_data`, `test_os_checks.py`, `test_cyber_row_has_no_compliance_claim`, `test_verdict_*`, `test_r13_*`, `test_backup_map_sections_and_privacy`, `test_qa_reason_missing`, `test_pc_image_kind_and_label_set` |
 
 ## 1. Bölüm bölüm (0–75)
 
@@ -43,7 +43,7 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 |---|---|---|---|---|---|
 | 0 | Backup forensics FOUND / PARTIAL / MISSING / NOT PARSABLE | YAPILDI | `readiness.coverage_table` (29 satır), `_forensic_rows`, `backup_coverage`, `forensic_coverage.json`, `unknown.py` (`[sınıf: …]`); `test_forensic_coverage.py`, `test_table_shape_and_language`, `test_missing_netpro_changes_row` | Satırlar tam; 'Kısmen' satırlarının kalanı ilgili alt sistem maddelerinde (5, 6, 17, …) | - |
 | 1 | PCS 7 sürümü, çoklu gösterge, çelişki | YAPILDI | `analyze._versions`, `pcs7_family_source`, `probes.version_probe`; `test_pcs7_conflict_no_guess`, `test_v10_author_confirmed_but_not_family_when_others_older`, `test_station_record_gives_family_low_confidence` | Kurulu sürüm teyidi (G) | (b) dış |
-| 2 | Multiproject / proje yapısı, orphan, boş program, çift proje | KISMEN | `discovery`, aynı .s7p en yeni mtime, `blockmap.orphan_s7h`, "(boş S7 program)"; `tests/test_discovery.py` | MP'ye bağlı olmayan .s7p'ye ayrı etiket yok (A, Düşük) | PK-1 (a) |
+| 2 | Multiproject / proje yapısı, orphan, boş program, çift proje | YAPILDI | `discovery`, aynı .s7p en yeni mtime, `blockmap.orphan_s7h`, "(boş S7 program)"; `discovery.standalone_projects` / `project_label` → rapor AS envanteri MP sütunu + 'Proje bilgileri' maddesi, envanter 'Projeler'; eski kopyalar (`an.stale_dirs`) hariç; `tests/test_discovery.py`, `test_standalone_project_label`, `test_report_standalone.py` | MP üyeliği .s7f içeriğinden okunmuyor (klasör içerme kuralı; biçim bilinmiyor) | - |
 | 3 | AS envanteri | KISMEN | `parsers/hwtree.py`, `hwconfig.py`, `hw_view.py`, envanter 'Arayüzler'; `tests/test_hwtree.py`, `test_hw_integration.py` | CPU arayüz submodule'leri (X5 / X8, port) (B, gerçek örnek) | (b) gerçek örnek |
 | 4 | Released Modules durumları | YAPILDI | `MatchStatus` (listede / FW listede yok / FW okunamadı / bulunamadı), HW_RELEASED, HW_RELEASED_DROPPED, HW_DISCONTINUED, `ACCESSORIES`; `test_match_fw_unknown_not_listed` | RESTRICTIONS (not sütunu) ayrı durum değil (C, Düşük) | karar (Düşük) |
 | 5 | CPU özel (FW, bellek, local data, bağlantı, TCiR, complete download) | KISMEN | HW_CPU410_FW_TCIR, HW_CPU_PRE_0499, HW_CPU_EXT_DRIVER_FW, HW_CPU_INT_PN, HW_CPU_PROPS (teyit), `download_impact`; `test_cpu410_fw_tcir` | CPU parametreleri (bellek, local data, clock, OB85) eşlenmedi: .cfg + aynı backup çifti gerekir (B, ACIK #3) | (b) gerçek örnek |
@@ -54,7 +54,7 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 | 10 | Interface değişiklikleri | YAPILDI | LIB_INTERFACE + `data/block_changes_V10.0SP2.csv`, download etkisine bağlı (`download_impact`) | - | - |
 | 11 | Legacy PCS 7 Library | YAPILDI | LIB_PCS7_V71, LIB_LEGACY_AUTHOR, LIB_STD_LIB | DRIVER71 sınıfı kullanıcı kararı bekliyor (I) | (b) karar |
 | 12 | APL migrasyonu | YAPILDI | LIB_APL_V8, LIB_APL_MULTI_AS, LIB_APL_BASIS_PAIR; `test_apl_v8_severity_follows_multi_as_rule` | - | - |
-| 13 | Channel / driver block'ları | KISMEN | LIB_MASTERDATA_DELETE, IM_DRV, BLK_PA_CPU_MANUAL; `tests/test_im_drv_instance.py`; `compile_sequence` adım 6 "Generate module drivers" | Driver generator / complete compile etkisi AS özetinde ayrı satır değil (C, Düşük) | PK-6 (a) |
+| 13 | Channel / driver block'ları | YAPILDI | LIB_MASTERDATA_DELETE, IM_DRV, BLK_PA_CPU_MANUAL; `tests/test_im_drv_instance.py`; `compile_sequence` adım 6 "Generate module drivers"; `report.driver_compile_lines` (Ek A 'Driver generator / complete compile etkisi'); `test_appendix_has_driver_and_loadprot_lines_only_when_data` | - | - |
 | 14 | Master data library | YAPILDI | LIB_MASTERDATA_DELETE, LIB_MASTERDATA_DIFF; `test_version_diff_and_apl_only_listed`, `test_missing_library_is_not_checked_class_a` | - | - |
 | 15 | SFC | YAPILDI | LIB_SFC, LIB_RESERVED_NUMBERS, SFC_VISU, FB300 instance, SfcRtBase / ChartLst, "yok" yalnız sağlıklı okumada; `test_sfc_is_complete_with_manual_source` | SFC chart içeriği (B, L) | (b) gerçek örnek |
 | 16 | CFC | KISMEN | runtime group (ES_MAP), PH chart sayısı, LOADREFS chart listesi; `tests/test_loadrefs.py`, `test_chart_counters.py` | Chart içeriği / custom block kullanan chart (B, DOTS: tersine çözme önerilmez, ACIK #12) | KAPSAM DIŞI (karar) |
@@ -73,20 +73,20 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 | 29 | OS Project Editor | KISMEN | TRANSFER.LOG compile seçenekleri, os_detail `ssm_config` varlığı | SSM/Ssm.cfg biçimi çözülmedi (B) | (b) gerçek örnek |
 | 30 | PDL sınıfları | KISMEN | `parsers/wincc.py` + os_detail `pdl` (total / system / standard / custom / faceplate / typicals, boyut, son kaydeden sürüm); `test_os_detail_full_folder` | "Üretilen" (PH area) ve "değiştirilmiş standart" ayrımı (B) | (b) gerçek örnek |
 | 31 | Proje / PDL dili | KISMEN | os_detail `languages`, `default_language`, `alarm_languages`, OS_LANGUAGE, OS_LANG_MISMATCH | ES (STEP 7) proje dili (B) | (b) gerçek örnek |
-| 32 | Faceplate'ler, TemplateControl.cfg | KISMEN | os_detail `faceplates` (apl / f / lm / sfc / custom: `apply_custom_faceplates`); `test_custom_faceplate_exact_match` | TemplateControl.cfg varlık kontrolü (A): check yok | PK-4 (a) |
+| 32 | Faceplate'ler, TemplateControl.cfg | YAPILDI | os_detail `faceplates` (apl / f / lm / sfc / custom: `apply_custom_faceplates`), OS_TEMPLATE_CONTROL (varlık; kanıt yoksa bulgu yok); `test_custom_faceplate_exact_match`, `test_template_control_presence_only` | - | - |
 | 33 | Block icon / picture object | YAPILDI | os_detail `block_icon_migration` (WScripts/PCS7BlockIconMigration.*), roadmap `_phase4` | - | - |
 | 34 | OS script'leri (0 = tespit edilmedi) | YAPILDI | `parsers/wincc_scripts.py`, WINCC_SCRIPT_RISK, os_detail `scripts` + `embedded`; `os_script_summary` (Ek A / Excel 'Script': gömülü action sayılır, okunamayan 'okunamadı'); `test_script_cell_counts_embedded_pdl_actions`, `test_script_cell_unread_and_missing_summary_are_stated`, `test_script_columns_are_not_bare_numbers` | DLL / OCX yalnız mdf probe'da (B) | (b) gerçek örnek |
-| 35 | OS tag'leri | KISMEN | `wincc_export`, `wincc_mdf` MCPTVARIABLEDESC (canlı kayıt); `test_real_table_names_mapped_and_live_rows_used` | İç / dış tag ayrımı (C): check / rapor yok | PK-4 (a) |
+| 35 | OS tag'leri | KISMEN | `wincc_export`, `wincc_mdf` MCPTVARIABLEDESC (canlı kayıt); `test_real_table_names_mapped_and_live_rows_used`; OS_TAG_KIND (iç / dış sayısı yalnız okunduysa, aksi NotChecked): `test_tag_kind_not_checked_until_split_read` | `MCPTVARIABLEDESC` bağlantı sütunundan iç / dış ayrımı okuyucuda yok (B, gerçek örnek) | (b) gerçek örnek |
 | 36 | Alarm Logging | KISMEN | os_detail `alarm` (class / type / group / block / message) | Öncelik, Smart Alarm Hiding, MsgLock (B) | (b) gerçek örnek |
 | 37 | Tag Logging / arşiv | YAPILDI | ARCHIVES, `wincc.archive_files`, os_detail `archive`, kapsam satırları `archive_cfg` / `runtime_archive`, `data_requests` `archive_move` | Runtime veri (D) | (b) dış (D) |
 | 38 | Archive tag lisansı | YAPILDI | LIC_ARCHIVE_TAGS, envanter 'Mevcut durum' | INSTALLED karşılaştırması (H) | (b) dış (H) |
 | 39 | Process Historian | KISMEN | PH PC station (NetPro), CAS_PH, coverage 'Process Historian', `data_requests` ph | Sürüm / DB / tarihsel veri (F / G) | (b) dış (F / G) |
 | 40 | Information Server | KISMEN | `report` BATCH / RC / IS sorusu, `data_requests` ph | Tespit (F / G) | (b) dış (F / G) |
 | 41 | OS redundancy, ENG ↔ server | YAPILDI | CONS_ES_SERVER, WINCC_DIFF, `OsDiff.kind`; `test_eng_srv1_is_not_master_copy` | Server kopyası yoksa (F) | (b) dış (F) |
-| 42 | Lifebeat | KISMEN | os_detail `options.lifebeat` (LBM_INFO var / yok, PARTIAL), `site_checks` lifebeat | Lifebeat check / rapor yok (C); izlenen cihaz listesi (B) | PK-4 (a); (b) gerçek örnek |
+| 42 | Lifebeat | KISMEN | os_detail `options.lifebeat` (LBM_INFO var / yok, PARTIAL), `site_checks` lifebeat; OS_LIFEBEAT (var / yok / okunamadı): `test_lifebeat_present_absent_unread` | İzlenen cihaz listesi okunmuyor (B) | (b) gerçek örnek |
 | 43 | OPC / OpenPCS 7 | YAPILDI | OS_OPC, OPC_3RD_PARTY, `analyze._OPC_PC_RE`, os_detail `opc_ua_config`; OS_CONN_TYPES | - | - |
-| 44 | Web Option | KISMEN | os_detail `web_navigator` varlığı (envanter); teklif: ister formu | Check / rapor'a bağlı değil (C) | PK-4 (a) |
-| 45 | Kullanıcı yönetimi | KISMEN | os_detail `users` (PW_USER / PW_AREA / PW_PERM sayısı; şifre okunmaz) | Kullanıcı / grup ayrımı (C) | PK-4 (a) |
+| 44 | Web Option | YAPILDI | os_detail `web_navigator`, OS_WEB_OPTION (iz ↔ ister formu `web_server`); `test_web_option_vs_isterler` | - | - |
+| 45 | Kullanıcı yönetimi | YAPILDI | os_detail `users` (PW_USER / PW_AREA / PW_PERM sayısı; şifre okunmaz), OS_USER_ADMIN (kullanıcı / grup ayrımı okunduysa); `test_user_admin_counts_no_password` | - | - |
 | 46 | Zaman senkronizasyonu | KISMEN | os_detail `time_sync`, OS_TIME_SYNC (WinCC kısmı), `site_checks` time | CPU / CP / NetPro time-of-day (B) | (b) gerçek örnek (AS, PK-7) |
 | 47 | PC station rolleri | KISMEN | `netpro.PcStation.apps` (WinCC Appl. / Ref. / PH + ada göre client / standby) | BATCH / RC / MS / Web / IS kodları (B); ENGINEERED ↔ INSTALLED eşlemesi (G) | (b) gerçek örnek; dış (G) |
 | 48 | Kurulu SIMATIC yazılımı | KISMEN | `parsers/installed_sw.py`, `data_requests` sw; `test_no_export_means_none` | Export yoksa VERİ YOK (G, doğru davranış) | (b) dış (G) |
@@ -94,7 +94,7 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 | 50 | PC donanımı | KAPSAM DIŞI | IPC spec ekipte | (D / I) | - |
 | 51 | Ağ adaptörü power saving | YAPILDI | `site_checks` nic | Değer sahada (F) | (b) dış (F) |
 | 52 | Sanallaştırma | YAPILDI | `site_checks` virt, ister formu | Değer sahada / müşteride (I) | (b) dış (I) |
-| 53 | Siber güvenlik (IEC 62443 uyumlu deme) | KISMEN | QA R17 kalıbı (`qa_claims`, `CLAIM_R17`) + test; `data_requests` siber satırı yok | Satır (A): PK-1 (a). İçerik: hardening durumu (I) | PK-1 (a); (b) dış (I) |
+| 53 | Siber güvenlik (IEC 62443 uyumlu deme) | YAPILDI | QA R17 kalıbı (`qa_claims`, `CLAIM_R17`) + test; `confirm.data_requests` 'hardening' satırı (uyum iddiası yok); `test_cyber_row_has_no_compliance_claim` | İçerik: hardening durumu (I) | (b) dış (I) |
 | 54 | Lisans REQUIRED vs INSTALLED | KISMEN | `licenses.build_view`, `parsers/alm_keys.py`, ister 'Mevcut lisanslar', `data_requests` alm | INSTALLED yalnız ALM export / form (H) | (b) dış (H) |
 | 55 | AS RT PO | YAPILDI | `po_count.as_po_meldom`, envanter | 2. projede teyit (gerçek veri) | (b) gerçek örnek |
 | 56 | OS RT PO | YAPILDI | `Info.LicCount`, envanter | - | - |
@@ -105,9 +105,9 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 | 61 | Update vs clean install (rol bazında) | YAPILDI | `install_mode_rows` (ES / OS server / OS client / PH; `DIRECT_UPDATE_RULE`), `test_install_mode_rows` (`tests/test_roadmap_procedure.py`) | - | - |
 | 62 | Compile sırası (12 adım) | YAPILDI | `roadmap.compile_sequence` (12 adım; NetPro, HW, OS Project Editor, picture object, save / reorganize dahil; sıra iç prosedür, kaynaklı kısımlar Readme); `test_compile_sequence_has_twelve_steps_with_sources`, `test_compile_sequence_marks_inapplicable_steps` | - | - |
 | 63 | Download etkisi | YAPILDI | `roadmap.download_impact` (DL_NO yalnız HW bulgusu yoksa; HW bulgusu varsa MANUAL), rapor Ek tablosu; `tests/test_download_impact.py` | SFC + 410-5H ve F kombinasyonları MANUAL (kaynaklı kural yok: karar) | (b) karar |
-| 64 | ES vs online AS | KISMEN | `site_checks` online_as; `an.loadprot` (`collect_loadprot` → `loadprot_by_label`, envanter 'Yükleme'); `tests/test_loadprot_wiring.py` | Rapor / check'e bağlı değil (C); online karşılaştırma (E) | PK-3 (a); (b) dış (E) |
+| 64 | ES vs online AS | KISMEN | `site_checks` online_as; `an.loadprot` (`collect_loadprot` → `loadprot_by_label`, envanter 'Yükleme'); `report.es_last_download_line` (Ek A 'ES son yükleme (log)', yargı yok); `tests/test_loadprot_wiring.py`, `test_appendix_has_driver_and_loadprot_lines_only_when_data` | Online AS ile karşılaştırma (E); check bilinçli yok (log tarihi ≠ AS durumu) | (b) dış (E) |
 | 65 | ENG vs runtime OS | YAPILDI | CONS_ES_SERVER (copy), CONS_CLIENTS, `site_checks` os_run | Server kopyası yoksa (F) | (b) dış (F) |
-| 66 | Müşteriden istenecek veri | KISMEN | `confirm.data_requests` (batch_rc, archive_move); `test_data_requests_and_site_checks`, `test_data_requests_new_rows` | Siber güvenlik satırı yok (I) | PK-1 (a) |
+| 66 | Müşteriden istenecek veri | YAPILDI | `confirm.data_requests` (batch_rc, archive_move, hardening); `test_data_requests_and_site_checks`, `test_data_requests_new_rows`, `test_cyber_row_has_no_compliance_claim` | Siber içerik müşteriden (I) | - |
 | 67 | Dry-run test planı | YAPILDI | `roadmap.dry_run_plan` (AS / OS / F / haberleşme; yalnız bulgudan türeyen veya iç prosedür case'leri); `test_dry_run_plan_only_from_findings_or_internal` | - | - |
 | 68 | Saha doğrulama planı | YAPILDI | `confirm.site_checks`; `test_data_requests_and_site_checks` | - | - |
 | 69 | Risk sınıfları | KISMEN | `readiness.finding_status` BLOCKER / RİSK / BİLGİ / VERİ YOK + Severity Y / O / D; NOT VERIFIED = Teyit listesi | HIGH / MEDIUM RİSK'te birleşik (eşdeğer, Düşük) | (b) karar |
@@ -115,8 +115,8 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 | 71 | Kaynak izlenebilirliği | YAPILDI | `Finding.sources`, Check `manual`, `docrefs.py`; QA `qa_source_paths` | - | - |
 | 72 | Birincil Siemens kaynakları | YAPILDI | `report.REFERENCES` | - | - |
 | 73 | Rapor formatı (47 bölüm) | KAPSAM DIŞI | `report.build_document` (Word müşteri yapısı) | CLAUDE.md "kısa" ilkesi; 47 bölüm alınmaz | - |
-| 74 | Final hüküm + 6 boyut | KISMEN | `report.decision`, `verdict_state` (boyutlardan en kötü durum; rapor.json / index 'readiness'), `readiness_dimensions` (6 boyut, full rapor) | Hüküm başlığı hâlâ bulgu tabanlı (`_decision_base`); boyutlardan yalnız DIM_NO_DATA / koşullu not türetiliyor | PK-2 (a) |
-| 75 | Kritik davranış listesi | KISMEN | `confirm.FORBIDDEN`, `qa.py` QA_CHECKS + §3 testleri (`tests/test_behavior_guards.py`) | R13 "kesintisiz" QA kalıbı yok | PK-2 (a) |
+| 74 | Final hüküm + 6 boyut | YAPILDI | `report.decision` → `verdict_state` (boyutlardan en kötü durum) → `_decision_base(an, state)` (başlık boyut durumundan; Veri yetersiz / Koşullu notu), `readiness_dimensions` (6 boyut, full rapor; rapor.json / index 'readiness'); `test_verdict_ready_and_title`, `test_verdict_conditional_is_appended_not_hidden`, `test_verdict_no_data_when_nothing_assessable` | - | - |
+| 75 | Kritik davranış listesi | YAPILDI | `confirm.FORBIDDEN`, `qa.py` QA_CHECKS (R13 kalıbı dahil) + §3 testleri (`tests/test_behavior_guards.py`); 28 / 28 kural kilitli | - | - |
 
 ## 2. 0A–0AT forensic locator (tek tek)
 
@@ -142,7 +142,7 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 | 0R | Entegre OS projesi konumu | YAPILDI | `discovery.os_projects`, `unmatched_os_copies`; `tests/test_os_only.py` | - | - |
 | 0S | WinCC MCP | YAPILDI | `pick_wincc_build`, `_NOT_WINCC_MCP`, `wincc_role` | - | - |
 | 0T | PDL | KISMEN | `@` kuralı, os_detail `pdl` | PCS7CustomPictures / üretilen ayrımı (B) | (b) gerçek örnek |
-| 0U | Block icon / template migration dosyaları | KISMEN | os_detail `block_icon_migration` | TemplateControl.cfg varlığı (A): check yok | PK-4 (a) |
+| 0U | Block icon / template migration dosyaları | YAPILDI | os_detail `block_icon_migration`, OS_TEMPLATE_CONTROL (TemplateControl.cfg / PCS7BlockIconMigration.cfg varlığı); `test_template_control_presence_only` | - | - |
 | 0V | WinCC C fonksiyonları (library\*.fct vs aplib) | KISMEN | os_detail `scripts.c_function`, `wincc_scripts` | aplib ayrımı (B) | (b) gerçek örnek |
 | 0W | Global / bilgisayar-özel C action | YAPILDI | os_detail `STANDARD_PAS` (std / custom), bilgisayar adı ihmal | - | - |
 | 0X | VBS (dosya + PDL gömülü) | YAPILDI | os_detail `embedded`, `vbs_module` / `vbs_action`; `os_script_summary` (Ek A ve Excel gömülü sayılır); OS_CUSTOM_PDL_SCRIPT | - | - |
@@ -163,10 +163,10 @@ Kanıt sütununda önce fonksiyon / check, sonra test. "Kalan" = YAPILDI dışı
 | 0AM | Müşteri library sınıflandırma | YAPILDI | `block_category`, `known_integrators.json`, `_SC` kuralı | ADD-ON / CUSTOMER ayrı etiket değil (Düşük) | karar (Düşük) |
 | 0AN | Custom block kaynak izi | KISMEN | author → integrators → XUTILS | Source dosyası adımı (B); `source_fbs` yok | (b) gerçek örnek |
 | 0AO | Kanıt önceliği | KISMEN | Sürüm önceliği (`analyze._versions`), HW kesin (`quality.station_sure`) | Genel kural değil (Düşük) | (b) karar |
-| 0AP | Dosya sistemi arama kuralı + makine okunur backup haritası | KISMEN | rapor.json `discovery` (projects / libraries / os_projects / block_folders / markers); `forensic_coverage.json` | `backup_map` bölümleri (scripts, graphics, archive_configuration, batch / rc, unknown_files) yok (C) | PK-1 (a) |
+| 0AP | Dosya sistemi arama kuralı + makine okunur backup haritası | YAPILDI | rapor.json `discovery`; `forensic_coverage.json`; `readiness.backup_map` → `backup_map.json` (scripts, graphics, archive_configuration, batch_rc, unknown_files, backup_kinds, projects; dahili, maskeli); `test_backup_map_sections_and_privacy` | - | - |
 | 0AQ | Source-of-truth matrisi | YAPILDI | Kapsam tablosu 29 satır + "Dış girdi" sütunu (`coverage_user_rows`) | - | - |
-| 0AR | Her VERİ YOK'ta neden sınıfı | KISMEN | `CoverageRow.reason`, `classify_reason`, findings.json `reason_class`, unknown.log satırında `[sınıf: …]`, `quality.reason_class_counts` | QA `REASON_MISSING` yok (C); Excel 'Analiz_Edilemeyenler' sayfası kodda yok (rapor metni ve yorumlar ona atıf yapıyor) | PK-1 (a) |
-| 0AS | Backup türleri karıştırılmaz | KISMEN | Library OS (role library), OS-only girdi, Duplicator, `input_kind` (backup / export / customer / online); `test_input_kind_os_only`, `test_unmatched_copy_is_partial_not_var` | Etiket kümesi (proje / MP / OS-only / library / diag / PC imajı) yok (C) | PK-1 (a) |
+| 0AR | Her VERİ YOK'ta neden sınıfı | KISMEN | `CoverageRow.reason`, `classify_reason`, findings.json `reason_class`, unknown.log satırında `[sınıf: …]`, `quality.reason_class_counts`; QA `REASON_MISSING` (`qa.qa_reason_missing`: VERİ YOK / Yok satırında neden zorunlu); Excel 'Analiz_Edilemeyenler' (`excel_report`, yalnız unknown kaydı varsa); `test_qa_reason_missing`, `test_backup_map_sections_and_privacy` | - | - |
+| 0AS | Backup türleri karıştırılmaz | YAPILDI | Library OS (role library), OS-only girdi, Duplicator, `input_kind` (backup / export / customer / online); etiket kümesi `readiness.BACKUP_KINDS` (project / multiproject / os_only / library / diagnostics / pc_image / export_only) + `DiscoveryResult.input_kinds`; `test_input_kind_os_only`, `test_unmatched_copy_is_partial_not_var`, `test_pc_image_kind_and_label_set` | - | - |
 | 0AT | Coverage tablosu sonuçlardan ÖNCE | YAPILDI | full raporda 'Backup kapsamı (alt sistem bazında)' 'Hazırlık boyutları' ve 'Tablo 1'den önce; `test_coverage_table_precedes_results_in_full_report` | Word'de yok (müşteri yapısı) | - |
 
 ## 3. Kritik davranış kuralları (75 + prompt içindeki "Never" cümleleri) ↔ test
@@ -187,7 +187,7 @@ Kapsam: **Kod** = davranış kodda var; **Test** = davranışı kilitleyen test;
 | R10 | PROFIBUS adresi uydurma | TS_ADR doğrulanmadıysa boş; çıktıya girmez | `test_no_moduln2_interface_no_address`, `test_conflicting_values_empty`, `test_no_profibus_address_or_profinet_topology_in_outputs` | - | - | - |
 | R11 | PROFINET topolojisi uydurma | Topoloji üretilmiyor | `test_no_profibus_address_or_profinet_topology_in_outputs` | - | - | - |
 | R12 | Tag / alarm / archive tag / lisans tahmini yok | `wincc_mdf` doğrulanmadıysa sayı yok; PO okunamadı = 0 sayılmaz | `test_scan_not_validated_gives_no_counts`, `test_checks_use_counts_only_when_read`, `test_po_summary_line_unread_and_per_project` | - | - | - |
-| R13 | CPU / library / interface / download doğrulanmadan "stop-free" deme | `download_impact` (STOP atanmaz, kaynaksız = MANUAL; HW bulgusu olan AS DL_NO almaz) | `test_mock_rows_complete_sourced_and_no_stop`, `test_unsourced_cpu_combinations_are_manual`, `test_410_fw_below_threshold_is_complete` | `confirm.FORBIDDEN` "AS STOP" | "kesintisiz" kalıbı QA'da yok | PK-2 (a) |
+| R13 | CPU / library / interface / download doğrulanmadan "stop-free" deme | `download_impact` (STOP atanmaz, kaynaksız = MANUAL; HW bulgusu olan AS DL_NO almaz) | `test_mock_rows_complete_sourced_and_no_stop`, `test_unsourced_cpu_combinations_are_manual`, `test_410_fw_below_threshold_is_complete`, `test_r13_stop_free_claims_are_caught`, `test_r13_legit_texts_not_flagged`, `test_demo_outputs_have_no_r13_claim` | `confirm.FORBIDDEN` "AS STOP"; `qa_claims` R13 ("kesintisiz" / "stop-free" / "AS STOP olmadan") | - | - |
 | R14 | Siemens şartı ile iç pratik karışmaz | roadmap `INTERNAL` = "genel prosedür (iç)", download kaynak sütunu | `test_no_library_is_no_with_internal_source`, `tests/test_roadmap.py` | - | - | - |
 | R15 | Belirsizliği gizleme | Teyit listesi (`confirm.consolidate`), VERİ YOK | `tests/test_confirm_consolidate.py` | `qa_omitted_blocker`, `qa_contra_confirm_count` | - | - |
 | R16 | VERİ YOK / müşteri girdisi açıkça yazılır | Kapsam tablosu, `data_requests` | `test_table_shape_and_language`, `test_qa_coverage_table_detects_inconsistency` | `qa_coverage_table` | - | - |
@@ -204,20 +204,18 @@ Kapsam: **Kod** = davranış kodda var; **Test** = davranışı kilitleyen test;
 | R27 | Düzey 5–6 kanıt 1–3'ü ezmez (0AO) | Sürüm önceliği, `pick_wincc_build` | `test_v10_author_confirmed_but_not_family_when_others_older`, `test_pcs7_conflict_no_guess` | - | - | - |
 | R28 | Kullanıcı çıktısında güven / neden etiketi yok (CLAUDE.md) | `CoverageRow.user_row` | `test_dimensions_in_demo_report_without_uncertainty_labels`, `test_os_detail_sheet_plain_status_and_no_internal_labels` | `confirm.FORBIDDEN`, `qa_forbidden_words`, `qa_coverage_table` | - | - |
 
-**Özet:** 28 kuraldan 27'si kod + test (ve gerektiğinde QA) ile kilitli. R13 kısmen: DL_NO HW bulgusuna bakar hale geldi, ama "kesintisiz"
-kalıbı için QA yok (PK-2 (a)). R26'nın girdi türü etiketi kilitli; etiket kümesinin tamamı ayrı satır olarak 0AS'te (PK-1 (a)).
+**Özet:** 28 kuralın 28'i kod + test (ve gerektiğinde QA) ile kilitli (R13: DL_NO HW bulgusuna bakar + "kesintisiz" QA kalıbı). R26'nın etiket
+kümesi 0AS'te `BACKUP_KINDS` ile tamam.
 
 ## 4. Kalanların ayrımı (özet; ayrıntı §6)
 
-Bu bölüm 2026-12-16 (`100da74`) durumuna göre yeniden yazıldı. Kapsam satırlarının tamamı (29) kodda; kalanlar §6'da iki gruba ayrılı.
+Bu bölüm 2026-12-16 (`8d7d91f` + PK-1b) durumuna göre yeniden yazıldı. Kapsam satırlarının tamamı (29) kodda; kalanlar §6'da iki gruba ayrılı.
+Önceki (a) konuları (`backup_map`, MP dışı .s7p etiketi, `REASON_MISSING`, etiket kümesi, siber satırı, hüküm başlığı, R13 QA, LOADPROT rapor satırı,
+OS check'leri, driver / complete compile satırı) kodda ve testte kapandı; araçla kapanacak konu kalmadı.
 
 | Konu | Sınıf | Gerçek örnek gerekir mi | Paket |
 |---|---|---|---|
-| `backup_map` bölümleri, MP dışı .s7p etiketi, QA `REASON_MISSING`, girdi etiket kümesi, siber güvenlik satırı | A / C | Hayır | PK-1 (a) |
-| Genel hüküm başlığı boyutlardan, R13 "kesintisiz" QA | C | Hayır | PK-2 (a) |
-| LOADPROT rapor / check bağlama | C | Hayır | PK-3 (a) |
-| TemplateControl.cfg, iç / dış tag, lifebeat / web / kullanıcı check'leri | A / C | Hayır | PK-4 (a) |
-| AS özetinde driver / complete compile satırı | C | Hayır | PK-6 (a) |
+| İç / dış tag ve lifebeat cihaz listesi okuma (check var, okuyucu yok) | B | **Evet** (`MCPTVARIABLEDESC` bağlantı sütunu, `LBM_INFO` içeriği) | PK-4 (b) |
 | Block ↔ source (`s7asrcom`), `source_fbs` | B | **Evet** (s7asrcom biçimi, yapı probe'u ile) | PK-3 (b) |
 | CPU submodule / param, PB baud / master, PN device no, redundant I/O, PDM hwtree, TSAP, PC app kodları, UDP / ISO tür kodu, SSM, üretilen picture, alarm öncelik | B | **Evet** (.cfg + aynı backup çifti / yeni örnek) | PK-7 (b) |
 | CFC içeriği (DOTS), CMT | B | Evet; tersine çözme önerilmez | KAPSAM DIŞI (karar) |
@@ -248,32 +246,28 @@ PK-5 planda tanımlı değil (numara boş bırakılmış).
 
 Sıra önerisi: PK-2 (R-açıkları, en yüksek getiri, S–M) ∥ PK-1 ∥ PK-6 ∥ PK-4 → PK-3 → PK-7 (veri gelince).
 
-## 5b. Paket durumu (`100da74`)
+## 5b. Paket durumu (`8d7d91f` + PK-1b)
 
 | Paket | Durum | Kanıt | Açık (a) araçla kapanır | Açık (b) gerçek örnek / dış / karar |
 |---|---|---|---|---|
-| PK-1 | Adlandırılan kısım tamam: 29 alt sistem satırı, `forensic_coverage.json`, discovery marker'ları (gsdml, batch, routecontrol, loadprot), `data_requests` batch_rc / archive_move | `readiness.coverage_table` / `_forensic_rows`, `forensic_coverage`, `discovery._markers`, `test_forensic_coverage.py` | 2 (MP dışı .s7p); 0AP (`backup_map.json` yok); 0AR (QA `REASON_MISSING`, Excel sayfası yok); 0AS (etiket kümesi); 53 / 66 (siber satırı) | siber içerik (I), runtime arşiv (D) |
-| PK-2 | Adlandırılan kısım tamam: Ek A 'Script' (`os_script_summary`), `verdict_state` + rapor.json / index boyutları, `qa_claims` (R4 / R7 / R17 / R24), `qa_contra_not_found_unsupported` (R2), `qa_contra_fw_unknown` (R18), `tests/test_behavior_guards.py` | `report.py`, `qa.py`, `test_behavior_guards.py` | 74 (hüküm başlığı `_decision_base` ile bulgu tabanlı); R13 "kesintisiz" QA kalıbı | - |
-| PK-3 | Kısmen: `an.loadprot` (analiz + envanter 'Yükleme'), `probes.source_probe` | `analyze.collect_loadprot`, `test_loadprot_wiring.py` | 64 (rapor / check'e bağlı değil) | `parsers/s7sources.py` ve `source_fbs` yok (7, 8, 0G, 0AN): s7asrcom biçimi gerçek örnekte doğrulanmalı |
-| PK-4 | Kısmen: 5 check (OS_PICTURE_TREE_PH, OS_TIME_SYNC, OS_CUSTOM_PDL_SCRIPT, OS_LANG_MISMATCH, OS_CONN_TYPES). Planlanan OS_LIFEBEAT, OS_WEB_OPTION, OS_EMBEDDED_SCRIPT, OS_TEMPLATE_CONTROL yazılmadı | `checks.py`, `test_os_checks.py` | 32 / 0U (TemplateControl.cfg), 35 (iç / dış tag), 42 (lifebeat), 44 (web), 45 (kullanıcı / grup) | 29 (SSM), 30 (üretilen), 31 / 0AH (ES dili), 36 (alarm öncelik), 46 (AS time-of-day), 0T, 0V |
+| PK-1 | Tamam: 29 alt sistem satırı, `forensic_coverage.json`, `backup_map.json`, discovery marker'ları, `data_requests` batch_rc / archive_move / hardening, QA `REASON_MISSING`, 'Analiz_Edilemeyenler', `BACKUP_KINDS`, MP dışı proje etiketi (PK-1b) | `readiness.py`, `qa.py`, `excel_report.py`, `report.py`, `inventory._projects`, `test_forensic_coverage.py`, `test_backup_map.py`, `test_report_standalone.py` | - | siber içerik (I), runtime arşiv (D) |
+| PK-2 | Tamam: Ek A 'Script', `verdict_state` + `_decision_base(an, state)`, `qa_claims` (R4 / R7 / R13 / R17 / R24), `qa_contra_not_found_unsupported` (R2), `qa_contra_fw_unknown` (R18) | `report.py`, `qa.py`, `test_behavior_guards.py` | - | - |
+| PK-3 | Kısmen: `an.loadprot` (analiz + envanter 'Yükleme' + Ek A 'ES son yükleme (log)'), `probes.source_probe` | `analyze.collect_loadprot`, `report.es_last_download_line`, `test_loadprot_wiring.py` | - | `parsers/s7sources.py` ve `source_fbs` yok (7, 8, 0G, 0AN): s7asrcom biçimi gerçek örnekte doğrulanmalı; online karşılaştırma (E) |
+| PK-4 | 10 check: OS_PICTURE_TREE_PH, OS_TIME_SYNC, OS_CUSTOM_PDL_SCRIPT, OS_LANG_MISMATCH, OS_CONN_TYPES, OS_TEMPLATE_CONTROL, OS_TAG_KIND, OS_LIFEBEAT, OS_WEB_OPTION, OS_USER_ADMIN (OS_EMBEDDED_SCRIPT ayrı kurulmadı: OS_CUSTOM_PDL_SCRIPT kapsıyor) | `checks.py`, `test_os_checks.py` | - | 35 / 42 okuma (iç / dış tag, lifebeat cihaz listesi), 29 (SSM), 30 (üretilen), 31 / 0AH (ES dili), 36 (alarm öncelik), 46 (AS time-of-day), 0T, 0V |
 | PK-5 | Planda tanımlı değil | - | - | - |
-| PK-6 | Adlandırılan kısım tamam: `compile_sequence` (12 adım), `dry_run_plan`, `install_mode_rows`, DL_NO HW düzeltmesi | `roadmap.py`, `test_roadmap_procedure.py`, `test_download_impact.py` | 13 (AS özetinde driver / complete compile satırı) | SFC + 410-5H ve F kombinasyonları için kaynaklı kural (karar) |
+| PK-6 | Tamam: `compile_sequence` (12 adım), `dry_run_plan`, `install_mode_rows`, DL_NO HW düzeltmesi, `driver_compile_lines` | `roadmap.py`, `report.py`, `test_roadmap_procedure.py`, `test_download_impact.py` | - | SFC + 410-5H ve F kombinasyonları için kaynaklı kural (karar) |
 | PK-7 | Başlamadı | - | - | Gerçek .cfg + aynı backup çifti / yeni paket (ACIK #3) |
 
 ## 6. Kalan maddeler: iki grup
 
 **(a) Araçla hâlâ kapanabilir** (backup'tan okunur, gerçek örnek ya da karar gerekmez):
 
-- PK-1: 2 (MP'ye bağlı olmayan .s7p etiketi); 0AP (`backup_map` bölümleri); 0AR (QA `REASON_MISSING`; Excel 'Analiz_Edilemeyenler' sayfası
-  yok, rapor metni / yorumlar atıf yapıyor); 0AS (girdi etiket kümesi); 53 / 66 (siber güvenlik `data_requests` satırı; içerik dış).
-- PK-2: 74 (genel hüküm başlığı `verdict_state`'e bağlanmalı); 75 / R13 ("kesintisiz" QA kalıbı).
-- PK-3: 64 (`an.loadprot` rapor / check'e bağlanmalı).
-- PK-4: 32 / 0U (TemplateControl.cfg varlık check'i); 35 (iç / dış tag); 42 (lifebeat check); 44 (web check); 45 (kullanıcı / grup).
-- PK-6: 13 (AS özetinde driver / complete compile satırı).
+- Yok. Önceki (a) listesi (2, 13, 32, 44, 45, 53, 66, 74, 75 / R13, 0U, 0AP, 0AR, 0AS, 64 rapor satırı) kodda ve testte kapandı.
+  35 (OS_TAG_KIND) ve 42 (OS_LIFEBEAT) check'leri var; okuyucunun gerçek `.mdf` örneğiyle genişletilmesi (b) grubunda.
 
 **(b) Dış veri / gerçek örnek / kullanıcı kararı**:
 
-- Gerçek örnek (B): 3, 5, 6, 7, 8, 15, 17, 18, 19, 20, 23, 25, 27, 29, 30, 31, 34 (DLL / OCX), 36, 46 (AS), 47, 58; 0F, 0G, 0K, 0L, 0M, 0Q, 0T, 0V, 0AD, 0AH, 0AI, 0AJ, 0AL, 0AN; PK-3 `s7sources` ve PK-7 (.cfg + backup çifti).
+- Gerçek örnek (B): 3, 5, 6, 7, 8, 15, 17, 18, 19, 20, 23, 25, 27, 29, 30, 31, 34 (DLL / OCX), 35 (iç / dış tag okuma), 36, 42 (lifebeat cihaz listesi), 46 (AS), 47, 58; 0F, 0G, 0K, 0L, 0M, 0Q, 0T, 0V, 0AD, 0AH, 0AI, 0AJ, 0AL, 0AN; PK-3 `s7sources` ve PK-7 (.cfg + backup çifti).
 - Dış veri (D–J): 1 (G), 9 (I), 21 (J), 24 (D / I), 26 (I / G), 37 (D), 38 (H), 39, 40 (F / G), 41 / 65 (F), 48 (G), 49 (G / F), 51 (F), 52 (I), 53 içerik (I), 54 (H), 57 (I), 64 online (E), 6 priority class (E), 0AB, 0AC (F / G), 0AE (G), 0AF (G / F), 0AG (H), 0O (D / J), 0Q (G / J).
 - Kullanıcı kararı: 4 (RESTRICTIONS not sütunu, Düşük), 11 (DRIVER71 sınıfı), 16 / 0H (CFC içeriği: KAPSAM DIŞI), 63 (SFC + 410-5H ve F kombinasyonlarında kaynaklı kural), 69 (HIGH / MEDIUM birleşik), 70 (bulgu modeline MEDIUM), 0AM (ADD-ON / CUSTOMER etiketi), 0AO (kanıt önceliği genel kural).
 - KAPSAM DIŞI (bilinçli): 50 (PC donanımı, IPC spec ekipte), 73 (47 bölüm raporu).
