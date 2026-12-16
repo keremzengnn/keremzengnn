@@ -13,7 +13,7 @@ Sözleşme (render katmanları buna dayanır):
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 HEADING = "Teyit edilecek noktalar"      # HTML / MD / Word başlığı ve index.html bağlantı metni
 SHEET_ANALYSIS = "Teyit_Edilecekler"     # rapor.xlsx sayfası
@@ -453,6 +453,13 @@ SHEET_DATA_INV = "İstenecek veri"
 SHEET_SITE_INV = "Saha doğrulama"
 
 
+# Müşteri girdi matrisi (tam sütunlar): Veri | Neden gerekli | Backup sağlar mı | Nereden alınır | Sorumlu | Sağlanmazsa etkisi.
+# `row()` / DATA_COLUMNS (4 sütun) mevcut tüketiciler için aynen kalır; tam matris `row_full()` ile (P2-8 tüketiciyi bağlar).
+DATA_COLUMNS_FULL = ["Veri", "Neden gerekli", "Backup sağlar mı", "Nereden alınır", "Sorumlu", "Sağlanmazsa etkisi"]
+# CONFIGURED vs ACTUAL firmware: backup yalnız proje (yapılandırılmış) FW'yi taşır; rapor / Excel bu cümleyi kullanır.
+FW_CONFIGURED_NOTE = "proje (yapılandırılmış) FW; gerçek FW doğrulanmadı → saha kontrolü"
+
+
 @dataclass(frozen=True)
 class DataRequest:
     key: str
@@ -460,9 +467,14 @@ class DataRequest:
     why: str           # neden gerekli (düz Türkçe)
     source: str        # nereden alınır
     owner: str = OWNER_CUSTOMER
+    backup_can: str = ""   # backup sağlar mı: "Evet" / "Hayır: ..." / "Kısmen: ..."
+    impact: str = ""       # sağlanmazsa etkisi
 
     def row(self) -> list[str]:
         return [self.item, self.why, self.source, self.owner]
+
+    def row_full(self) -> list[str]:
+        return [self.item, self.why, self.backup_can, self.source, self.owner, self.impact]
 
 
 @dataclass(frozen=True)
@@ -477,8 +489,63 @@ class SiteCheck:
         return [self.item, self.where, self.why, self.owner]
 
 
+# anahtar -> (backup sağlar mı, sağlanmazsa etkisi). Her DataRequest anahtarı burada olmalı (test_data_requests).
+_MATRIX: dict[str, tuple[str, str]] = {
+    "project": ("Evet: bu girdi backup'ın kendisidir", "Analiz yapılamaz; hiçbir bölüm üretilmez"),
+    "hw": ("Kısmen: hOmSave7 / .s7h taraması var; F-I/O modülleri ve parametreler eksik kalabilir",
+           "Modül listesi eksik; Released Modules eşleştirmesi ve F-I/O kontrolü yapılamaz"),
+    "netpro": ("Kısmen: S7Netze okunur; eksik veya bozuksa bağlantı partner'ları çözülemez",
+               "Haberleşme ve PC station rolleri doğrulanamaz; OS rol dağılımı varsayıma kalır"),
+    "blocks": ("Evet, ombstx klasörü eksiksizse", "Block / library sürümü, custom block ve instance sayıları çıkarılamaz"),
+    "symbol": ("Kısmen: YDBs içindeki symbol table okunur", "Block klasörü ↔ AS eşlemesi ve header'sız block isimleri doğrulanamaz"),
+    "os": ("Evet, wincproj klasörleri backup'ta ise", "OS karşılaştırması, picture / script envanteri ve OS PO sayımı yapılamaz"),
+    "mdf": ("Hayır: .mdf doğrudan okunmaz", "Tag, alarm ve connection sayıları ile 3. parti OPC tespiti eksik kalır"),
+    "ph": ("Hayır: PH sürümü backup'ta bulunmaz", "PH yükseltme sırası ve desteklenen güncelleme yolu belirlenemez"),
+    "sw": ("Hayır: kurulu yazılım PC'dedir, proje dosyasında değil",
+           "Mevcut PCS 7 sürümü proje dosyalarından çıkarılır; kurulum yöntemi ve lisans upgrade paketleri kesinleşmez"),
+    "alm": ("Hayır: lisans anahtarları ALM'dedir", "Mevcut lisans adetleri bilinmez; upgrade paketi adetleri hesaplanamaz"),
+    "po": ("Kısmen: MELDOM instance toplamı backup'tan hesaplanır; lisans ekranı değeri değil",
+           "PO paketi ve archive tag lisansı ihtiyacı kesinleşmez"),
+    "compat": ("Hayır: PC yazılımları backup'ta yok", "3. parti / add-on uyumsuzluğu fark edilmez; yükseltme sırasında durabilir"),
+    "cpu": ("Kısmen: CPU parametreleri HW Config binary'sinde, tam okunmuyor",
+            "Local data yetersizliği ve OB1 PIP / OB85 ayarları download sırasında ortaya çıkar"),
+    "batch_rc": ("Hayır: BATCH / Route Control ayrı projedir", "Ürün yükseltme yolu ve lisans kalemleri eksik kalır"),
+    "archive_move": ("Hayır: runtime arşiv backup'ta yok", "Arşiv taşıma ve PH aktarım planı yapılamaz; veri kaybı riski"),
+    "gsd": ("Hayır: GSD / GSDML dosyaları cihaz üreticisindedir", "3. parti cihazlar V10 ES'te tanımlanamaz; HW Config açılmayabilir"),
+    "hardening": ("Hayır: PC ve ağ security ayarları backup'ta yok",
+                  "Yükseltmede korunacak security ayarları bilinmez; yükseltme sonrası haberleşme / erişim kopabilir"),
+    "fsys": ("Kısmen: F-block'lar okunur; şifre ve F parametreleri okunmaz",
+             "Update Block Types / compile durur; safety acceptance planlanamaz"),
+    "fw_actual": ("Hayır: backup proje (yapılandırılmış) FW'yi taşır; AS'teki gerçek FW online okunur",
+                  "Released Modules uyumu proje FW'sine göre değerlendirilir; gerçek FW farklıysa CPU / modül yükseltmesi atlanabilir"),
+    "dp_pn": ("Kısmen: HW Config okunamayan station'larda DP / PN slave listesi çıkarılamaz",
+              "Saha cihazları ve ET 200 modülleri uyumluluk kontrolüne girmez"),
+    "custom_src": ("Hayır: kaynak (.awl / .scl) bulunamadı; yalnız compile edilmiş block var",
+                   "Custom block'lar yeniden compile edilemez; hedef sürümde interface değişirse düzeltme yapılamaz"),
+    "media": ("Hayır: kurulum medyası backup'ta yok", "Temiz kurulum / yerinde update planlanamaz; kurulum gecikir"),
+    "downtime": ("Hayır: izinli duruş ve CPU STOP bilgisi proje dosyasında yok",
+                 "Download sınıfı (complete / TCiR) uygulanabilirliği ve bakım penceresi belirlenemez"),
+    "netdraw": ("Kısmen: NetPro bağlantıları var; fiziksel ağ topolojisi yok",
+                "Switch / firewall / segment ayrımı bilinmez; ağ kaynaklı kopmalar öngörülemez"),
+    "edd": ("Hayır: EDD / PDM cihaz tanımları backup'ta yok", "PDM ile parametrelenen cihazlar V10 PDM'de açılamayabilir"),
+    "time_src": ("Hayır: saat kaynağı yapılandırması okunmadı", "Time master ve V5 uyumlu mod kararı verilemez; zaman damgası kayması riski"),
+}
+
+
+def _with_matrix(r: DataRequest) -> DataRequest:
+    if r.backup_can and r.impact:
+        return r
+    can, imp = _MATRIX.get(r.key, ("", ""))
+    return replace(r, backup_can=r.backup_can or can, impact=r.impact or imp)
+
+
 def data_requests(o) -> list[DataRequest]:
-    """Backup'ta olmayan / okunamayan ve dışarıdan alınması gereken veri (neden + nereden alınır). `o`: Analysis veya Inventory."""
+    """Backup'ta olmayan / okunamayan ve dışarıdan alınması gereken veri (neden + nereden alınır + backup sağlar mı +
+    sağlanmazsa etkisi). `o`: Analysis veya Inventory."""
+    return [_with_matrix(r) for r in _data_requests(o)]
+
+
+def _data_requests(o) -> list[DataRequest]:
     from .readiness import VAR, cov_facts, coverage_table
     f = cov_facts(o)
     st = {r.key: r for r in coverage_table(o)}
@@ -555,6 +622,39 @@ def data_requests(o) -> list[DataRequest]:
         out.append(DataRequest("fsys", "F-System bilgileri (F program şifresi, F-monitoring time, S7 F Systems / Safety Matrix sürümü)",
                                "Update Block Types / compile'da F program şifresi sorulur; F-monitoring time switchover süresinden uzun olmalı",
                                "Müşteri / safety sorumlusu; HW Config F parametreleri"))
+    has_as = bool(f["as_n"] or f["folders_full"])
+    if has_as:
+        out.append(DataRequest("fw_actual", "Online CPU ve modül firmware listesi (gerçek FW, her AS için)",
+                               "Backup'taki değer " + FW_CONFIGURED_NOTE + "; Released Modules uyumu gerçek FW'ye göre kesinleşir",
+                               "SIMATIC Manager > Accessible Nodes / Module Information veya HW Config online (Ekip + Müşteri erişimi)",
+                               OWNER_CUSTOMER))
+    if f["as_n"] and (not f["hw_read"] or f["hw_unread"]):
+        out.append(DataRequest("dp_pn", "DP / PN slave ve ET 200 cihaz listesi (HW Config okunamayan station'lar)",
+                               "HW Config okunamadığı için saha cihazları uyumluluk kontrolüne giremedi",
+                               "Müşteri; HW Config export (.cfg) veya station listesi"))
+    if has_as and not f["src_files"]:
+        out.append(DataRequest("custom_src", "Custom block ve custom library kaynakları (.awl / .scl / library projesi)",
+                               "Backup'ta kaynak dosya yok; custom block'ların yeniden compile edilmesi ve interface değişiklikleri için kaynak gerekir",
+                               "Müşteri / integratör; kaynak (source) klasörü veya ayrı library projesi"))
+    if has_as or f["os_n"]:
+        out.append(DataRequest("media", "Kurulum medyası ve lisans dosyaları (Windows, SQL Server, PCS 7 V10.0 SP2, library'ler)",
+                               "Temiz kurulum gereken rollerde (ES, OS server, PH) medya ve sürüm uyumu önceden hazır olmalı",
+                               "Müşteri; Siemens indirme (SIOS) hesabı ve lisans sahibi"))
+        out.append(DataRequest("netdraw", "Ağ topolojisi çizimi (Plant bus / Terminal bus, switch, firewall, IP planı)",
+                               "Segment ayrımı, redundancy bağlantıları ve yükseltme sırasında kopacak hatlar buradan görülür",
+                               "Müşteri BT / OT sorumlusu; mevcut ağ dokümantasyonu"))
+    if has_as:
+        out.append(DataRequest("downtime", "İzinli duruş süresi ve CPU STOP izni (AS bazında)",
+                               "Complete download CPU STOP gerektirir; TCiR yalnız uygun CPU / FW'de mümkündür",
+                               "Müşteri üretim / bakım sorumlusu"))
+    if f["pdm_n"]:
+        out.append(DataRequest("edd", "PDM cihaz tanım dosyaları (EDD) ve cihaz listesi",
+                               "PDM ile parametrelenen cihazlar hedef PDM sürümünde bu tanımlarla açılır",
+                               "Cihaz üreticisi veya mevcut PDM kurulumunun EDD klasörü"))
+    if not f["time_sync_os"]:
+        out.append(DataRequest("time_src", "Saat senkronizasyonu kaynağı (NTP / time master, NetPro time-of-day modu)",
+                               "Backup'tan saat kaynağı okunamadı; yükseltme sonrası mod ve master korunmalı",
+                               "Müşteri; NTP sunucusu ve time master AS / PC bilgisi"))
     return out
 
 
@@ -576,7 +676,18 @@ def site_checks(o) -> list[SiteCheck]:
     ]
     if f["as_n"] or f["folders_full"]:
         out.append(SiteCheck("online_as", "Online AS ↔ ES karşılaştırması (son compile / download zamanı)", "Her AS (online) ve ES",
-                             "Backup online CPU'yu göstermez: AS'teki program ES projesiyle aynı mı sahada görülür"))
+                             "Offline proje = online AS eşitliği backup'tan doğrulanamaz: AS'teki program ES projesiyle aynı mı sahada görülür"))
+        out.append(SiteCheck("fw_actual", "CPU ve modüllerin gerçek firmware sürümü (online)", "Her AS: Module Information / HW Config online",
+                             "Backup " + FW_CONFIGURED_NOTE + "; Released Modules uyumu gerçek FW ile kesinleşir"))
+        out.append(SiteCheck("redundancy", "H-system redundancy durumu (master / reserve, sync, son switchover)", "H AS'ler (online)",
+                             "Redundancy durumu backup'ta yok; TCiR ve sıralı download yalnız sağlıklı redundant çiftte uygulanır"))
+        out.append(SiteCheck("cpu_stop", "CPU STOP izni ve izinli duruş süresi", "Her AS; üretim / bakım sorumlusu",
+                             "Complete download CPU STOP gerektirir; izin yoksa download sınıfı değişir", OWNER_CUSTOMER))
+        out.append(SiteCheck("topology", "Ağ topolojisi (Plant bus / Terminal bus, switch, segment, firewall)", "ES, AS CP'leri, switch'ler",
+                             "Backup'ta fiziksel topoloji yok; yükseltmede kopacak hatlar ve erişim yolu buradan belirlenir"))
+        if not f["hw_read"] or f["hw_unread"]:
+            out.append(SiteCheck("dp_pn", "DP / PN slave ve ET 200 cihaz listesi (gerçek)", "HW Config online / Accessible Nodes",
+                                 "HW Config backup'tan okunamadığı için saha cihazları sahada listelenir"))
         out.append(SiteCheck("cpu", "CPU local data, saat modu, OB1 PIP ve OB85 ayarları", "HW Config CPU properties (online / offline)",
                              "Update sonrası bu ayarlar kontrol edilir; download'da local data yetersizliği sahada görülür"))
     if f["os_n"]:
@@ -584,8 +695,27 @@ def site_checks(o) -> list[SiteCheck]:
                              "Online yapılan değişiklik ES'e alınmamış olabilir; backup çalışan projeyi göstermeyebilir"))
         out.append(SiteCheck("lifebeat", "Lifebeat Monitoring / OPC DA Server", "OS server ve client PC'leri",
                              "OS rolü başına beklenen lifebeat / OPC DA yapılandırması backup'ta okunmaz"))
-    out.append(SiteCheck("time", "Time synchronization (time master, NetPro time-of-day modu, WinCC Time Sync)", "ES / OS CP'leri, NetPro",
-                         "V5 uyumlu mod kullanımı ve saat kaynağı backup'tan okunmaz"))
+        out.append(SiteCheck("os_pair", "OS server çifti ve redundancy durumu (master / standby, senkron, partner)", "OS server PC'leri",
+                             "Çiftin gerçek durumu backup'ta yok; sıralı download ve switchover yalnız senkron çiftte uygulanır"))
+        out.append(SiteCheck("runtime_arch", "Runtime arşiv hacmi ve saklama süresi (WinCC arşivleri, PH aktarımı)", "OS server ve PH PC'leri",
+                             "Runtime arşiv backup'ta yok; arşiv taşıma ve disk ihtiyacı bu bilgiye bağlı"))
+    if f["os_n"] or f["pc_n"]:
+        out.append(SiteCheck("pc_roles", "Gerçek PC station rolleri (ES, OS server / standby / client, PH) ve bilgisayar adları", "Tüm PC'ler",
+                             "Backup'taki rol dağılımı proje yapılandırmasıdır; sahadaki gerçek rol ve PC sayısı yerinde doğrulanır"))
+    if not f["alm"]:
+        out.append(SiteCheck("alm", "Kurulu lisanslar (ALM License keys, PO ve archive tag)", "ES, OS server, PH PC'leri",
+                             "ALM export gelmediyse lisanslar sahada okunur; upgrade paketi adetleri buna bağlı", OWNER_TEAM))
+    out.append(SiteCheck("disk", "Disk boş alanı ve yedekleme alanı (ES, OS server, PH)", "ES, OS server, PH PC'leri",
+                         "Yükseltme ve migration geçici dosyaları ile arşiv taşıma için yeterli alan gerekir"))
+    out.append(SiteCheck("custom_drv", "Custom driver ve 3. parti haberleşme sürücüleri (OPC, seri, özel kart sürücüleri)", "ES ve OS PC'leri",
+                         "Sürücüler backup'ta yok; hedef Windows / PCS 7 sürümü ile uyumsuz sürücü haberleşmeyi keser"))
+    out.append(SiteCheck("av", "Antivirüs ve security yapılandırması (whitelisting, firewall, USB, uzaktan erişim)", "ES, OS server, PH PC'leri",
+                         "Kurulum ve compile sırasında antivirüs / whitelisting kuralları engel olabilir; ayarlar backup'ta yok",
+                         OWNER_CUSTOMER))
+    out.append(SiteCheck("maint", "Bakım penceresi ve geri dönüş planı", "Müşteri üretim / bakım sorumlusu",
+                         "Download ve OS geçişi için uygun pencere yoksa uygulama sırası değişir", OWNER_CUSTOMER))
+    out.append(SiteCheck("time", "Time synchronization (NTP / time master, NetPro time-of-day modu, WinCC Time Sync)", "ES / OS CP'leri, NetPro",
+                         "V5 uyumlu mod kullanımı ve saat kaynağı (NTP dahil) backup'tan okunmaz"))
     if f["ph_pcs"]:
         out.append(SiteCheck("ph", "Process Historian / Information Server sürümü ve update seviyesi", "PH PC'leri",
                              "PH sürümü backup'ta yok; OS server'lardan önce yükseltilir"))

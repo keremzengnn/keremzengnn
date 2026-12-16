@@ -252,7 +252,8 @@ def test_every_qa_check_has_a_firing_fixture():
                "qa_contra_offer_opc", "qa_contra_offer_model", "qa_contra_station_counts", "qa_contra_as_total",  # test_qa_contra.py
                "qa_coverage_table",  # test_coverage_table.py
                "qa_claims", "qa_contra_not_found_unsupported", "qa_contra_fw_unknown",  # test_behavior_guards.py
-                   "qa_reason_missing"}  # test_backup_map.py
+                   "qa_reason_missing",  # test_backup_map.py
+               "qa_zero_safety"}  # test_zero_safety_* (bu dosya) + test_negative_safety.py
     assert {c.__name__ for c in QA_CHECKS} == covered
 
 
@@ -340,3 +341,18 @@ def test_source_paths_flagged_in_findings(tmp_path):
 def test_render_json_clean_status():
     from pcs7_analyzer.report import _clean_json
     assert _clean_json({"a": [{"status": "bulunamadı, teyit edilmeli"}]}) == {"a": [{"status": "bulunamadı"}]}
+
+
+# ---------------- ZERO_SAFETY (144 / 145): kapsamsız negatif / sıfır iddiası ----------------
+def test_zero_safety_md_and_docx(tmp_path):
+    (tmp_path / "rapor.md").write_text("# Rapor\n\n- BATCH yok.\n- PDM: tespit edilmedi (1/3 kaynak okundu)\n", encoding="utf-8")
+    write_docx(tmp_path / "rapor.docx", _p("Bu OS projesinde 0 script bulundu."))
+    c = checks(tmp_path)
+    assert [i.where for i in c["ZERO_SAFETY"]] == ["rapor.md:3", "rapor.docx ¶1"]
+    assert all(i.level == HATA for i in c["ZERO_SAFETY"])
+
+
+def test_zero_safety_scoped_texts_pass(tmp_path):
+    (tmp_path / "rapor.md").write_text("- F-System kullanılmıyor (tüm HW export'larında F-I/O 0)\n"
+                                       "- 0 script (dosya sisteminde tespit edilmedi)\n", encoding="utf-8")
+    assert "ZERO_SAFETY" not in checks(tmp_path)

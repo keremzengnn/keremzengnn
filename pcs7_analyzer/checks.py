@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from . import docrefs
 from .fmt import fmt_date, fmt_month, fmt_num
 from .model import Confidence, Finding, Severity
+from .negative import zero_text
 from .parsers.comm_params import (ST_NO_CONN, ST_NO_PEER, ST_OK, ST_OTHER_PARTNER, ST_PARTNER_UNKNOWN, ST_PEER_ID_OTHER,
                                   ST_PEER_UNREAD)
 from .parsers.subblk import lang_name
@@ -265,7 +266,9 @@ def lib_lm(c, an):
         status = st.get("status", "")
         if status.startswith("kurulu, kullanılmıyor"):
             out.append(_f(c, f"{b.as_label}: Logic Matrix kurulu, kullanılmıyor ({st.get('blocks', 0)} LM block tipi, instance "
-                             f"{st.get('instances', 0)}, WinCC'de LM tag/mesajı 0). Kaldırılması veya library update ile "
+                             f"{st.get('instances', 0)}, "
+                             f"{zero_text(st.get('wincc', 0), 'LM tag/mesajı', read=True, scope='WinCC export' + chr(39) + 'larında')}"
+                             "). Kaldırılması veya library update ile "
                              "taşınması kararı gerekir; tesis PC'lerinde ayrı Logic Matrix Viewer olup olmadığı kontrol edilmeli.",
                           [b.info.dbf], scope=b.as_label, severity=L))
         else:
@@ -2048,8 +2051,9 @@ def os_web_option(c, an):
     answer = ist.get("web_server") if ist is not None and hasattr(ist, "get") else None
     if not hit:
         if answer is True:
-            return [_f(c, "Teklif ister formunda Web server isteniyor; backup'taki OS klasörlerinde Web Navigator "
-                          "yapılandırması yok.", [])]
+            where = (f"okunan {len(ok)} OS klasöründe Web Navigator yapılandırması yok (dosya tespit edilmedi; ayrı Web server "
+                     "PC'si olabilir)" if ok else "OS klasörleri taranamadı: Web Navigator yapılandırması tespit edilmedi")
+            return [_f(c, f"Teklif ister formunda Web server isteniyor; {where}.", [])]
         return []
     note = ""
     if answer is False:

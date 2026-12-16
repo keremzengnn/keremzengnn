@@ -606,6 +606,7 @@ def dry_run_plan(an) -> list[list[str]]:
         rows.append([area, case, ", ".join(f.fid for f in fs if f.fid) or "-", owner, "; ".join(srcs)])
 
     dl = download_impact(an)
+    _dry_run_process_head(an, add)
     if an.as_folders:
         add("AS", "Download sonrası CPU RUN durumu ve diagnostic buffer'da hata yok (AS bazında).")
         add("AS", "Update Block Types sonrası entire program compile hatasız; block interface farkları kontrol edilir.",
@@ -639,7 +640,54 @@ def dry_run_plan(an) -> list[list[str]]:
         ["COMM_STD", "COMM_AS_AS", "COMM_ID_CONFLICT", "COMM_PEER_UNREAD"])
     add("Haberleşme", "Modbus TCP / Siemens add-on block'ları ile cihaz veri alışverişi.", ["LIB_MODBUS_TCP"])
     add("Haberleşme", "3rd party GSD cihazları V10 ES'te kuruldu ve cihaz diagnostic'i çalışıyor.", ["HW_GSD_3RD_PARTY"])
+    _dry_run_process_tail(an, add)
     return rows
+
+
+def _dry_run_process_head(an, add) -> None:
+    """Dry-run süreç adımları (hazırlık, baseline, migration). Kaynak yok = genel prosedür (iç); bulguya bağlı olanlar
+    yalnız bulgu varsa. Sertifikasyon / kabul testi / eğitim adımı yok (kapsam dışı)."""
+    has_as, has_os = bool(an.as_folders), bool(an.os_projects)
+    add("Hazırlık", "Orijinal backup salt-okur saklanır (hash alınır); üzerinde çalışılmaz, hiçbir adım orijinale yazmaz.")
+    add("Hazırlık", "Dry-run ayrı paket / klasör olarak açılır (orijinalin kopyası); canlı AS ve OS PC'lerine bağlantı yok.")
+    add("Hazırlık", "Hedef sürüm (V10.0 SP2) kurulu ayrı ES hazırlanır; kurulum yöntemi rol bazında 'update / temiz kurulum' tablosundan alınır.",
+        (), OWNER_BOTH)
+    add("Hazırlık", "Multiproject kopyada retrieve edilir; retrieve hataları ve eksik dosya uyarıları kaydedilir.")
+    if has_as:
+        add("Baseline", "Baseline compile: mevcut sürümde her AS için entire program compile; hata ve uyarı sayısı AS bazında kaydedilir.")
+        add("Baseline", "Baseline HW Config ve NetPro save and compile sonuçları (hata / uyarı) kaydedilir.")
+        add("Baseline", "Baseline block listesi (tür, numara, sürüm, author, instance sayısı) ve symbol table dışa alınır.")
+        add("Baseline", "Download etkisi (Ek A) AS bazında not edilir; dry-run sonuçları bununla karşılaştırılır.", (), OWNER_SIEMENS)
+    if has_os:
+        add("Baseline", "Baseline OS compile uyarıları ile picture / script / tag ve alarm sayıları kaydedilir.")
+    add("Migration", "Project upgrade (migration) çalıştırılır; migration log'u tam saklanır.", (), OWNER_BOTH)
+    add("Migration", "Migration log'undaki hata / uyarılar library ve interface bulgularıyla eşleştirilir.",
+        ["LIB_APL_V8", "LIB_MIXED_VERSIONS", "LIB_INTERFACE", "LIB_LEGACY_AUTHOR"], OWNER_BOTH)
+    add("Migration", "Master data'dan silinecek block'lar (OB_DIAG / OR_M_16 / OR_M_32) silinir, ardından library update yapılır.",
+        ["LIB_MASTERDATA_DELETE"], OWNER_SIEMENS)
+    add("Migration", "IM_DRV block'ları update öncesi system chart'tan taşınır.", ["IM_DRV"], OWNER_SIEMENS)
+    add("Migration", "SFC system block'ları (FB245 / FB246 / FB300, FC240...250) elle kopyalanır; complete compile yapılır.",
+        ["LIB_SFC"], OWNER_SIEMENS)
+    if has_as or has_os:
+        n = sum(1 for r in compile_sequence(an) if not r[3].startswith("Bu projede gerekmez"))
+        add("Migration", f"Compile sırası tablosundaki {n} uygulanabilir adım sırayla uygulanır; her adımın hata / uyarı sonucu kaydedilir.",
+            (), OWNER_BOTH)
+
+
+def _dry_run_process_tail(an, add) -> None:
+    """Dry-run sonrası baseline karşılaştırma ve kapanış adımları."""
+    has_as, has_os = bool(an.as_folders), bool(an.os_projects)
+    if has_as:
+        add("Karşılaştırma", "Baseline karşılaştırma: block sayısı, numara, sürüm ve interface farkları baseline listesiyle çıkarılır.")
+        add("Karşılaştırma", "Compile uyarı / hata sayısı baseline ile karşılaştırılır; yeni çıkan uyarılar tek tek incelenir.")
+        add("Karşılaştırma", "Symbol table ↔ block klasörü farkları baseline ile karşılaştırılır.", ["BLK_SYMBOL_MISMATCH", "BLK_UNUSED"])
+        add("Karşılaştırma", "Custom block compile uyarıları baseline ile karşılaştırılır; yeni uyarı kaynak ile düzeltilir.",
+            ["BLK_CUSTOM", "BLK_KNOW_HOW"])
+    if has_os:
+        add("Karşılaştırma", "OS picture / script / tag ve alarm sayıları baseline ile karşılaştırılır.")
+    add("Kapanış", "Dry-run'da çıkan sorunlar ve ölçülen compile / migration süreleri kaydedilir; saha uygulama planı güncellenir.")
+    add("Kapanış", "'Teyit edilecek noktalar' listesindeki maddeler dry-run sonuçlarıyla güncellenir; kapananlar listeden düşer.", (), OWNER_BOTH)
+    add("Kapanış", "Geri dönüş: orijinal backup'tan retrieve edilebildiği doğrulanır; dry-run paketi arşivlenir, orijinale geri yazılmaz.")
 
 
 def install_mode_rows(an) -> list[list[str]]:

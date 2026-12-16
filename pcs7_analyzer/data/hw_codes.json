@@ -8,7 +8,7 @@
   ],
   "structure": {
     "dp_master_system": {"code": 1314971, "confirmed": true, "evidence": "cfg DPSUBSYSTEM; OBJLEVEL 4; DPSUBSN-21 = cfg DP sistem no (22->1, 23->2, 6001->5980 ... 6005->5984)"},
-    "profinet_io_system": {"code": 1316787, "confirmed": false, "evidence": "OBJLEVEL 4, DPSUBSN 54/55 <-> cfg IOSUBSYSTEM 100/101 görüldü ama hiçbir cfg'de PN device yok; device ağacı doğrulanmadı"}
+    "profinet_io_system": {"code": 1316787, "confirmed": false, "evidence": "OBJLEVEL 4, DPSUBSN 54/55 <-> cfg IOSUBSYSTEM 100/101 görüldü ama hiçbir cfg'de PN device yok; device ağacı cfg ile doğrulanmadı. Bağımsız kanıt (cfg değil): bir projede 252/252 PN head'e S7Netze Ethernet node'u rol 65 ile bağlı (HwNode.pn_net_linked); IO system no = DPSUBSN + 46. confirmed=true yapılırsa hw_view PN yolu (subsys 'PN') açılır: karar sahibi koordinatör"}
   },
   "objlevel": [
     {"code": 5, "name": "station", "confirmed": true},
@@ -43,7 +43,25 @@
     "ts_adr": {"confirmed": true, "evidence": "207/207 slave, 4 cfg: S7Netze/S7NONFGX.tab node TS_ADR (adı + 01 00'dan 8 byte sonraki byte) == cfg DP adresi; node -> linkref -> lnk sayfası (rol 65) -> slave head, arayüz MODULN 2",
                "scope": "yalnız STEP 7 V5.5 / V5.7 ailesi; ofset tutmazsa adres boş"},
     "profinet_io_system_rel": {"codes": [1315881, 1315929, 1315876, 1315878], "confirmed": false,
-                               "evidence": "head -> PN IO system ilişkileri; cfg'de PN device yok, doğrulanmadı"}
+                               "evidence": "head -> PN IO system ilişkileri; cfg'de PN device yok, doğrulanmadı"},
+    "pn_device_no": {"field": "HOBJECT1.SUBSTATN (= HATTRME1 memo 111396: 01 00 00 00 <u32 LE> 00)", "confirmed": false,
+                     "evidence": "252 / 252 PN head'de SUBSTATN == memo u32; 5 dizinde benzersiz, boşluklu (silinmiş cihaz) -> HW Config 'Device number' adayı; cfg referansı yok, oluşturma sırası da olabilir"},
+    "subnet_baud": {"attribute": "S7Netze/S7NONFGX.tab '\\x08Baudrate\\x01\\x00' + 8 byte -> kod (subnet kaydı ve her DP node'u)", "confirmed": false,
+                    "table_kbps": {"0": 9.6, "1": 19.2, "2": 45.45, "3": 93.75, "4": 187.5, "5": 500, "6": 1500, "7": 3000, "8": 6000, "9": 12000},
+                    "anchors": "kod 4 / 6 / 9 üç projede TSLOT (415 MPI / 300 / 1000) ile tutarlı; 2 = tek GSD slave tipli bir master system.de görüldü; 0, 1, 3, 5, 7, 8 hiç görülmedi (sıra uzantısı)",
+                    "evidence": "subnet kaydı ile bağlı DP node'ları aynı kodu taşıyor (4 projede çelişki yok); .cfg referansı yok"}
+  },
+  "cpu_param_memos": {
+    "_comment": "HATTRME1 (IDM = CPU nesne ID, ATTRIIDM, MEMOARRAYM ham). confirmed=false: .cfg referansı yok; değerler S7-400 / S7-300 fabrika varsayılanlarıyla örtüşüyor (iç tutarlılık), hiçbir çıktıya bağlı değil.",
+    "110717": {"format": "TLV: <toplam uzunluk u8><tag u8><payload>; zincir sonda <= 1 artık byte ile biter (4 projede 16 / 16 CPU)", "confirmed": false,
+               "tags": {"2": "payload[0] = cycle load from communication %, payload[2:4] u16 BE = scan cycle monitoring time ms",
+                        "3": "payload[0:2] u16 LE = diagnostic buffer giriş sayısı",
+                        "4": "u16 LE x 29 = öncelik sınıfı 1..29 local data (birim KB varsayımı; kullanılmayan OB sınıfı 0)",
+                        "8": "u16 LE x 8 = OB40..47 öncelikleri (okunmuyor)", "12": "u16 LE x 4 = OB20..23 öncelikleri (okunmuyor)",
+                        "13": "6 byte x 9 = OB30..38: öncelik u8, 0, aralık u16 BE ms, faz u16 BE ms (fabrika 7..15 / 5000 2000 1000 500 200 100 50 20 10)",
+                        "18/21/22/43": "metin / ad tag'leri: okunmuyor"}},
+    "111139": {"format": "16 13 <u32 BE toplam local data byte> <u16 BE PII> <u16 BE PIQ> ...", "confirmed": false,
+               "evidence": "410-5H 65536 / 16384 / 16384, 417-5H 32768 / 3072 / 3072, 414-5H 16384 / 768 / 768 (+ bir 414'te 14336 / 2000 / 2000)"}
   },
   "fields": {
     "SUBSTATN": "merkezi: rack no; DP slave: slave oluşturma sırası (DP adresi DEĞİL; adres DBF'lerde bulunamadı)",

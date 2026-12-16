@@ -31,3 +31,17 @@ Dosya sahipliği ayrık: aynı anda koşan iki paket aynı dosyayı düzenlemez.
 | 15 | PK-7 HW derinliği (3, 5, 6, 17–20, 23, 25, 27, 47, 58, 0K–0M, 0Q, 0AD) | `parsers/hwtree.py`, `parsers/netze.py`, `parsers/netpro.py`, `hw_view.py`, `data/hw_codes.json` | `tests/test_hw_depth.py` | L | gerçek .cfg + backup çifti / yeni paket bekler (ACIK #3) |
 | 16 | Karar bekleyen: 70 Confidence MEDIUM (bulgu modeli), DRIVER71 sınıfı, download MANUAL kombinasyonları | - | - | - | kullanıcıda |
 | PK-1..PK-4, PK-6 | Forensic kapsam (29 alt sistem, forensic_coverage.json), çıktı korumaları + hüküm, OS_ check'leri, LOADPROT bağlama, compile / dry-run / kurulum tabloları | YAPILDI (checklist durumları güncellenecek); PK-7 (HW derinliği) gerçek .cfg + backup çifti bekliyor |
+
+### Prompt v2 paketleri (2026-12-16; liste ve kabul kriterleri `docs/PROMPT_V2_CHECKLIST.md` §5)
+
+| # | Paket | Sahip dosyalar | Test | Durum |
+|---|---|---|---|---|
+| 17 | P2-1 Dahili bulgu modeli (kanıt A–F, güven 4, neden K / L, risk, findings.json 131 alanları) | `model.py`, `readiness.py`, `unknown.py` | `tests/test_finding_model_v2.py` | sırada (paralel) |
+| 18 | P2-2 Forensic kapsam (backup türü, tamlık, parser durumu, kullanılmayan dosya, backup_map, kapsam %) | `forensics.py` (yeni), `discovery.py`, `cli.py`, `index_page.py` | `tests/test_forensics_v2.py` | sırada (paralel) |
+| 19 | P2-3 Sıfır / negatif sonuç güvenliği (BLK_UNUSED + XUTILS, QA kalıpları) | `qa.py`, `checks.py`, `negative.py` (yeni) | `tests/test_zero_negative.py` | sırada (paralel) |
+| 20 | P2-4 Hüküm 10 boyut + rapor Source / CMT satırları | `report.py`, `excel_report.py` | `tests/test_verdict_dims_v2.py` | sırada (paralel) |
+| 21 | P2-5 Müşteri girdi matrisi, saha planı, dry-run süreç adımları | `confirm.py`, `roadmap.py` | `tests/test_inputs_v2.py` | sırada (paralel) |
+| 22 | P2-6 Block kaynak izi + origin sınıfı + library türü | `parsers/source_trace.py` (yeni), `parsers/subblk.py`, `inventory.py`, `analyze.py`, `collect.py` | `tests/test_source_trace.py` | sırada (paralel) |
+| 23 | P2-7 HW derinliği + `.s7h` FW çapraz kontrolü (PK-7 ile birleşik) | `parsers/hwtree.py`, `parsers/hwconfig.py`, `parsers/netze.py`, `parsers/netpro.py`, `hw_view.py`, `data/hw_codes.json` | `tests/test_hw_depth.py` | `.s7h` kısmı hemen; geri kalanı gerçek örnek bekler |
+| 24 | P2-8 Tüketici bağlama (girdi matrisi sütunları, Source / CMT satırları) | `report.py`, `excel_report.py`, `inventory.py` | QA + rapor testleri | 20 ve 22 bitince |
+| 25 | Karar bekleyen K-1..K-7 (MEDIUM gösterimi, `_SC` sınıfı, `.s7h` FW, boyut / tamlık gösterimi, CFC, hedef sürüm) | - | - | kullanıcıda |

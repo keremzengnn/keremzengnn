@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from .fmt import fmt_num
 from .mlfb_info import describe
-from .model import Confidence
+from .model import CONFIDENCE_LEVELS, EVIDENCE_CLASSES, RISK_LEVELS, Confidence, Severity
 
 VAR, KISMEN, YOK, VERI_YOK = "Var", "Kısmen", "Yok", "VERİ YOK"
 KANIT, CIKARIM, VARSAYIM = "KANIT", "ÇIKARIM", "VARSAYIM"
@@ -361,6 +361,8 @@ REASON_CLASSES = {
     "D": "normalde proje backup'ında saklanmaz", "E": "online PLC gerekir", "F": "çalışan OS server / PC gerekir",
     "G": "ES / PC yazılım envanteri gerekir", "H": "ALM lisans verisi gerekir", "I": "müşteri dokümanı gerekir",
     "J": "3. parti üretici verisi gerekir",
+    "K": "ilişki için mühendislik aracı (SIMATIC Manager / HW Config / NetPro) gerekir",
+    "L": "backup bozuk veya eksik",
 }
 # Kullanıcıya düz Türkçe neden (harf kodu yok)
 REASON_PLAIN = {
@@ -368,6 +370,7 @@ REASON_PLAIN = {
     "D": "proje backup'ında normalde bulunmaz", "E": "online CPU'dan alınır", "F": "çalışan OS server / PC'den alınır",
     "G": "ES / PC'lerdeki kurulu yazılım listesinden alınır", "H": "ALM'den alınır", "I": "müşteri dokümanından alınır",
     "J": "3. parti üreticiden alınır",
+    "K": "SIMATIC Manager'da açılarak çözülür", "L": "backup eksik veya bozuk görünüyor",
 }
 # Dahili güven: high = dosyada birebir, medium = iki dolaylı kaynak uyumlu / gözlenmiş ama belgesiz kural, low = tek dolaylı kaynak.
 INTERNAL_CONF = ("high", "medium", "low")
@@ -378,13 +381,15 @@ _REASON_RULES = (        # (regex, sınıf): ilk eşleşen kazanır; NotChecked 
     (r"ALM|lisans|License", "H"),
     (r"müşteri(den|nin)|doküman|F program şifre|F-monitoring", "I"),
     (r"Configuration Studio|\.mdf|ERRORLOG|arşiv|archive|time sync|lifebeat", "D"),
+    (r"kesik|truncated|DBT yok|bozuk|okuma hatası|zip|tutarsız", "L"),
+    (r"eşlenemey|CFC bağlantı|DOTS|SFC iç yapı|PN device|CPU parametre|CPU properties|clock|OB85|OB1 PIP", "K"),
     (r"yok|bulunamadı|okunamadı|bulunamıyor|bilinmiyor", "A"),
     (r"tespit edilemedi|anlaşılmadı|çözülemedi|MC5LEN", "B"),
 )
 
 
 def classify_reason(text: str) -> str:
-    """NotChecked / VERİ YOK metninden DAHİLİ neden sınıfı (A–J). Eşleşme yoksa 'B' (okundu, anlaşılmadı)."""
+    """NotChecked / VERİ YOK metninden DAHİLİ neden sınıfı (A–L). Eşleşme yoksa 'B' (okundu, anlaşılmadı)."""
     for pat, cls in _REASON_RULES:
         if re.search(pat, str(text or ""), re.I):
             return cls
@@ -393,7 +398,8 @@ def classify_reason(text: str) -> str:
 
 # DAHİLİ girdi türü: eksik / dış girdi gereken alt sistemin verisi hangi türde bir girdiyle gelir (backup / export / customer / online).
 INPUT_KINDS = ("backup", "export", "customer", "online")
-_KIND_BY_REASON = {"E": "online", "F": "online", "G": "export", "H": "export", "I": "customer", "J": "customer", "D": "customer"}
+_KIND_BY_REASON = {"E": "online", "F": "online", "G": "export", "H": "export", "I": "customer", "J": "customer", "D": "customer",
+                  "K": "customer", "L": "customer"}
 
 
 def input_kind_of(r) -> str:
@@ -427,10 +433,16 @@ class CoverageRow:
         return [self.subsystem, self.expected, self.found, self.read, self.missing, self.external]
 
     def internal(self) -> dict:
+        kind = self.input_kind or input_kind_of(self)
+        missing = self.status != VAR
         return {"key": self.key, "subsystem": self.subsystem, "found": self.found, "read": self.read, "status": self.status,
                 "reason_class": self.reason, "reason": REASON_CLASSES.get(self.reason, ""), "confidence": self.internal_conf,
-                "input_kind": self.input_kind or input_kind_of(self), "found_path": list(self.found_path),
-                "extraction_method": self.method, "missing": self.missing, "external_input": self.external}
+                "confidence_level": ("NOT VERIFIABLE" if self.status == VERI_YOK else self.internal_conf.upper()),
+                "input_kind": kind, "found_path": list(self.found_path),
+                "extraction_method": self.method, "parser_method": self.method, "missing": self.missing,
+                "external_input": self.external,
+                "customer_input_required": missing and kind in ("customer", "export"),
+                "site_verification_required": missing and kind == "online"}
 
 
 def cov_facts(o) -> dict:
@@ -721,7 +733,7 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
     if f["cfg"]:
         add("pdm", "PDM", exp, yes(f["cfg"], ".cfg export"),
             f"Evet · {_n(f['pdm_n'], 'station')}'da PDM ile parametrelenmiş cihaz" if f["pdm_known"] and f["pdm_n"] else
-            ("Evet · PDM ile parametrelenmiş cihaz yok" if f["pdm_known"] else "Hayır"),
+            ("Evet · PDM cihaz nesnesi tespit edilmedi" if f["pdm_known"] else "Hayır"),
             "Kurulu PDM sürümü ve EDD library'leri backup'ta yok: hedef sürümle uyumu başka yoldan görülür",
             "Evet: Installed Software (PDM sürümü)", KISMEN, "G")
     else:
@@ -803,7 +815,7 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
     miss = "Local data boyutu, saat modu, OB1 PIP ve OB85 ayarları okunmadı: CPU properties HW Config'ten alınmalı"
     if hw:
         add("cpu_param", "CPU parametreleri", exp, hw_txt, "Hayır", miss, "Evet: HW Config CPU properties (offline proje veya export)",
-            KISMEN, "B")
+            KISMEN, "K")
     else:
         add("cpu_param", "CPU parametreleri", exp, "Hayır", "Hayır", miss, "Evet: HW Config CPU properties (offline proje veya export)", YOK, "A")
     # Time synchronization
@@ -897,7 +909,9 @@ def forensic_coverage(o) -> dict:
     return {"schema_version": FORENSIC_SCHEMA, "subsystem_count": len(rows),
             "backup_input_kinds": o.discovery.input_kinds(), "backup_kinds": o.discovery.input_kinds(),
             "backup_kind_labels": list(BACKUP_KINDS), "row_input_kinds": kinds,
-            "reason_classes": dict(REASON_CLASSES), "reason_counts": rc, "rows": rows}
+            "reason_classes": dict(REASON_CLASSES), "reason_counts": rc,
+            "evidence_classes": dict(EVIDENCE_CLASSES), "confidence_levels": list(CONFIDENCE_LEVELS),
+            "risk_levels": list(RISK_LEVELS), "rows": rows}
 
 
 # 0AS: backup tür etiket kümesi (DAHİLİ; `discovery.input_kinds`): proje / multiproject / OS-only / library / diagnostics / PC imajı
@@ -949,13 +963,15 @@ def backup_map(o) -> dict:
         n_unknown = len(unk.entries)
         for e in unk.entries[:_UNKNOWN_FILES_MAX]:
             unknown_files.append({"module": e.module, "path": mask(e.path) if e.path and e.path != "-" else "-",
-                                  "reason_class": e.cls()})
+                                  "reason_class": e.cls(), "parser_method": e.module,
+                                  "confidence_level": "NOT VERIFIABLE"})
     return {"schema_version": BACKUP_MAP_SCHEMA, "backup_kinds": d.input_kinds(),
             "projects": {"multiprojects": len(d.multiprojects), "projects": len(d.projects), "libraries": len(d.libraries),
                          "standalone_projects": len(standalone),
                          "standalone_examples": [mask(p) for p in standalone[:3]],
                          "block_folders": len(d.block_folders), "os_projects": len(real_os)},
             "scripts": scripts, "graphics": graphics, "archive_configuration": arch, "batch_rc": batch_rc,
+            "reason_classes": dict(REASON_CLASSES),
             "unknown_files": {"count": n_unknown, "listed": len(unknown_files), "entries": unknown_files}}
 
 
@@ -1110,8 +1126,112 @@ def findings_rows(an, include_unverified: bool = False) -> list[list[str]]:
     return rows
 
 
+# --- DAHİLİ bulgu modeli (docs/PROMPT_V2_CHECKLIST.md §1, 131): yalnız findings.json; kullanıcı çıktısına girmez ---
+# Dokümante Siemens kuralı (C): proje verisinden bağımsız kural satırı. B: kanıt yalnız dosya varlığı (marker).
+EVIDENCE_BY_CHECK = {
+    "LICENSES": "C", "OS_PO_INCREASE": "C", "OS_MIGRATION_VOLUME": "C", "LIC_ARCHIVE_TAGS": "C", "LIC_PDM_TAGS": "C",
+    "AS_MIN_PO_MEMORY": "C", "OS_LIMITS": "C", "PROJ_MIN_VERSION": "C",
+    "ARCHIVES": "B", "HW_GSD_3RD_PARTY": "B", "CAS_PH": "B",
+}
+# check -> kapsam anahtarı (`CoverageRow.key` / `_METHODS`); önek kuralları sonda
+SUBSYSTEM_BY_CHECK = {
+    "HW_GSD_3RD_PARTY": "gsd", "HW_CPU_PROPS": "cpu_param", "LIB_SFC": "sfc", "SFC_VISU": "sfc", "ARCHIVES": "runtime_archive",
+    "LIC_ARCHIVE_TAGS": "license", "LIC_PDM_TAGS": "pdm", "LICENSES": "license", "OS_PO_INCREASE": "license",
+    "AS_MIN_PO_MEMORY": "license", "OS_LIMITS": "license", "CAS_PH": "ph", "OS_PICTURE_TREE_PH": "ph",
+    "OS_TIME_SYNC": "time_sync", "BLK_SYMBOL_MISMATCH": "symbol", "LIB_MASTERDATA_DELETE": "master_data",
+    "LIB_MASTERDATA_DIFF": "master_data", "PROJ_MIN_VERSION": "project", "PROJ_STANDARD": "project",
+    "COMM_STD": "netpro", "OS_MIGRATION_VOLUME": "os", "WINCC_SCRIPT_RISK": "scripts", "OS_CUSTOM_PDL_SCRIPT": "scripts",
+}
+_SUBSYSTEM_PREFIX = (("HW_", "hw"), ("COMM_", "netpro"), ("LIB_", "blocks"), ("BLK_", "blocks"), ("LIC_", "license"),
+                     ("OS_", "os"), ("PROJ_", "project"), ("WINCC_", "os"), ("CONS_", "os"), ("OPC_", "os"))
+# check -> `confirm.site_checks` anahtarı (sahada doğrulanır)
+SITE_BY_CHECK = {"HW_CPU_PROPS": "cpu", "OS_TIME_SYNC": "time", "OS_LIFEBEAT": "lifebeat", "CONS_ES_SERVER": "os_run",
+                 "AS_MIN_PO_MEMORY": "online_as"}
+_ENG_SRC = re.compile(r"\.(dbf|dbt|cfg|s7h|s7p|mcp|mdf|asc|bmo|bac|pas|pdl|xml|log|db|lnk|umf)\b|ombstx|hOmSave7|wincproj|YDBs", re.I)
+_DOC_SRC = re.compile(r"^Doküman:|^\[\d|Readme|manual|Bölüm|FAQ|Katalog|genel prosedür|Released Modules", re.I)
+_CUSTOMER_REASONS = ("D", "E", "F", "G", "H", "I", "J", "L")      # dış girdi gerektiren nedenler (K: mühendislik aracı)
+_SITE_REASONS = ("E", "F", "K")
+
+
+def subsystem_of(check_id: str) -> str:
+    """Check -> kapsam anahtarı (`_METHODS` anahtarı); bilinmiyorsa 'project'."""
+    if check_id in SUBSYSTEM_BY_CHECK:
+        return SUBSYSTEM_BY_CHECK[check_id]
+    for pre, key in _SUBSYSTEM_PREFIX:
+        if check_id.startswith(pre):
+            return key
+    return {"IM_DRV": "blocks", "AS_SIZE": "blocks", "OPC_3RD_PARTY": "os"}.get(check_id, "project")
+
+
+def evidence_class_of(f) -> str:
+    """Bulgu -> A–F. HIGH: A (proje verisi) / B (dosya varlığı) / C (dokümante kural); LOW: D (confirm_action boş) / E.
+    LOW bulgu asla A / B / C almaz."""
+    if f.confidence != Confidence.HIGH:
+        return "E" if f.confirm_action else "D"
+    if f.check_id in EVIDENCE_BY_CHECK:
+        return EVIDENCE_BY_CHECK[f.check_id]
+    srcs = list(f.sources or [])
+    if any(_ENG_SRC.search(x) and not _DOC_SRC.search(x) for x in srcs):
+        return "A"
+    return "B" if any(("/" in x or "\\" in x) and not _DOC_SRC.search(x) for x in srcs) else "C"
+
+
+def confidence_level_of(f) -> str:
+    """HIGH / MEDIUM / LOW (bulgu). MEDIUM: LOW bulgu, en az iki farklı mühendislik kaynak türü (uzantı) uyumlu."""
+    if f.confidence == Confidence.HIGH:
+        return "HIGH"
+    kinds = {m.group(1).lower() for x in (f.sources or []) if (m := _ENG_SRC.search(x)) and m.group(1)}
+    return "MEDIUM" if len(kinds) >= 2 else "LOW"
+
+
+def risk_of(f) -> str:
+    """BLOCKER / HIGH / MEDIUM / LOW / INFORMATION (düşük önemli ve teyitsiz)."""
+    if f.blocking:
+        return "BLOCKER"
+    if f.severity is Severity.HIGH:
+        return "HIGH"
+    if f.severity is Severity.MEDIUM:
+        return "MEDIUM"
+    return "LOW" if f.confidence == Confidence.HIGH else "INFORMATION"
+
+
+def _split_sources(sources) -> tuple[list[str], list[str]]:
+    paths, docs = [], []
+    for x in sources or []:
+        (docs if _DOC_SRC.search(x) else paths).append(x)
+    return paths, docs
+
+
+def finding_model(f) -> dict:
+    """Bir bulgunun dahili model alanları (131). `f`: model.Finding."""
+    from .checks import CHECKS, action_for
+    from .report import dimension_of
+    ref = next((c.manual_ref for c in CHECKS if c.id == f.check_id), "")
+    sub = subsystem_of(f.check_id)
+    paths, docs = _split_sources(f.sources)
+    action, owner = action_for(f.check_id)
+    return {"finding_id": f.fid, "category": dimension_of(f.check_id), "subsystem": sub,
+            "project": "", "station": f.scope, "object": "", "current_value": "", "target_requirement": ref,
+            "risk": risk_of(f), "evidence_class": evidence_class_of(f), "confidence_level": confidence_level_of(f),
+            "backup_source_path": paths, "siemens_source": docs, "parser_method": _METHODS.get(sub, ""),
+            "customer_input_required": owner == "Müşteri",
+            "site_verification_required": f.check_id in SITE_BY_CHECK, "notes": ""}
+
+
+def not_checked_model(n: int, check_id: str, why: str) -> dict:
+    """Kontrol edilemeyen check'in dahili modeli (finding_id NC-001…)."""
+    from .report import dimension_of
+    cls = classify_reason(why)
+    sub = subsystem_of(check_id)
+    return {"finding_id": f"NC-{n:03d}", "category": dimension_of(check_id), "subsystem": sub, "risk": "NOT VERIFIED",
+            "evidence_class": "F", "confidence_level": "NOT VERIFIABLE", "parser_method": _METHODS.get(sub, ""),
+            "customer_input_required": cls in _CUSTOMER_REASONS,
+            "site_verification_required": cls in _SITE_REASONS or check_id in SITE_BY_CHECK}
+
+
 def findings_json(an) -> list[dict]:
-    """findings.json: her bulgu durum + güven + assumption (ÇIKARIM -> True, raporda sarı)."""
+    """findings.json: her bulgu durum + güven + assumption (ÇIKARIM -> True, raporda sarı) + dahili model (131: evidence_class,
+    confidence_level, risk, category / subsystem …). Dahili alanlar yalnız burada; kullanıcı çıktısında yok."""
     out = []
     for f in an.findings:
         d = f.to_dict()
@@ -1120,16 +1240,18 @@ def findings_json(an) -> list[dict]:
         d["assumption"] = d["guven"] != KANIT
         from .checks import action_for
         d["action"], d["owner"] = action_for(f.check_id)
+        d.update(finding_model(f))
         out.append(d)
-    for i, why in an.not_checked:      # DAHİLİ neden sınıfı (A–J) + güven; kullanıcı çıktısında yok
+    for n, (i, why) in enumerate(an.not_checked, 1):      # DAHİLİ neden sınıfı (A–L) + güven; kullanıcı çıktısında yok
         cls = classify_reason(why)
         out.append({"check_id": i, "status": VERI_YOK, "detail": why, "reason_class": cls,
-                    "reason": REASON_CLASSES[cls], "confidence": "low"})
+                    "reason": REASON_CLASSES[cls], "confidence": "low", **not_checked_model(n, i, why)})
     return out
 
 
 __all__ = ["backup_coverage", "coverage_table", "coverage_user_rows", "coverage_json", "forensic_coverage", "backup_map", "BACKUP_KINDS", "input_kind_of",
-           "INPUT_KINDS", "cov_facts", "classify_reason",
+           "INPUT_KINDS", "cov_facts", "classify_reason", "finding_model", "not_checked_model", "evidence_class_of",
+           "confidence_level_of", "risk_of", "subsystem_of", "EVIDENCE_BY_CHECK", "SUBSYSTEM_BY_CHECK", "SITE_BY_CHECK",
            "CoverageRow", "COVERAGE_COLUMNS", "REASON_CLASSES", "REASON_PLAIN", "IMPACT", "quote_inputs", "findings_rows", "findings_json", "finding_status", "conf_label",
            "status_counts", "FINDING_STATUSES", "ST_BLOCKER", "ST_RISK", "ST_INFO",
            "verified_findings", "unverified_findings", "VAR", "KISMEN", "YOK", "VERI_YOK",

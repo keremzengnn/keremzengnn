@@ -16,7 +16,7 @@ class UnknownEntry:
     reason: str
     where: str = ""      # alan adı / ofset
     raw: str = ""        # ham değer (kısaltılmış)
-    reason_class: str = ""   # DAHİLİ neden sınıfı A–J (boşsa `readiness.classify_reason`); yalnız unknown.log / forensic JSON
+    reason_class: str = ""   # DAHİLİ neden sınıfı A–L (boşsa `readiness.classify_reason`); yalnız unknown.log / forensic JSON
 
     def cls(self) -> str:
         if self.reason_class:
@@ -54,7 +54,9 @@ class UnknownRecorder:
         return head + "".join(e.line() + "\n" for e in self.entries)
 
     def to_list(self) -> list[dict]:
-        return [dict(asdict(e), reason_class=e.cls()) for e in self.entries]
+        return [dict(asdict(e), reason_class=e.cls(), parser_method=e.module, confidence_level="NOT VERIFIABLE",
+                     customer_input_required=e.cls() in ("D", "E", "F", "G", "H", "I", "J", "L"))
+                for e in self.entries]
 
     def class_counts(self) -> dict[str, int]:
         """Neden sınıfı -> kayıt sayısı (DAHİLİ; `quality.reason_class_counts`)."""

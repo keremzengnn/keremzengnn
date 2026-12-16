@@ -244,3 +244,114 @@ def summarize(items: list[MdfCounts]) -> dict[str, dict[str, int]]:
         for k, v in m.counts.items():
             d[k] = d.get(k, 0) + v
     return out
+
+
+# ---------------------------------------------------------------------------
+# Sütun şeması (syscolpars) -> sabit genişlikli sütun ofsetleri. Gerçek 5 OS .mdf'inde (2026-12-16) görülen sürümler arası
+# şema farkları (sütun eklenmiş / silinmiş, nvarchar <-> nchar) yüzünden ofsetler SABİT KODLANMAZ, tablodan hesaplanır.
+# Hiçbir hücre değeri / şifre alanı okunmaz: yalnız çağıranın istediği tamsayı sütunları.
+# ---------------------------------------------------------------------------
+_COLPARS_ID = 41
+# xtype -> sabit boyut (None = değişken uzunluk). Tanınmayan xtype: ofset zinciri orada kesilir (sonrası güvenilmez).
+_FIXED_XTYPE = {56: 4, 52: 2, 48: 1, 127: 8, 61: 8, 58: 4, 62: 8, 59: 4, 60: 8, 122: 4, 189: 8, 36: 16, 104: 1}
+_LEN_XTYPE = {175, 239, 173}                       # char / nchar / binary: boyut = length (bayt)
+_VAR_XTYPE = {231, 167, 165, 35, 99, 34, 241, 98}   # nvarchar / varchar / varbinary / text / ntext / image / xml / variant
+_INT_FMT = {56: "<i", 52: "<h", 48: "<B"}
+SECRET_COLUMNS = frozenset({"PASS", "PASSWORD", "PASSWORDHASH"})   # asla okunmaz
+
+
+@dataclass(frozen=True)
+class Col:
+    colid: int
+    name: str
+    xtype: int
+    length: int
+
+
+def table_columns(data: bytes) -> dict[str, list[Col]]:
+    """{TABLO ADI (büyük harf): [Col, ...] colid sırasıyla}: sysschobjs (34) adı + syscolpars (41) sütunları.
+    Sistem tablosu sayfaları küçük olduğundan tek geçiş yeter; çözülemezse boş sözlük."""
+    from .wincc_alg import _page_header, _page_rows
+    names: dict[int, str] = {}
+    cols: dict[int, list[Col]] = {}
+    for pg in range(len(data) // 8192):
+        h = _page_header(data, pg)
+        if h is None or h[1] not in (0, 1) or h[0] not in (_SYSSCHOBJS, _COLPARS_ID):
+            continue
+        for fx, vals in _page_rows(data, pg):
+            if not vals or len(fx) < 4:
+                continue
+            n = _dec(vals[0])
+            if not n:
+                continue
+            oid = struct.unpack_from("<i", fx, 0)[0]
+            if h[0] == _SYSSCHOBJS:
+                names.setdefault(oid, n)
+            elif len(fx) >= 17:
+                cols.setdefault(oid, []).append(Col(struct.unpack_from("<i", fx, 6)[0], n, fx[10],
+                                                    struct.unpack_from("<h", fx, 15)[0]))
+    out: dict[str, list[Col]] = {}
+    for oid, cl in cols.items():
+        if oid in names:
+            out.setdefault(names[oid].upper(), sorted(set(cl), key=lambda c: c.colid))
+    return out
+
+
+def _col_size(c: Col) -> int | None:
+    if c.xtype in _LEN_XTYPE:
+        return c.length if c.length > 0 else None
+    return _FIXED_XTYPE.get(c.xtype)
+
+
+def fixed_layouts(cols: list[Col], row_len: int) -> list[dict[str, tuple[int, int]]]:
+    """Sabit bölüm uzunluğu `row_len` olan satırlar için sütun adı (büyük harf) -> (ofset, xtype) adayları.
+    Silinmiş sütun (colid boşluğu) sabit alanda yer bırakabilir: fark (`row_len` - hesaplanan) tek boşluğa atanır;
+    birden çok boşlukta her boşluk ayrı aday olur (çağıran doğrulayıcıyla seçer). Uzunluk tutmuyorsa []."""
+    ordered = [c for c in cols if c.xtype not in _VAR_XTYPE]
+    sizes = [_col_size(c) for c in ordered]
+    if any(s is None for s in sizes):
+        # tanınmayan sabit tür: ondan sonrası güvenilmez; öncesi kullanılabilir (uzunluk kontrolü yapılamaz)
+        cut = sizes.index(None)
+        ordered, sizes = ordered[:cut], sizes[:cut]
+        known_total = None
+    else:
+        known_total = sum(sizes)
+    extra = 0 if known_total is None else row_len - known_total
+    if extra < 0:
+        return []
+    ids = [c.colid for c in cols]
+    gaps = [g for g in range(1, (max(ids) if ids else 0) + 1) if g not in set(ids)]
+    placements: list[int | None] = [None] if extra == 0 or not gaps else [*gaps, None]   # None: boşluk sonda
+    out = []
+    for g in placements:
+        off, lay, done = 0, {}, g is None or not extra
+        for c, s in zip(ordered, sizes):
+            if not done and c.colid > g:
+                # sütun bilgisi syscolpars'ta eksik (eski şema); boşluk adı '?<colid>' ile erişilebilir (ör. '?1' = ilk sütun)
+                lay[f"?{g}"] = (off, {4: 56, 2: 52, 1: 48}.get(extra, -1))
+                off += extra            # silinmiş sütunun bıraktığı boşluk, g'den sonraki ilk sütundan önce
+                done = True
+            lay[c.name.upper()] = (off, c.xtype)
+            off += s
+        out.append(lay)
+    return out
+
+
+def read_ints(fxs: list[bytes], cols: list[Col], names: list[str], validate=None) -> list[tuple] | None:
+    """Satırların sabit baytlarından istenen TAMSAYI sütunları (sütun adı büyük/küçük harf fark etmez), her satır bir tuple.
+    Şifre sütunları reddedilir. Sabit bölüm uzunluğu en sık görülen uzunluktur, farklı uzunluktaki satırlar atlanır.
+    `validate(rows)` False dönerse sıradaki ofset adayı denenir; hiçbiri tutmuyorsa None (sayı üretilmez)."""
+    want = [n.upper() for n in names]
+    if any(n in SECRET_COLUMNS for n in want):
+        raise ValueError("şifre sütunu okunmaz")
+    if not fxs:
+        return []
+    row_len = Counter(len(f) for f in fxs).most_common(1)[0][0]
+    for lay in fixed_layouts(cols, row_len):
+        if not all(n in lay and lay[n][1] in _INT_FMT for n in want):
+            continue
+        spec = [(lay[n][0], _INT_FMT[lay[n][1]]) for n in want]
+        rows = [tuple(struct.unpack_from(f, fx, o)[0] for o, f in spec) for fx in fxs if len(fx) == row_len]
+        if validate is None or validate(rows):
+            return rows
+    return None

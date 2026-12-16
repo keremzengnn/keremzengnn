@@ -188,6 +188,7 @@ class ChartInfo:
     source_lines: int = 0                          # kaynak olarak geçtiği satır (FC)
     instance_refs: int = 0                         # hedef DB 'chart.block' satırları
     instances: set[str] = field(default_factory=set)       # distinct 'chart.block' DB adı
+    instance_dbs: dict[str, int] = field(default_factory=dict)   # 'chart.block' -> DB numarası (hedef '[DBn]')
     fc_numbers: set[int] = field(default_factory=set)
     target_kinds: Counter = field(default_factory=Counter)  # FC -> DB, FB, ... (kaynak olduğu satırlar)
 
@@ -326,6 +327,8 @@ def _add_ref(sec: Section, line: str, ref: Ref) -> None:
             c = sec.charts[tname] = ChartInfo(name=tname, system=tname.startswith("@"))
         c.instance_refs += 1
         c.instances.add(inst)
+        if ref.target.number is not None:
+            c.instance_dbs[inst] = ref.target.number
 
 
 def chart_summary(lr: LoadRefs) -> dict:

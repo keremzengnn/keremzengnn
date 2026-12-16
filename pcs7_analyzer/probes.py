@@ -1241,6 +1241,36 @@ def _chart_probe(src) -> list[str]:
         out += _log_shapes(src, gen)
     except Exception as ex:  # noqa: BLE001
         out.append(f"- log şekli: okunamadı ({type(ex).__name__})")
+    try:
+        out += _chart_store_lines(src, dots)
+    except Exception as ex:  # noqa: BLE001
+        out.append(f"- chart kayıtları (DOTS02): okunamadı ({type(ex).__name__})")
+    return out
+
+
+def _chart_store_lines(src, dots: dict) -> list[str]:
+    """ES_LOC/<n>/ENV/DOTS02.DAT chart kayıt sayımı (`parsers.cfc_charts`); yalnız sayı / sınıf dağılımı, ad yazılmaz."""
+    from .parsers import cfc_charts as cc
+    es = [e for e in dots.get(("es_loc", "env"), []) if e.name.upper() == "DOTS02.DAT" and 0 < e.size <= cc.MAX_BYTES]
+    if not es:
+        return []
+    out = []
+    for e in sorted(es, key=lambda x: x.rel)[:8]:
+        recs = cc.parse_records(bytes(src.read_bytes(e.rel)))
+        idx_rel = e.rel.rsplit("/", 1)[0] + "/DOTS00.IDX"
+        agree = ""
+        try:
+            ents = cc.parse_index(bytes(src.read_bytes(idx_rel)))
+            by: dict = {}
+            for n, i, t in ents:
+                if t == cc.OBJ_CHART:
+                    by.setdefault(i, set()).add(n)
+            agree = f"; IDX ad+ID örtüşmesi {sum(1 for r in recs if r.name[:22] in by.get(r.obj_id, ()))}/{len(recs)}"
+        except Exception:  # noqa: BLE001
+            agree = "; IDX okunamadı"
+        out.append(f"- chart kayıtları (DOTS02, klasör adı yazılmaz): {len(recs)} kayıt, CFC {sum(1 for r in recs if r.kind == cc.KIND_CFC)}, "
+                   f"SFC {sum(1 for r in recs if r.kind == cc.KIND_SFC)}, '@' sistem {sum(1 for r in recs if r.system)}, "
+                   f"sınıf dağılımı {_hist(Counter(r.group for r in recs), 10)}{agree}")
     return out
 
 

@@ -28,7 +28,7 @@ def compute(an) -> dict:
 
 
 def reason_class_counts(an, coverage_rows=None) -> dict:
-    """DAHİLİ neden sınıfı sayımı (A–J; kullanıcı çıktısında yok): kapsam satırları (Var olmayan), unknown.log kayıtları ve
+    """DAHİLİ neden sınıfı sayımı (A–L; kullanıcı çıktısında yok): kapsam satırları (Var olmayan), unknown.log kayıtları ve
     kontrol edilemeyen check'ler (`an.not_checked`). -> {"coverage": {sınıf: n}, "unknown": {...}, "not_checked": {...}}"""
     from .readiness import classify_reason, coverage_json
 

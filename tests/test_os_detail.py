@@ -251,3 +251,159 @@ def test_pdl_budget_limits_reading():
     d = od.os_detail(_Src(_os()), "P/wincproj/OSX", pdl_budget=1)
     assert d.embedded["examined"] == 1 and d.embedded["budget_skipped"] == 2
     assert d.status["embedded"].status == od.PARTIAL
+
+
+# --------------------------------------------------------------------------- .mdf şema okuma (syscolpars): sentetik
+def _colrow(oid: int, colid: int, name: str, xtype: int, length: int) -> bytes:
+    return _row(16, struct.pack("<ihiBih", oid, 0, colid, xtype, 0, length) + bytes(8), [name])
+
+
+def _schema_db(tables: dict, schema: dict) -> bytes:
+    """tables: ad -> satırlar; schema: ad -> [(colid, ad, xtype, uzunluk)] (syscolpars, sysschobjs kimliği 900+sıra)."""
+    from test_wincc_mdf import _page
+    cols = [_colrow(900 + i, c, n, x, ln) for i, name in enumerate(tables) for c, n, x, ln in schema.get(name, [])]
+    return _db(tables) + _page(cols, 41)
+
+
+def _osdb(db: bytes, name: str = "OSX"):
+    o = f"P/wincproj/{name}/"
+    return _Src({o + f"{name}.mcp": b"x", o + f"{name}.mdf": db}), f"P/wincproj/{name}"
+
+
+_UNIT_COLS = [(1, "CHANNELUNITID", 52, 2), (2, "CHANNELUNITNAME", 231, 512)]
+_CONN_COLS = [(1, "CONNECTIONID", 56, 4), (2, "MACHINEID", 52, 2), (3, "CHANNELUNITID", 52, 2), (4, "CONNECTIONNAME", 231, 512)]
+
+
+def _conn_tables(old: bool = False) -> tuple[dict, dict]:
+    units = [_row(2, struct.pack("<h", 0), ["Internal Tag"]), _row(2, struct.pack("<h", 5), ["Named Connections"]),
+             _row(2, struct.pack("<h", 6), ["TCP/IP"])]
+    if old:      # eski şema: 'Internal Tag' birimi yok, iç tag bağlantısı 0; CONNECTIONID syscolpars'ta yok (sabit alanın başı)
+        units = units[1:]
+        conns = [_row(4, struct.pack("<ihh", c, 0, u), [n]) for c, u, n in ((7, 5, "c1"), (8, 6, "c2"))]
+        cols = _CONN_COLS[1:]
+    else:
+        conns = [_row(4, struct.pack("<ihh", c, 0, u), [n]) for c, u, n in ((1, 0, "i"), (2, 5, "c1"), (3, 6, "c2"))]
+        cols = _CONN_COLS
+    return {"MCPTCHANNELUNIT": units, "MCPTCONNECTION": conns}, {"MCPTCHANNELUNIT": _UNIT_COLS, "MCPTCONNECTION": cols}
+
+
+def test_tags_internal_external_from_connection_unit():
+    t, s = _conn_tables()
+    cids = [1] * 5 + [2] * 3 + [3] * 2                                   # 5 iç, 5 dış (named 3 + tcp 2)
+    t["MCPTVARIABLEDESC"] = [_row(3, struct.pack("<ii", i, c), ["t%d" % i]) for i, c in enumerate(cids)]
+    s["MCPTVARIABLEDESC"] = [(1, "VARIABLEID", 56, 4), (2, "CONNECTIONID", 56, 4), (3, "VARIABLENAME", 231, 800)]
+    src, p = _osdb(_schema_db(t, s))
+    d = od.os_detail(src, p)
+    assert d.tags == {"internal": 5, "external": 5, "total": 10} and d.status["tags"].status == od.FOUND
+    assert d.sources["tags"].endswith("OSX.mdf")
+    assert "t1" not in str(d.tags) and not d.notes
+
+
+def test_tags_dropped_column_hole_and_old_schema_internal_zero():
+    """Silinmiş sütun sabit alanda boşluk bırakır (colid 2 yok); eski şemada iç tag CONNECTIONID = 0."""
+    t, s = _conn_tables(old=True)
+    cids = [0] * 6 + [7] * 30 + [8] * 10 + [99] * 1                      # 99: tanımsız kimlik -> unresolved (eşik %95)
+    t["MCPTVARIABLEDESC"] = [_row(4, struct.pack("<iii", i, 0, c), ["t"]) for i, c in enumerate(cids)]
+    s["MCPTVARIABLEDESC"] = [(1, "VARIABLEID", 56, 4), (3, "CONNECTIONID", 56, 4), (4, "VARIABLENAME", 231, 800)]
+    d = od.os_detail(*_osdb(_schema_db(t, s)))
+    assert d.tags == {"internal": 6, "external": 40, "total": 47, "unresolved": 1}
+
+
+def test_tags_not_validated_gives_no_numbers():
+    t, s = _conn_tables()
+    t["MCPTVARIABLEDESC"] = [_row(3, struct.pack("<ii", i, 500 + i), ["t"]) for i in range(20)]    # hiçbiri bağlantıda yok
+    s["MCPTVARIABLEDESC"] = [(1, "VARIABLEID", 56, 4), (2, "CONNECTIONID", 56, 4), (3, "VARIABLENAME", 231, 800)]
+    d = od.os_detail(*_osdb(_schema_db(t, s)))
+    assert d.tags == {} and d.status["tags"].status == od.NOT_PARSABLE
+    # şema (syscolpars) hiç yoksa da sayı yok, çökme yok
+    t2, _s2 = _conn_tables()
+    t2["MCPTVARIABLEDESC"] = [_row(3, struct.pack("<ii", 1, 1), ["t"])]
+    d2 = od.os_detail(*_osdb(_db(t2)))
+    assert d2.tags == {} and d2.status["tags"].status == od.NOT_PARSABLE and not d2.notes
+
+
+def test_users_groups_split_and_password_never_read():
+    secret = b"SECRT"
+    cols = [(1, "ID", 56, 4), (2, "NAME", 239, 6), (3, "PASS", 175, 5), (4, "GRPID", 56, 4), (5, "EXPTIME", 56, 4)]
+
+    def row(i, g):
+        return _fixed_row(struct.pack("<i", i) + b"n\x00a\x00m\x00" + secret + struct.pack("<ii", g, 1024))
+    rows = [row(10, 1000), row(12, 1000), row(13, 1001), row(1000, -1), row(1001, -1)]
+    conn_t, conn_s = _conn_tables()
+    t = {"PW_USER": rows, **conn_t}
+    s = {"PW_USER": cols, **conn_s}
+    d = od.os_detail(*_osdb(_schema_db(t, s)))
+    assert d.users["users"] == 3 and d.users["groups"] == 2 and d.users["users_groups"] == 5
+    assert secret.decode() not in str(d.users) + str(d.summary_rows())
+    from pcs7_analyzer.parsers.wincc_mdf import Col, read_ints
+    import pytest
+    with pytest.raises(ValueError):
+        read_ints([b"x" * 17], [Col(1, "PASS", 175, 5)], ["pass"])
+    with pytest.raises(ValueError):
+        read_ints([b"x" * 17], [Col(1, "PassWordHash", 175, 5)], ["PASSWORDHASH"])
+
+
+def test_users_split_rejected_when_group_references_do_not_fit():
+    """GRPID hiçbir grubu göstermiyorsa (yanlış ofset) kullanıcı / grup ayrımı yazılmaz, ham sayım kalır."""
+    cols = [(1, "ID", 56, 4), (2, "GRPID", 56, 4)]
+    rows = [_fixed_row(struct.pack("<ii", 10 + i, 777)) for i in range(6)]
+    conn_t, conn_s = _conn_tables()
+    d = od.os_detail(*_osdb(_schema_db({"PW_USER": rows, **conn_t}, {"PW_USER": cols, **conn_s})))
+    assert d.users["users_groups"] == 6 and "users" not in d.users and "groups" not in d.users
+
+
+def test_alarm_class_type_priority_counts():
+    conn_t, conn_s = _conn_tables()
+    classes = [_fixed_row(struct.pack("<i", c)) for c in (1, 2, 3)]
+    msgs = [_fixed_row(struct.pack("<iiii", i, c, 10 + c, p)) for i, (c, p) in enumerate([(1, 0), (1, 0), (2, 5), (2, 0), (1, 16)])]
+    t = {"MSClass": classes, "MSMsgs": msgs, **conn_t}
+    s = {"MSClass": [(1, "NAME", 56, 4)], "MSMsgs": [(1, "NR", 56, 4), (2, "CLASS", 56, 4), (3, "TYPE", 56, 4), (4, "Priority", 56, 4)],
+         **conn_s}
+    d = od.os_detail(*_osdb(_schema_db(t, s)))
+    assert d.alarm["classes"] == 3 and d.alarm["messages"] == 5
+    assert d.alarm["classes_used"] == 2 and d.alarm["types_used"] == 2 and d.alarm["priorities"] == 3
+    assert d.alarm_by_class == {1: 3, 2: 2} and d.alarm_priorities == {0: 3, 5: 1, 16: 1}
+
+
+def test_text_library_fill_gives_project_languages():
+    conn_t, conn_s = _conn_tables()
+    rows = [_row(3, struct.pack("<i", i), ["a%d" % i, "b" if i < 2 else ""]) for i in range(10)]
+    t = {"TXTLanguages": [_fixed_row(struct.pack("<i", 0x0409) + bytes(36)), _fixed_row(struct.pack("<i", 0x0407) + bytes(36))],
+         "TXTTABLE": rows, **conn_t}
+    s = {"TXTTABLE": [(1, "TEXTID", 56, 4), (2, "L1033", 231, 800), (3, "L1031", 231, 800)], **conn_s}
+    d = od.os_detail(*_osdb(_schema_db(t, s)))
+    assert d.languages == ["de-DE", "en-US"] and d.languages_filled == ["en-US"]
+    assert d.language_fill == {"en-US": 10, "de-DE": 2}
+    # silinmiş değişken sütun araya girerse (colid boşluğu) indeksler güvenilmez: yazılmaz
+    s["TXTTABLE"] = [(1, "TEXTID", 56, 4), (2, "L1033", 231, 800), (4, "L1031", 231, 800)]
+    d = od.os_detail(*_osdb(_schema_db(t, s)))
+    assert d.languages_filled == [] and d.language_fill == {}
+
+
+def test_existing_checks_consume_tags_and_split_users(monkeypatch):
+    from pcs7_analyzer import checks
+    det = od.OsDetail("OSX", tags={"internal": 5, "external": 7, "total": 12}, users={"users_groups": 5, "users": 3, "groups": 2})
+    det.sources = {"connections": "P/OSX.mdf", "users": "P/OSX.mdf"}
+    o = SimpleNamespace(info=SimpleNamespace(name="OSX"))
+    monkeypatch.setattr(checks, "_os_details_of", lambda an: [(o, det)])
+    by_id = {c.id: c for c in checks.CHECKS}
+    tag = checks.os_tag_kind(by_id["OS_TAG_KIND"], None)
+    assert len(tag) == 1 and "5 iç, 7 dış tag" in tag[0].detail
+    usr = checks.os_user_admin(by_id["OS_USER_ADMIN"], None)
+    assert len(usr) == 1 and "3 kullanıcı, 2 grup" in usr[0].detail
+    det.tags = {}
+    import pytest
+    with pytest.raises(checks.NotChecked):
+        checks.os_tag_kind(by_id["OS_TAG_KIND"], None)
+
+
+def test_fixed_layouts_holes_and_mixed_row_lengths():
+    from pcs7_analyzer.parsers.wincc_mdf import Col, fixed_layouts, read_ints
+    cols = [Col(2, "A", 52, 2), Col(3, "B", 56, 4), Col(4, "V", 231, 100), Col(5, "C", 56, 4)]
+    lay = fixed_layouts(cols, 14)                # colid 1 (4 bayt) silinmiş: boşluk A'dan önce
+    assert lay[0]["?1"] == (0, 56) and lay[0]["A"][0] == 4 and lay[0]["B"][0] == 6 and lay[0]["C"][0] == 10
+    assert fixed_layouts(cols, 10)[0]["A"][0] == 0 and fixed_layouts(cols, 3) == []
+    # en sık uzunluk dışındaki satırlar (eski sayfa kalıntısı) atlanır
+    fxs = [struct.pack("<hi", i, i * 2) for i in range(5)] + [b"x" * 40]
+    assert read_ints(fxs, [Col(1, "A", 52, 2), Col(2, "B", 56, 4)], ["a", "b"]) == [(i, i * 2) for i in range(5)]
+    assert read_ints(fxs, [Col(1, "A", 52, 2), Col(2, "B", 56, 4)], ["a", "b"], validate=lambda r: False) is None

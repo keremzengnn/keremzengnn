@@ -16,6 +16,18 @@ class Confidence(str, Enum):
     LOW = "low"          # heuristic / teyit edilmeli
 
 
+# DAHİLİ bulgu modeli (docs/PROMPT_V2_CHECKLIST.md §1): yalnız findings.json / forensic_coverage.json / backup_map.json /
+# unknown.log. Kullanıcı çıktısında (rapor, Excel, envanter, index, teklif) bu etiketler geçmez; `Confidence` / `verified` değişmez.
+EVIDENCE_CLASSES = {
+    "A": "VERIFIED PROJECT FACT", "B": "VERIFIED BACKUP FILE FACT", "C": "DOCUMENTED SIEMENS REQUIREMENT",
+    "D": "ENGINEERING INTERPRETATION", "E": "RISK / HYPOTHESIS", "F": "CUSTOMER INPUT REQUIRED",
+}
+CONFIDENCE_LEVELS = ("HIGH", "MEDIUM", "LOW", "NOT VERIFIABLE")       # MEDIUM / NOT VERIFIABLE yalnız JSON'da türetilir
+RISK_LEVELS = ("BLOCKER", "HIGH", "MEDIUM", "LOW", "INFORMATION", "NOT VERIFIED")
+# LOW güvenli bulgu bu sınıfları alamaz (D / E asla A / B / C)
+EVIDENCE_VERIFIED = ("A", "B", "C")
+
+
 @dataclass
 class Finding:
     check_id: str

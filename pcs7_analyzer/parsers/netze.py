@@ -13,6 +13,10 @@ Format:
   rol 65 = HW arayüzü (unit = slave head), rol 9 = subnet, rol 11 = station.
 - Kural: slave adresi = head'e bağlı node'lardan, arayüz nesnesinin MODULN == 2 olanının TS_ADR'si (PA/DP master gibi ikinci
   arayüz MODULN 4 = master tarafı, onun adresi seçilmez). Değer tek değilse adres boş.
+- Bus parametreleri (PROFIBUS / MPI subnet kaydı ve her DP node'u): ad önekli attribute `\x08Baudrate\x01\x00` (aynı biçim: `TSLOT`,
+  `HSA`); değer = addan 8 byte sonraki byte (TSLOT: u16 LE). Baud kodu -> hız `BAUD_KBPS`: kod 4 / 6 / 9 üç projede TSLOT ile
+  tutarlı (187.5 kbit/s MPI 415, 1.5 Mbit/s 300, 12 Mbit/s 1000); kalan kodlar aynı sıranın uzantısı (ÇIKARIM). .cfg referansı YOK:
+  güven her zaman 'low', hiçbir çıktıya bağlanmaz (`NetSubnet.baud_*`, `HwNode.dp_baud*`).
 Ethernet IP (attribute 0x0FE2) okunabilir ama `NetNode.ip` yalnız bellekte tutulur; hiçbir rapor / log / prob çıktısına girmez.
 """
 from __future__ import annotations
@@ -32,6 +36,45 @@ _IP = re.compile(rb"\xe2\x0f\x00\x00\xe2\x0f\x00\x00\x00")
 _IPVAL = re.compile(rb"\x08([0-9A-F]{8})")
 _REL_TAB = "s7netze/s7nonfgx.tab"
 _REL_LNK = "s7netze/s7nonfgx.lnk"
+_ANYHDR = re.compile(rb"([\x01-\x0f])[\x51\x52]\x14\x00(.{4})\x00{8}\x01\x20\x11\x00", re.S)
+_BAUD = re.compile(rb"\x08Baudrate\x01\x00")
+_TSLOT = re.compile(rb"\x05TSLOT\x01\x00")
+_HSA = re.compile(rb"\x03HSA\x01\x00")
+T_MPI_SUBNET = 1331457
+# PROFIBUS baud kodu (Baudrate attribute değeri) -> kbit/s. 4 / 6 / 9 gerçek projelerde TSLOT ile tutarlı bulundu (yukarıda);
+# diğerleri aynı sıranın uzantısı (9.6, 19.2, 45.45, 93.75, 187.5, 500, 1500, 3000, 6000, 12000). .cfg ile teyit edilmedi.
+BAUD_KBPS = {0: 9.6, 1: 19.2, 2: 45.45, 3: 93.75, 4: 187.5, 5: 500.0, 6: 1500.0, 7: 3000.0, 8: 6000.0, 9: 12000.0}
+BAUD_ANCHORS = frozenset({4, 6, 9})
+# kod -> beklenen TSLOT (t_bit): DP profili <= 187.5k = 100, 500k = 200, 1.5M = 300, 3M = 400, 6M = 600, 12M = 1000; MPI 187.5k = 415
+_TSLOT_OK = {**{c: {100} for c in range(0, 5)}, 4: {100, 415}, 5: {200}, 6: {300}, 7: {400}, 8: {600}, 9: {1000}}
+
+
+def baud_label(kbps: float | None) -> str:
+    """9.6 -> '9.6 kbit/s', 1500 -> '1.5 Mbit/s' (None -> '')."""
+    if kbps is None:
+        return ""
+    return f"{kbps / 1000:g} Mbit/s" if kbps >= 1000 else f"{kbps:g} kbit/s"
+
+
+def bus_params(seg: bytes) -> dict:
+    """Bir nesne bloğundan (başlıktan bir sonraki başlığa kadar) {'baud_code', 'tslot', 'hsa'}; bulunamayan anahtar yazılmaz."""
+    out: dict = {}
+    m = _BAUD.search(seg)
+    if m and m.end() + 8 < len(seg):
+        out["baud_code"] = seg[m.end() + 8]
+    m = _TSLOT.search(seg)
+    if m and m.end() + 9 < len(seg):
+        out["tslot"] = int.from_bytes(seg[m.end() + 8:m.end() + 10], "little")
+    m = _HSA.search(seg)
+    if m and m.end() + 8 < len(seg):
+        out["hsa"] = seg[m.end() + 8]
+    return out
+
+
+def _segments(tab: bytes) -> list[tuple]:
+    """[(başlık ofseti, alt tip byte, 0x51 subnet | 0x52 node, nesne id, blok sonu)] tüm başlıklar, dosya sırasında."""
+    hs = [(m.start(), m.group(1)[0], tab[m.start() + 1], _u32(m.group(2))) for m in _ANYHDR.finditer(tab)]
+    return [(o, sub, cls, i, hs[k + 1][0] if k + 1 < len(hs) else len(tab)) for k, (o, sub, cls, i) in enumerate(hs)]
 
 
 @dataclass
@@ -44,6 +87,7 @@ class NetNode:
     links: list = field(default_factory=list)  # [(unittyp, unitid, objtyp, objid, rol, x)]; doğrulanmadıysa []
     source: str = ""
     link_ok: bool = False
+    baud_code: int | None = None        # node kaydındaki Baudrate (subnet ile tutarlılık denetimi; ÇIKARIM)
 
 
 @dataclass
@@ -130,6 +174,13 @@ class NetSubnet:
     node_count: int                     # lnk'de bu subnet'e bağlı (rol 9) node'lar
     name: str = ""                      # subnet adı bu sürümde çözülmedi (boş); IP/mask asla okunmaz
     source: str = ""
+    baud_code: int | None = None        # PROFIBUS / MPI: Baudrate attribute değeri (ham)
+    baud_kbps: float | None = None      # tablo + node tutarlılığı sağlandıysa; aksi None
+    baud_label: str = ""                # '1.5 Mbit/s'
+    baud_conf: str = ""                 # '' | 'low' (.cfg referansı yok: baud her zaman düşük güven)
+    baud_note: str = ""                 # okunmadı / TSLOT beklenenle uyuşmuyor nedeni
+    tslot: int | None = None
+    hsa: int | None = None
 
 
 @dataclass
@@ -180,7 +231,48 @@ def build_structure(nodes: list, tab: bytes, rel: str = "") -> NetStructure:
         seen.add(sid)
         kind, label = _SUBTYPE.get(raw, ("OTHER", f"kod {raw}"))
         subs.append(NetSubnet(sid, kind, raw, label, by_subnet.get(sid, 0), "", f"{rel}: subnet {sid}"))
+    try:
+        _bind_baud(subs, nodes, tab)
+    except Exception:                                        # baud okuma yapıyı bozmaz (alanlar boş kalır)
+        pass
     return NetStructure(subs, nodes, unconnected, st, rel)
+
+
+def _bind_baud(subs: list, nodes: list, tab: bytes) -> None:
+    """PROFIBUS / MPI subnet kaydından baud kodu + TSLOT + HSA; subnet'e bağlı DP node'larının baud kodu ile tutarlıysa hız yazılır.
+    Güven her zaman 'low' (.cfg referansı yok)."""
+    segs: dict[int, tuple[int, bytes]] = {}
+    for off, sub, cls, oid, end in _segments(tab):
+        if cls == 0x51 and oid not in segs:
+            segs[oid] = (0x145100 | sub, tab[off:end])
+    node_codes: dict[int, set] = {}
+    for n in nodes:
+        if n.kind == "DP" and n.subnet_id is not None and n.baud_code is not None:
+            node_codes.setdefault(n.subnet_id, set()).add(n.baud_code)
+    for s in subs:
+        raw, seg = segs.get(s.subnet_id, (0, b""))
+        if raw not in (T_PB_SUBNET, T_MPI_SUBNET):
+            continue
+        p = bus_params(seg)
+        s.tslot, s.hsa = p.get("tslot"), p.get("hsa")
+        code = p.get("baud_code")
+        if code is None:
+            s.baud_note = "subnet kaydında Baudrate attribute'u yok"
+            continue
+        s.baud_code = code
+        if code not in BAUD_KBPS:
+            s.baud_note = f"bilinmeyen baud kodu {code}"
+            continue
+        seen = node_codes.get(s.subnet_id, set())
+        if seen and seen != {code}:
+            s.baud_note = "bağlı node'ların baud kodu subnet ile çelişiyor"
+            continue
+        s.baud_kbps, s.baud_conf = BAUD_KBPS[code], "low"
+        s.baud_label = baud_label(s.baud_kbps)
+        if s.tslot is not None and s.tslot not in _TSLOT_OK.get(code, set()):
+            s.baud_note = f"TSLOT {s.tslot} bu baud için beklenen değerlerle uyuşmuyor"
+        elif code not in BAUD_ANCHORS:
+            s.baud_note = "baud kodu tablosu bu kod için yalnız sıra uzantısı (ÇIKARIM)"
 
 
 def probe_lines(s: NetStructure) -> list[str]:
@@ -192,6 +284,9 @@ def probe_lines(s: NetStructure) -> list[str]:
     if unk:
         out.append(f"netze: çözülemeyen subnet tip kodları {unk}")
     out.append("netze: subnet adı bu sürümde çözülmedi (blob içinde ad alanı ofseti doğrulanmadı)")
+    codes = sorted({(x.baud_code, x.tslot) for x in s.subnets if x.baud_code is not None}, key=lambda t: (t[0], t[1] or 0))
+    if codes:
+        out.append("netze: PROFIBUS / MPI baud kodu, TSLOT çiftleri " + ", ".join(f"({c}, {t})" for c, t in codes))
     return out
 
 
@@ -200,6 +295,7 @@ def _parse(tab: bytes, lnk: bytes, rel: str, unknown) -> list[NetNode]:
     for m in _NODE.finditer(tab):
         heads.append((m.start(), T_PB_NODE if tab[m.start()] == 2 else T_ETH_NODE, _u32(m.group(1)), _u32(m.group(4))))
     starts = [h[0] for h in heads]
+    seg_end = {o: e for o, _s, _c, _i, e in _segments(tab)}
     ts: dict[int, int] = {}
     ips: dict[int, str] = {}
     for m in _TS.finditer(tab):
@@ -226,7 +322,8 @@ def _parse(tab: bytes, lnk: bytes, rel: str, unknown) -> list[NetNode]:
         else:
             ok = True
         subnet = next((e[3] for e in links if e[4] == ROLE_SUBNET), None)
-        out.append(NetNode(kind, nid, subnet, adr, ips.get(i, ""), links, f"{rel}: node {nid}", ok))
+        bc = bus_params(tab[off:seg_end.get(off, off)]).get("baud_code") if kind == "DP" else None
+        out.append(NetNode(kind, nid, subnet, adr, ips.get(i, ""), links, f"{rel}: node {nid}", ok, bc))
     return out
 
 

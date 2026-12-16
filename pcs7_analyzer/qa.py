@@ -903,6 +903,21 @@ def qa_contra_fw_unknown(q):
                 break
 
 
+def qa_zero_safety(q):
+    """144 / 145: kapsamsız negatif / sıfır iddiası ('BATCH yok', 'PDM kullanılmıyor', 'F-System: yok', '0 script') yazılmaz.
+    Doğru ifade: 'tespit edilmedi' (+ okunan kaynak sayısı) veya 'incelenmedi' (`negative.py`). Kapsam ifadeli cümle
+    ('tüm HW export'larında', 'okunan klasörlerde', 'denmez') ve tablo hücreleri ('|' ile ayrık, hazırlayan modül kapsamı doğrular) hariç."""
+    from .negative import absolute_claims
+    seen = Counter()
+    for where, t in _all_lines(q):
+        for claim in absolute_claims(t or ""):
+            key = where.split("/")[0].split(" ")[0]
+            if seen[key] < 5:
+                seen[key] += 1
+                yield Issue(HATA, "ZERO_SAFETY", f"kapsamsız negatif / sıfır iddiası: '{claim[:80]}' "
+                            "(doğrusu: 'tespit edilmedi' veya 'incelenmedi')", where)
+
+
 def qa_reason_missing(q):
     """Her VERİ YOK / kapsam 'Hayır' satırında neden var: findings.json VERİ YOK (detay + dahili sınıf), forensic_coverage.json
     Var olmayan satır (sınıf + eksik), rapor.xlsx 'Bulgular' VERİ YOK satırı (detay), kapsam tablosu 'Hayır' satırı (eksik ve etkisi)."""
@@ -938,7 +953,7 @@ QA_CHECKS = [qa_unreadable,
              qa_contra_as_count, qa_contra_blocker, qa_contra_fsystem, qa_contra_confirm_count, qa_contra_index_counts,
              qa_contra_logic_matrix, qa_contra_accessory, qa_contra_clients,
              qa_contra_offer_opc, qa_contra_offer_model, qa_contra_station_counts, qa_contra_as_total, qa_coverage_table,
-             qa_claims, qa_contra_not_found_unsupported, qa_contra_fw_unknown, qa_reason_missing]
+             qa_claims, qa_contra_not_found_unsupported, qa_contra_fw_unknown, qa_reason_missing, qa_zero_safety]
 
 
 def run_qa(folder: Path) -> tuple[list[Issue], QaInput]:

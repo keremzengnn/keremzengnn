@@ -105,7 +105,11 @@ class OsDetail:
     status: dict = field(default_factory=dict)         # alan -> FieldStatus
     notes: list = field(default_factory=list)          # okuma hataları (müşteri metni yok)
     sources: dict = field(default_factory=dict)        # alan -> dosya yolu (göreli)
-    tags: dict = field(default_factory=dict)           # internal / external (MCPTVARIABLEDESC bağlantı ayrımı; okunamıyorsa boş)
+    tags: dict = field(default_factory=dict)           # internal / external / total [+ unresolved] (MCPTVARIABLEDESC bağlantı ayrımı; okunamıyorsa boş)
+    alarm_by_class: dict = field(default_factory=dict)       # MSMsgs CLASS numarası -> mesaj sayısı
+    alarm_priorities: dict = field(default_factory=dict)     # MSMsgs Priority -> mesaj sayısı
+    languages_filled: list = field(default_factory=list)     # TXTTABLE'da metni dolu (satırların >= %50'si) diller
+    language_fill: dict = field(default_factory=dict)        # dil adı -> TXTTABLE'da dolu satır sayısı
 
     def summary_rows(self) -> list[tuple[str, str, str]]:
         """Envanter için (Konu, Değer, Durum) satırları; değer metni müşteri adı içermez."""
@@ -462,6 +466,7 @@ class _Mdf:
     def __init__(self, data: bytes):
         from .wincc_alg import _page_header, table_keys
         self.data = data
+        self._schema = None
         self.keys = table_keys(data) or {}
         want = set(self.keys.values())
         self.pages: dict[tuple[int, int], list[int]] = {}
@@ -482,6 +487,21 @@ class _Mdf:
 
     def count(self, table: str) -> int | None:
         return sum(1 for _ in self.rows(table)) if self.has(table) else None
+
+    def cols(self, table: str):
+        """syscolpars sütun listesi (Col); şema okunamadıysa None."""
+        if self._schema is None:
+            from .wincc_mdf import table_columns
+            self._schema = table_columns(self.data)
+        return self._schema.get(table.upper()) or None
+
+    def ints(self, table: str, names: list[str], validate=None):
+        """Sabit genişlikli tamsayı sütunları (şifre sütunu reddedilir); şema / doğrulama tutmazsa None."""
+        from .wincc_mdf import read_ints
+        cl = self.cols(table)
+        if not cl or not self.has(table):
+            return None
+        return read_ints([fx for fx, _v in self.rows(table)], cl, names, validate)
 
 
 def _s(v: bytes) -> str:
@@ -720,7 +740,7 @@ def _side_mdf(files, pref, osname: str, suffix: str):
 def _mdf_part(src, det: OsDetail, files, pref, max_mdf: int) -> None:
     from .wincc_conn import parse_mdf_raw as parse_mdf
     main = _main_mdf(files, pref, det.os_project)
-    mdf_keys = ("connections", "languages", "time_sync", "picture_tree", "alarm", "archive", "users", "startup")
+    mdf_keys = ("connections", "languages", "time_sync", "picture_tree", "alarm", "archive", "users", "startup", "tags")
     if main is None:
         for k in mdf_keys:
             det.status[k] = FieldStatus(NOT_IN_BACKUP, "A", "OS projesi .mdf yok")
@@ -839,6 +859,12 @@ def _mdf_part(src, det: OsDetail, files, pref, max_mdf: int) -> None:
                    if v is not None}
     det.users = {k: v for k, v in (("users_groups", m.count("PW_USER")), ("areas", m.count("PW_AREA")),
                                    ("permissions", m.count("PW_PERM"))) if v is not None}
+    for name, fn in (("tags", _tags), ("users_split", _users_split), ("alarm_detail", _alarm_detail),
+                     ("text_fill", _text_fill)):
+        try:
+            fn(m, det)
+        except Exception as ex:  # noqa: BLE001 - şema okuma hatası diğer .mdf alanlarını bozmaz
+            det.notes.append(f"{name}: okunamadı ({type(ex).__name__})")
     det.options["lifebeat"] = m.has("LBM_INFO")
     det.status["alarm"] = FieldStatus(FOUND if det.alarm else NOT_PARSABLE, "" if det.alarm else "B", "satır sayısı (canlı kayıt)")
     det.status["users"] = FieldStatus(FOUND if det.users else NOT_PARSABLE, "" if det.users else "B",
@@ -880,6 +906,129 @@ def _connections(m: _Mdf) -> tuple[list[tuple[str, str]], bool]:
             continue
         out.append((name, ch))
     return out, True
+
+
+_VALID_MIN = 0.99     # doğrulayıcı: satırların en az bu oranı beklenen kümeye düşmeli, yoksa ofset adayı reddedilir
+
+
+def _ratio_ok(hits: int, total: int, minimum: float = _VALID_MIN) -> bool:
+    return total == 0 or hits >= minimum * total
+
+
+def _tags(m: _Mdf, det: OsDetail) -> None:
+    """MCPTVARIABLEDESC.CONNECTIONID -> MCPTCONNECTION.CHANNELUNITID -> MCPTCHANNELUNIT adı. 'Internal Tag' birimi = iç tag,
+    diğer birimler (Named Connections, TCP/IP, OPC, OMS+ ...) = dış tag. Bağlantı kimliği tabloda yoksa 'unresolved'."""
+    if not m.has("MCPTVARIABLEDESC"):
+        det.status["tags"] = FieldStatus(NOT_IN_BACKUP, "A", "MCPTVARIABLEDESC tablosu yok")
+        return
+    units: dict[int, str] = {}
+    for fx, vals in m.rows("MCPTCHANNELUNIT"):
+        if len(fx) >= 2 and vals:
+            units.setdefault(struct.unpack_from("<h", fx, 0)[0], _s(vals[0]).strip().lower())
+    conn_rows = m.ints("MCPTCONNECTION", ["CONNECTIONID", "CHANNELUNITID"])
+    if conn_rows is None:     # eski şema: CONNECTIONID syscolpars'ta yok, sabit alanın başında (silinmiş sütun boşluğu)
+        conn_rows = m.ints("MCPTCONNECTION", ["?1", "CHANNELUNITID"])
+    rows = None
+    conn_kind = {cid: units.get(u) for cid, u in (conn_rows or ())}
+    external_ids = {c for c, k in conn_kind.items() if k and not k.startswith("internal tag")}
+
+    def valid(r):
+        nz = [c for (c,) in r if c != 0]
+        hits = sum(1 for c in nz if c in conn_kind)
+        # silinmiş / yeniden kullanılmış sayfalardaki eski satırlar (aynı sabit uzunlukta, gerçek projede %1-2) gürültü: eşik %95;
+        # çözülemeyen kimlikler 'unresolved' olarak ayrı yazılır
+        return _ratio_ok(hits, len(nz), 0.95) and (hits > 0 or not external_ids)
+    if conn_rows is not None:
+        rows = m.ints("MCPTVARIABLEDESC", ["CONNECTIONID"], valid)
+    if rows is None:
+        det.status["tags"] = FieldStatus(NOT_PARSABLE, "B", "MCPTVARIABLEDESC.CONNECTIONID ofseti doğrulanamadı "
+                                         "(şema / bağlantı tablosu)")
+        return
+    internal = external = unresolved = 0
+    for (cid,) in rows:
+        kind = conn_kind.get(cid)
+        if kind is None:
+            # eski şemada iç tag'lerin bağlantısı yok (CONNECTIONID = 0, 'Internal Tag' birimi tanımsız)
+            if cid == 0:
+                internal += 1
+            else:
+                unresolved += 1
+        elif kind.startswith("internal tag"):
+            internal += 1
+        else:
+            external += 1
+    det.tags = {"internal": internal, "external": external, "total": internal + external + unresolved}
+    if unresolved:
+        det.tags["unresolved"] = unresolved
+    det.status["tags"] = FieldStatus(FOUND, "", "MCPTVARIABLEDESC.CONNECTIONID -> MCPTCONNECTION -> kanal birimi "
+                                     "('Internal Tag' = iç tag); canlı kayıt")
+
+
+def _users_split(m: _Mdf, det: OsDetail) -> None:
+    """PW_USER: GRPID = -1 olan kayıt grup, diğerleri kullanıcı (GRPID bir grubun ID'sini gösterir). Yalnız ID / GRPID okunur;
+    NAME dahil hiçbir metin, PASS / PassWordHash asla okunmaz."""
+    if not m.has("PW_USER"):
+        return
+
+    def valid(r):
+        groups = {i for i, g in r if g == -1}
+        users = [g for _i, g in r if g != -1]
+        return _ratio_ok(sum(1 for g in users if g in groups or g == 0), len(users))
+    rows = m.ints("PW_USER", ["ID", "GRPID"], valid)
+    if rows is None:
+        return
+    groups = sum(1 for _i, g in rows if g == -1)
+    det.users["groups"] = groups
+    det.users["users"] = len(rows) - groups
+    # sabit uzunluğu en sık görülenden farklı satırlar (yeniden kullanılmış sayfalardaki eski kayıtlar) dışarıda kalır:
+    # toplam kullanıcı + grup ile tutarlı olsun (eski ham sayım bunları da içerebiliyordu)
+    det.users["users_groups"] = len(rows)
+
+
+def _alarm_detail(m: _Mdf, det: OsDetail) -> None:
+    """MSMsgs: kullanılan class / type / öncelik sayıları (CLASS ↔ MSClass.NAME numarası doğrulaması)."""
+    if not m.has("MSMSGS"):
+        return
+    cl = m.ints("MSCLASS", ["NAME"])
+    class_ids = {c for (c,) in cl} if cl else None
+    rows = m.ints("MSMSGS", ["CLASS", "TYPE", "PRIORITY"],
+                  (lambda r: _ratio_ok(sum(1 for c, _t, _p in r if c in class_ids), len(r))) if class_ids else None)
+    if rows is None:
+        return
+    by_class, by_prio = Counter(r[0] for r in rows), Counter(r[2] for r in rows)
+    det.alarm["messages"] = len(rows)           # ham sayım, farklı uzunluktaki (eski sayfa) satırları da içerebiliyordu
+    det.alarm["classes_used"] = len(by_class)
+    det.alarm["types_used"] = len({r[1] for r in rows})
+    det.alarm["priorities"] = len(by_prio)
+    det.alarm_by_class = dict(sorted(by_class.items()))
+    det.alarm_priorities = dict(sorted(by_prio.items()))
+
+
+def _text_fill(m: _Mdf, det: OsDetail) -> None:
+    """TXTTABLE L<LCID> sütunları: dolu metin sayısı. TXTLanguages tüm kurulu dilleri listeler (5 projede aynı 5 dil);
+    asıl proje dili = metni dolu olanlar. Değişken sütun sırası yalnız colid boşluğu yoksa güvenilir."""
+    from .wincc_mdf import _VAR_XTYPE
+    cl = m.cols("TXTTABLE")
+    if not cl or not m.has("TXTTABLE"):
+        return
+    var = [c for c in cl if c.xtype in _VAR_XTYPE]
+    lang_idx = [(i, c) for i, c in enumerate(var) if re.fullmatch(r"L\d{3,5}", c.name)]
+    if not lang_idx:
+        return
+    last = lang_idx[-1][0]
+    if any(var[i + 1].colid != var[i].colid + 1 for i in range(last)):
+        return                                     # silinmiş değişken sütun araya girmiş: indeksler kayar
+    filled: Counter = Counter()
+    total = 0
+    for _fx, vals in m.rows("TXTTABLE"):
+        total += 1
+        for i, c in lang_idx:
+            if i < len(vals) and _s(vals[i]).strip("\x00 \t\r\n"):
+                filled[c.name] += 1
+    if not total:
+        return
+    det.language_fill = {_lcid(int(c.name[1:])): filled[c.name] for _i, c in lang_idx}
+    det.languages_filled = sorted(k for k, v in det.language_fill.items() if v >= 0.5 * total)
 
 
 def _side(src, det: OsDetail, files, pref) -> None:

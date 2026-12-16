@@ -9,6 +9,14 @@ KANITLI kurallar (gerçek H-system test projesi + HW Config export'u ile satır 
 - MLFB + firmware: nesnenin OBJTYP'si = Global/S7hMetaData.umf'teki `ObjType=` (aynı bölümde MLFB=, FW_VERSION=). Nesne
   bazında MLFB / FW alanı DBF'lerde YOKTUR (CEXTTYPE boş); HATTRIB ATTRIID 4098 sadece 24 karakterlik kısaltılmış katalog anahtarıdır.
 - Eşit adetli / belirsiz katalog adayında MLFB boş bırakılır (tahmin yok) ve `confirm` doldurulur.
+
+.cfg referansı OLMAYAN (hepsi `confidence = low`, hiçbir rapor / check'e bağlanmaz; bkz. docs/hw_params_findings.md):
+- CPU parametreleri: HATTRME1 memo 110717 = TLV (`<toplam uzunluk u8><tag u8><payload>`, sondaki en çok 1 byte artık) ve 111139;
+  `parse_cpu_params` -> `CpuParams` (`HwNode.cpu_params`, yalnız merkezi CPU modülü).
+- PN IO system (OBJTYP 1316787): `HwNode.pn_io_system` = DPSUBSN + 46 (cfg IOSUBSYSTEM 100 / 101 ile görüldü), `pn_device_no` = SUBSTATN
+  (= memo 111396 u32 LE; 252 / 252 head'de eşit), `pn_net_linked` = S7Netze Ethernet node'u head'e bağlı (bağımsız kanıt). `subsys` '?'
+  KALIR (hw_view PN yolu bu kodla açılmaz; karar sahibi: hw_codes.json `profinet_io_system.confirmed`).
+- DP baud: head -> S7Netze node -> subnet (`HwNode.dp_subnet`, `dp_baud`, `dp_baud_conf`).
 """
 from __future__ import annotations
 
@@ -29,6 +37,9 @@ REL_MODULE_SUB = 1315830             # HRELATI RELID: modül (S) -> submodule (T
 # çocuk (S) -> üst (T): 1315827 modül->rack/slave head, 1315831 submodule->modül, 1315819 rack->station,
 # 1315833 slave head->DP master system, 1315825 DP master system->station (gerçek proje A'da cfg ile doğrulandı)
 REL_UP = frozenset({1315827, 1315831, 1315819, 1315833, 1315825})
+PN_SYSTEM_OFFSET = 46                # PN IO system no = DPSUBSN + 46 (DP master system: DPSUBSN - 21)
+ATTR_CPU_CYCLE, ATTR_CPU_LOCAL = 110717, 111139      # HATTRME1 ATTRIIDM: CPU parametre memo'ları (low)
+_CPU_MLFB = re.compile(r"^6ES7 ?(31[2-9]|41[0-9]|15[14])-")
 
 
 @dataclass
@@ -60,6 +71,29 @@ class HwNode:
     address_conf: str = ""         # high | '' (okunamadıysa address da boş)
     head_key: tuple | None = None  # DP slave head (OBJTYP, ID); slave'in modülleri head'in adresini taşır
     name: str = ""                 # HW Config'teki nesne adı (HOBJECT1.NAME; ör. 'XC206-2SFP', PN cihaz adı olabilir)
+    cpu_params: "CpuParams | None" = None   # yalnız merkezi CPU modülü; low güven, çıktıya bağlı DEĞİL
+    pn_io_system: int | None = None  # PN IO system no (DPSUBSN + 46); subsys '?' iken de dolar (low)
+    pn_device_no: int | None = None  # PN device no adayı = SUBSTATN (low)
+    pn_net_linked: bool | None = None  # head'e S7Netze Ethernet node'u bağlı mı (None = S7Netze okunamadı)
+    dp_subnet: int | None = None   # DP head'in bağlı olduğu S7Netze subnet id
+    dp_baud: str = ""              # '1.5 Mbit/s' (subnet Baudrate; low)
+    dp_baud_conf: str = ""         # '' | 'low'
+
+
+@dataclass
+class CpuParams:
+    """CPU nesnesinin HATTRME1 parametre memo'larından (HW Config 'Cycle/Clock memory', 'Local Data', 'Cyclic interrupts' sekmeleri).
+    .cfg referansı olmadan çıkarıldı: tüm alanlar ÇIKARIM (`confidence` hep 'low'); None = memo'da yok / makul aralık dışı."""
+    cycle_monitor_ms: int | None = None       # memo 110717 tag 2: scan cycle monitoring time (u16 BE; 150 / 6000 fabrika değerleri)
+    comm_load_pct: int | None = None          # tag 2: cycle load from communication %
+    diag_buffer: int | None = None            # tag 3: diagnostic buffer giriş sayısı (u16 LE)
+    local_data_kb: tuple = ()                 # tag 4: öncelik sınıfı 1..N local data (u16 LE; birim KB, ÇIKARIM)
+    cyclic_ob: dict = field(default_factory=dict)   # tag 13: {OB no (30..38): (öncelik | None, aralık ms, faz ms)}; aralık 0 olanlar yok
+    local_data_total: int | None = None       # memo 111139: toplam local data byte (u32 BE)
+    pii_bytes: int | None = None              # 111139: process image input boyutu (u16 BE)
+    piq_bytes: int | None = None              # 111139: process image output boyutu (u16 BE)
+    source: str = ""
+    confidence: str = "low"
 
 
 def _load_codes() -> dict:
@@ -336,6 +370,10 @@ def _build_project(src, prefix, dirs, index, codes, station_types, station_names
             fw_src = "catalog" if fw else ""
             if mlfb and not (cand["fw"] or "").strip() and not confirm:
                 fw_src = "not_in_config"       # katalog bölümünde FW_VERSION yok (ör. IM 153-2): HW Config bu modül için FW tutmaz
+        pn_sys = None                            # PN IO system no: DPSUBSN + 46 (cfg IOSUBSYSTEM 100 / 101 görüldü; device ağacı cfg'siz)
+        if sub is not None and _int(sub["OBJTYP"]) == _code(codes, "profinet_io_system", confirmed_only=False):
+            d_sub = _int(sub.get("DPSUBSN"))
+            pn_sys = d_sub + PN_SYSTEM_OFFSET if d_sub is not None and d_sub > 0 else None
         gsd = ""
         gsd_cont = False
         cext = _s(o.get("CEXTTYPE"))
@@ -370,7 +408,7 @@ def _build_project(src, prefix, dirs, index, codes, station_types, station_names
             source=f"{o['_rel']}: ID {oid}", ct=ct, slave=slave, role=role, confirm=confirm, obj_id=oid,
             dp_system=(_int(o.get("DPSUBSN")) - 21) if subsys == "DP" and (_int(o.get("DPSUBSN")) or 0) > 21 else None,
             head_key=(_int(rack_or_head["OBJTYP"]), _int(rack_or_head["ID"])) if subsys == "DP" and rack_or_head is not None else None,
-            name=_s(o.get("NAME"))))
+            name=_s(o.get("NAME")), pn_io_system=pn_sys, pn_device_no=substatn if pn_sys is not None and substatn is not None and substatn >= 0 else None))
         if gsd_cont:
             nodes[-1].family = "-->"
     prev: dict[tuple, str] = {}
@@ -382,6 +420,10 @@ def _build_project(src, prefix, dirs, index, codes, station_types, station_names
             prev[key] = n.family
     _crosscheck_s7h(src, prefix, nodes, objs, index, unknown)
     _bind_addresses(src, prefix, nodes, objs, codes, unknown)
+    try:
+        _bind_cpu_params(src, nodes, index, unknown)
+    except Exception as e:                                   # CPU parametreleri ağacı bozmaz
+        _unk(unknown, prefix or "-", f"CPU parametreleri okunamadı: {type(e).__name__}", "", str(e)[:60])
     nodes.sort(key=lambda n: (n.station, {"central": 0, "DP": 1, "PN": 2}.get(n.subsys, 3), -1 if n.rack is None else n.rack,
                               -1 if n.slave is None else n.slave, -1 if n.slot is None else n.slot,
                               -1 if n.subslot is None else n.subslot))
@@ -397,14 +439,19 @@ def _bind_addresses(src, prefix, nodes, objs, codes, unknown) -> None:
     """DP slave head ve altındaki modüllere DP adresi (S7Netze TS_ADR). Kural hw_codes.json 'ts_adr' (cfg ile doğrulandı).
     Yalnız confidence high adres yazılır; aksi boş. Hiçbir şey okunamazsa ağaç değişmez."""
     rule = codes.get("address_rules", {}).get("ts_adr", {})
-    if not rule.get("confirmed") or not any(n.head_key for n in nodes):
+    want_addr = bool(rule.get("confirmed")) and any(n.head_key for n in nodes)
+    want_pn = any(n.pn_io_system is not None and n.role == "head" for n in nodes)
+    if not (want_addr or want_pn):
         return
     try:
-        from .netze import hw_addresses, read_netze
-        net = read_netze(src, prefix, unknown)
+        from .netze import ROLE_HW_IF, hw_addresses, read_structure
+        st = read_structure(src, prefix, unknown)
+        net = st.nodes
         if not net:
             return
-        addrs = hw_addresses(net, objs, unknown)
+        addrs = hw_addresses(net, objs, unknown) if want_addr else {}
+        subs = {s.subnet_id: s for s in st.subnets}
+        linked = {(e[0], e[1]) for nd in net if nd.kind == "ETH" and nd.link_ok for e in nd.links if e[4] == ROLE_HW_IF}
     except Exception as e:                                   # adres okuma ağacı bozmaz
         _unk(unknown, prefix or "-", f"DP adresi okunamadı: {type(e).__name__}", "", str(e)[:60])
         return
@@ -412,6 +459,11 @@ def _bind_addresses(src, prefix, nodes, objs, codes, unknown) -> None:
         a = addrs.get(n.head_key) if n.head_key else None
         if a is not None and a.confidence == "high" and n.subsys == "DP":
             n.address, n.address_src, n.address_conf = str(a.value), a.source, "high"
+            sn = subs.get(a.subnet) if a.subnet is not None else None
+            if sn is not None and sn.baud_kbps is not None:        # baud: .cfg referansı yok -> low
+                n.dp_subnet, n.dp_baud, n.dp_baud_conf = sn.subnet_id, sn.baud_label, sn.baud_conf
+        if n.pn_io_system is not None and n.role == "head":
+            n.pn_net_linked = (n.objtyp, n.obj_id) in linked
 
 
 def _crosscheck_s7h(src, prefix, nodes, objs, index, unknown) -> None:
@@ -450,6 +502,84 @@ def _crosscheck_s7h(src, prefix, nodes, objs, index, unknown) -> None:
             _unk(unknown, rel, "ağaç .s7h taramasıyla çelişiyor", "MLFB", len(bad))
 
 
+def _tlv(b: bytes) -> dict[int, bytes] | None:
+    """Memo 110717: `<toplam uzunluk u8><tag u8><payload>` zinciri. Zincir sonda en çok 1 artık byte ile bitmezse None (yapı tanınmadı).
+    Aynı tag birden çok kez varsa ilki alınır."""
+    out: dict[int, bytes] = {}
+    i = 0
+    while i + 2 <= len(b):
+        ln, tag = b[i], b[i + 1]
+        if ln < 2 or i + ln > len(b):
+            break
+        out.setdefault(tag, b[i + 2:i + ln])
+        i += ln
+    return out if out and len(b) - i <= 1 else None
+
+
+def parse_cpu_params(cycle_memo: bytes | None, local_memo: bytes | None, source: str = "") -> CpuParams | None:
+    """Memo 110717 / 111139 -> CpuParams. Tanınmayan yapıda / aralık dışı değerde alan None (tahmin yok); hiç alan çıkmazsa None."""
+    p = CpuParams(source=source)
+    tags = _tlv(bytes(cycle_memo)) if cycle_memo else None
+    if tags:
+        t2 = tags.get(2, b"")
+        if len(t2) >= 4:
+            load, mon = t2[0], int.from_bytes(t2[2:4], "big")
+            p.comm_load_pct = load if 1 <= load <= 100 else None
+            p.cycle_monitor_ms = mon if 1 <= mon <= 60000 else None
+        t3 = tags.get(3, b"")
+        if len(t3) >= 2:
+            d = int.from_bytes(t3[:2], "little")
+            p.diag_buffer = d if 1 <= d <= 4096 else None
+        t4 = tags.get(4, b"")
+        if t4 and len(t4) % 2 == 0:
+            p.local_data_kb = tuple(int.from_bytes(t4[k:k + 2], "little") for k in range(0, len(t4), 2))
+        t13 = tags.get(13, b"")
+        if t13 and len(t13) % 6 == 0:
+            for k in range(len(t13) // 6):
+                prio, mid, iv, ph = t13[6 * k], t13[6 * k + 1], int.from_bytes(t13[6 * k + 2:6 * k + 4], "big"), int.from_bytes(t13[6 * k + 4:6 * k + 6], "big")
+                if mid == 0 and iv > 0:
+                    p.cyclic_ob[30 + k] = (prio or None, iv, ph)
+    lm = bytes(local_memo) if local_memo else b""
+    if len(lm) >= 10 and lm[:2] == b"\x16\x13":
+        tot = int.from_bytes(lm[2:6], "big")
+        p.local_data_total = tot if 0 < tot <= 1 << 24 else None
+        pii, piq = int.from_bytes(lm[6:8], "big"), int.from_bytes(lm[8:10], "big")
+        p.pii_bytes, p.piq_bytes = (pii or None), (piq or None)
+    found = (p.cycle_monitor_ms, p.comm_load_pct, p.diag_buffer, p.local_data_total, p.pii_bytes, p.piq_bytes)
+    return p if any(v is not None for v in found) or p.local_data_kb or p.cyclic_ob else None
+
+
+def _bind_cpu_params(src, nodes, index, unknown) -> None:
+    """Merkezi CPU modüllerine `cpu_params` (HATTRME1 memo 110717 / 111139, IDM == nesne ID). Dosya / memo yoksa dokunmaz."""
+    cpus: dict[str, list[HwNode]] = {}
+    for n in nodes:
+        if n.role == "module" and n.subsys == "central" and n.mlfb and _CPU_MLFB.match(n.mlfb):
+            cpus.setdefault(n.source.split(": ID")[0], []).append(n)
+    mat = getattr(src, "materialize_with_memo", src.materialize)
+    for hrel, group in cpus.items():
+        arel = index.get((hrel[:-len("HOBJECT1.DBF")] + "HATTRME1.DBF").lower())
+        if not arel:
+            continue
+        want = {n.obj_id for n in group}
+        memos: dict[int, dict[int, bytes]] = {}
+        try:
+            t = _bm._RawMemoDBF(str(mat(arel)), encoding="latin1", char_decode_errors="replace",
+                                ignore_missing_memofile=True, parserclass=_bm._RawMemoParser)
+            for r in t:
+                idm, aid = _int(r.get("IDM")), _int(r.get("ATTRIIDM"))
+                if idm in want and aid in (ATTR_CPU_CYCLE, ATTR_CPU_LOCAL):
+                    memos.setdefault(idm, {})[aid] = r.get("MEMOARRAYM")
+        except Exception as e:                               # bozuk HATTRME1: uyarı, çökme yok
+            _unk(unknown, arel, f"CPU parametre memo'su okunamadı: {type(e).__name__}", "", str(e)[:60])
+            continue
+        for n in group:
+            m = memos.get(n.obj_id, {})
+            n.cpu_params = parse_cpu_params(m.get(ATTR_CPU_CYCLE), m.get(ATTR_CPU_LOCAL),
+                                            f"{arel}: ATTRIIDM {ATTR_CPU_CYCLE} / {ATTR_CPU_LOCAL}, IDM {n.obj_id}")
+            if m and n.cpu_params is None:
+                _unk(unknown, arel, "CPU parametre memo'su tanınmadı", "ATTRIIDM", sorted(m))
+
+
 def tree_summary(nodes: list[HwNode]) -> dict:
     """Kısa özet: {station: {'modules': n, 'high': n, 'low': n}}."""
     out: dict[str, dict] = {}
@@ -461,4 +591,4 @@ def tree_summary(nodes: list[HwNode]) -> dict:
     return out
 
 
-__all__ = ["HwNode", "build_hw_tree", "parse_umf", "tree_summary"]
+__all__ = ["HwNode", "CpuParams", "build_hw_tree", "parse_umf", "parse_cpu_params", "tree_summary"]
