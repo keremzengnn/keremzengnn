@@ -34,8 +34,8 @@ def test_ts_key_invalid_gives_none():
 
 
 def test_library_kind():
-    assert sb.library_kind(_bf(_h("BM")), "Soda_lib") == sb.LIB_INTEGRATOR
-    assert sb.library_kind(_bf(_h("AdvLib91", "MOTOR")), "Soda_lib") == sb.LIB_SIEMENS_COPY
+    assert sb.library_kind(_bf(_h("BM")), "Proj_lib") == sb.LIB_INTEGRATOR
+    assert sb.library_kind(_bf(_h("AdvLib91", "MOTOR")), "Proj_lib") == sb.LIB_SIEMENS_COPY
     assert sb.library_kind(_bf(_h("BM")), "Master_Data_Lib") == sb.LIB_MASTER       # ad kanıtı block içeriğinden önce
     assert sb.library_kind(_bf(_h("MOT_SC")), "Plant_lib") == sb.LIB_CUSTOM_PROJECT
     assert sb.library_kind(_bf(_h("ZZZZ")), "x") == sb.LIB_UNKNOWN                   # tanınmayan author: tahmin yok

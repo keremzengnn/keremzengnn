@@ -1,16 +1,16 @@
 # Siemens prompt checklist (kısa)
 
-Tarih 2026-12-16, HEAD `6413480` (durumlar koda / teste bakılarak güncellendi; v2'de yeni / farklı maddeler `docs/PROMPT_V2_CHECKLIST.md`'de). Ayrıntı ve gerekçe: `docs/PROMPT_KAPSAM.md` (§1 bölümler, §2 locator, §3 davranış kuralları, §5 / §5b paketler, §6 kalan maddeler).
-Durum: YAPILDI / KISMEN / YOK / KAPSAM DIŞI. Paket sütunu: `PK-n` = araçla kapanabilir (a); `(b) …` = gerçek örnek, dış veri veya karar gerekir.
-Güncelleme kuralı: paket kapanınca ilgili satır koda / teste bakılarak değiştirilir, tahminle değil.
+Tarih 2026-12-17, HEAD `1f9e669` (Dalga 1-3 birleşik; durumlar koda / teste bakılarak yeniden doğrulandı, her kanıt sembolü kodda arandı; v2'de yeni / farklı maddeler `docs/PROMPT_V2_CHECKLIST.md`'de). Ayrıntı ve gerekçe: `docs/PROMPT_KAPSAM.md` (§1 bölümler, §2 locator, §3 davranış kuralları, §5 / §5b paketler, §6 kalan maddeler).
+Durum: YAPILDI / KISMEN / YOK / KAPSAM DIŞI. 'Bekliyor' sütunu: KISMEN / YOK satırında kalan iş; `(b)` = gerçek örnek, dış veri (D–J) veya karar; `doküman lazım: …` = Siemens kaynağı yok. YAPILDI satırında `(b)` yalnız ek bilgidir.
+Güncelleme kuralı: paket kapanınca ilgili satır koda / teste bakılarak değiştirilir, tahminle değil; kanıt sembolü kodda yoksa durum yükselmez. Sayım satırı `tests/test_checklist_counts.py` ile tablodan kilitlidir.
 
 **Sayım:** 0–75: YAPILDI 46 · KISMEN 27 · YOK 1 · KAPSAM DIŞI 2 (76 madde). 0A–0AT: YAPILDI 27 · KISMEN 18 · YOK 1 (46 kod). Davranış kuralı: 28 / 28 kilitli.
-Son turda YAPILDI'ya geçen: 69, 70 (dahili `risk` / `confidence_level` alanları, `findings.json`; kullanıcıya gösterilmez). Önceki turda: 2, 13, 32, 44, 45, 53, 66, 74, 75, 0U, 0AP, 0AR, 0AS. KISMEN kalan 35 / 42 / 64: check ya da satır var, kalan kısım gerçek örnek / dış veri.
-v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örnek (B) ya da karar; v1 için araçla kapanacak (a) madde kalmadı. Araçla kapanabilir kalanlar v2 listesinde (P2-2 `forensics.py`, P2-6 `source_trace.py`, P2-7).
+Dalga 1-3 sonrası doğrulama (HEAD `1f9e669`): v1 satırlarının durumu değişmedi; kapanan işler (CFC / SCT export okuyucuları, BATCH izi, PH ağacı 'okunamadı' durumu, yeni backup türleri, `NotChecked.reason_class`) ilgili satırların kanıt sütununa eklendi. Önceki turda YAPILDI'ya geçen: 2, 13, 32, 44, 45, 53, 66, 69, 70, 74, 75, 0U, 0AP, 0AR, 0AS. KISMEN kalan 35 / 42 / 64: check ya da satır var, kalan kısım gerçek örnek / dış veri.
+v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek örnek (B), Siemens kaynağı ya da karar; v1 için araçla kapanacak (a) madde kalmadı. Eski (a) listesindeki P2-2 (`forensics.py`, `backup_graph.py`), P2-6 (`source_trace.py`) ve P2-7 (`hwtree._crosscheck_s7h`) kodda ve testte; durumları v2 listesinde.
 
 ## Bölümler 0–75
 
-| # | Durum | Kanıt | Paket |
+| # | Durum | Kanıt | Bekliyor |
 |---|---|---|---|
 | 0 | YAPILDI | `readiness.coverage_table` (29 alt sistem), `forensic_coverage.json`; `test_forensic_coverage.py` | - |
 | 1 | YAPILDI | `analyze._versions`, `test_pcs7_conflict_no_guess` | (b) dış (G) |
@@ -28,7 +28,7 @@ v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek ö
 | 13 | YAPILDI | LIB_MASTERDATA_DELETE, IM_DRV, `compile_sequence` adım 6, `report.driver_compile_lines` (Ek A); `test_appendix_has_driver_and_loadprot_lines_only_when_data` | - |
 | 14 | YAPILDI | LIB_MASTERDATA_DIFF, `tests/test_masterdata_diff.py` | - |
 | 15 | YAPILDI | LIB_SFC, SFC_VISU, `folder_read_gaps` | (b) gerçek örnek (SFC chart içeriği) |
-| 16 | KISMEN | ES_MAP, LOADREFS, `test_loadrefs.py`; `parsers/cfc_charts.py` (DOTS02 chart listesi: CFC / SFC / sistem, PH eşleşmesi, chart başına custom block), envanter 'Chart kayıtları (ES)' (tek chart sayısı kaynağı) + 'Chart özeti'; `test_cfc_charts.py`, `test_chart_wiring.py` | chart içeriği (bağlantı / parametre, `UNIT/DOTS*`) KAPSAM DIŞI (karar) |
+| 16 | KISMEN | ES_MAP, LOADREFS, `test_loadrefs.py`; `parsers/cfc_charts.py` (DOTS02 chart listesi: CFC / SFC / sistem, PH eşleşmesi, chart başına custom block), envanter 'Chart kayıtları (ES)' (tek chart sayısı kaynağı) + 'Chart özeti'; `test_cfc_charts.py`, `test_chart_wiring.py`; müşteri CFC export CSV'si verilirse `parsers/cfc_export.py` (chart / block / block type sayıları), `report.source_cmt_lines`; `test_cfc_export.py`, `test_cmt_wiring.py` | chart içeriği (bağlantı / parametre, `UNIT/DOTS*`) KAPSAM DIŞI (karar); export dosyası gelmeyen projede içerik okunmaz (dış veri: CFC export) |
 | 17 | KISMEN | `comm_params.py`, `test_comm_params.py` | (b) gerçek örnek (TSAP) |
 | 18 | YAPILDI | `netpro.py`, COMM_ID_CONFLICT, `test_netpro*.py` | (b) gerçek örnek (UDP / ISO kodu) |
 | 19 | KISMEN | `netze.py` TS_ADR + PROFIBUS baud (envanter 'CPU parametreleri'), `test_no_moduln2_interface_no_address`, `test_hwtree_params.py` | (b) gerçek örnek (baud kodu 2 teyidi / master system) |
@@ -91,7 +91,7 @@ v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek ö
 
 ## Locator 0A–0AT
 
-| Kod | Durum | Kanıt | Paket |
+| Kod | Durum | Kanıt | Bekliyor |
 |---|---|---|---|
 | 0A | YAPILDI | `CoverageRow.internal()` (found_path, extraction_method, input_kind), `forensic_coverage.json` | - |
 | 0B | YAPILDI | `discovery` | - |
@@ -99,8 +99,8 @@ v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek ö
 | 0D | YAPILDI | `_TolerantParser`, `probes.py` | - |
 | 0E | YAPILDI | `subblk.RawMemoFile` | - |
 | 0F | YAPILDI | `symbols.py`, `test_symbols.py` | (b) gerçek örnek (kullanılmayan sembol, Düşük) |
-| 0G | KISMEN | discovery marker `s7asrcom`, `probes.source_probe`, `parsers/s7sources.py` + `analyze.collect_sources` (source listesi: STL / SCL sayısı; envanter 'S7 source (STL / SCL)'), `test_s7sources.py` | (b) gerçek örnek (block ↔ source eşlemesi) |
-| 0H | KISMEN | ES_MAP, LOADREFS, `cfc_charts` (DOTS02 chart listesi) | chart içeriği KAPSAM DIŞI (karar) |
+| 0G | KISMEN | discovery marker `s7asrcom`, `probes.source_probe`, `parsers/s7sources.py` + `analyze.collect_sources` (source listesi: STL / SCL sayısı; envanter 'S7 source (STL / SCL)'), `parsers/source_trace.trace_blocks` (isim + tür uyumu, 8 adımlı arama), `test_s7sources.py`, `test_source_trace.py` | (b) gerçek örnek (block ↔ source eşlemesi) |
+| 0H | KISMEN | ES_MAP, LOADREFS, `cfc_charts` (DOTS02 chart listesi), `parsers/cfc_export.py` (CFC export CSV), `parsers/sct_overview.py` (MP_Overview / CFC_HWC_data); `test_cfc_export.py`, `test_sct_overview.py` | chart içeriği KAPSAM DIŞI (karar); export gelmeyen projede okunmaz (dış veri: CFC export) |
 | 0I | YAPILDI | FB300, SfcRtBase | - |
 | 0J | YAPILDI | LIB_MASTERDATA_DIFF | - |
 | 0K | KISMEN | `hwtree.py`, `LISTED_FW_UNKNOWN` | (b) gerçek örnek (submodule / interface) |
@@ -120,7 +120,7 @@ v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek ö
 | 0Y | YAPILDI | `wincc_mdf`, `test_scan_not_validated_gives_no_counts` | - |
 | 0Z | YAPILDI | os_detail `archive`, satır `archive_cfg` | - |
 | 0AA | YAPILDI | ARCHIVES, satır `runtime_archive` (beklenen yokluk: D) | - |
-| 0AB | KISMEN | PH PC station, coverage 'Process Historian' | (b) dış (F / G) |
+| 0AB | KISMEN | PH PC station, coverage 'Process Historian', `readiness` 'ph' satırı (PH ağacı okundu / okunamadı ayrımı); `test_readiness_ph_unread_vs_read` | (b) dış (F / G); doküman lazım: PH backup biçimi |
 | 0AC | KISMEN | Müşteri sorusu (BATCH / RC / IS) | (b) dış (F / G) |
 | 0AD | KISMEN | NetPro PC station uygulamaları | (b) gerçek örnek (app kodları); dış (G) INSTALLED |
 | 0AE | KISMEN | `installed_sw.py` | (b) dış (G) |
@@ -128,16 +128,16 @@ v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek ö
 | 0AG | KISMEN | `alm_keys.py` | (b) dış (H) |
 | 0AH | KISMEN | os_detail diller, OS_LANG_MISMATCH | (b) gerçek örnek (ES proje dili) |
 | 0AI | KISMEN | `parsers/plant_hierarchy.py`, `test_plant_hierarchy.py` | (b) gerçek örnek (2. örnek, ACIK #1) |
-| 0AJ | YOK | - | (b) gerçek örnek (CMT / control module) |
-| 0AK | YAPILDI | `batch` marker, satır `batch`, `data_requests` batch_rc | - |
+| 0AJ | YOK | - (CFC export block type sayıları CMT sayılmaz: `report.source_cmt_lines` CMT eşlemesi iddia etmez; `test_cmt_line_with_export`) | (b) gerçek örnek (CMT / control module); doküman lazım: CMT nesne tanımı |
+| 0AK | YAPILDI | `batch` marker, `batch.ini` izi (`readiness` 'batch' satırı, `forensics.probable_subsystem`), satır `batch`, `data_requests` batch_rc; `test_batch_ini_marks_trace`, `test_readiness_batch_row_trace_wording` | - |
 | 0AL | KISMEN | `routecontrol` klasör marker, satır `route_control` | (b) gerçek örnek (RC proje dosya kalıbı kaynakla teyit) |
 | 0AM | YAPILDI | `block_category`, `known_integrators.json`, `_SC` kuralı | - |
 | 0AN | KISMEN | author → integrators → XUTILS | (b) gerçek örnek (source dosyası adımı) |
 | 0AO | KISMEN | `analyze._versions`, `quality.station_sure` | (b) karar (genel kural) |
 | 0AP | YAPILDI | `readiness.backup_map` → `backup_map.json` (cli; dahili, maskeli); `test_backup_map_sections_and_privacy` | - |
 | 0AQ | YAPILDI | kapsam tablosu 29 satır + "Dış girdi" sütunu | - |
-| 0AR | YAPILDI | `CoverageRow.reason`, unknown.log `[sınıf: …]`, `quality.reason_class_counts`, `qa.qa_reason_missing` (REASON_MISSING), `excel_report` 'Analiz_Edilemeyenler'; `test_qa_reason_missing`, `test_backup_map_sections_and_privacy` ailesi | - |
-| 0AS | YAPILDI | `readiness.BACKUP_KINDS` + `DiscoveryResult.input_kinds` (project / multiproject / os_only / library / diagnostics / pc_image / export_only), `input_kind` satır etiketi; `test_pc_image_kind_and_label_set` | - |
+| 0AR | YAPILDI | `CoverageRow.reason`, `checks.NotChecked.reason_class` (`test_notchecked_reason_class_and_compat`), unknown.log `[sınıf: …]`, `quality.reason_class_counts`, `qa.qa_reason_missing` (REASON_MISSING), `excel_report` 'Analiz_Edilemeyenler'; `test_qa_reason_missing`, `test_backup_map_sections_and_privacy` ailesi | - |
+| 0AS | YAPILDI | `readiness.BACKUP_KINDS` + `DiscoveryResult.input_kinds` (project / multiproject / os_only / library / diagnostics / pc_image / export_only + os_server_copy / runtime_archive / batch / route_control / master_data_library / ph_backup = 13 tür), `input_kind` satır etiketi; `test_pc_image_kind_and_label_set`, `test_new_backup_kinds` | - |
 | 0AT | YAPILDI | full raporda kapsam tablosu 'Hazırlık boyutları' ve 'Tablo 1'den önce (Word'de yok) | - |
 
 ## Davranış kuralları (75)
@@ -147,7 +147,7 @@ v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek ö
 ## Kalan maddeler: iki grup
 
 **(a) Araçla hâlâ kapanabilir**
-- Yok. Önceki (a) listesindeki PK-1 / PK-2 / PK-3 / PK-4 / PK-6 maddeleri kodda ve testte kapandı (satırlar yukarıda).
+- Yok. Önceki (a) listesindeki PK-1 / PK-2 / PK-3 / PK-4 / PK-6 maddeleri kodda ve testte kapandı (satırlar yukarıda); v2 P2-2 / P2-6 / P2-7 de kodda (`docs/PROMPT_V2_CHECKLIST.md`).
   35 (OS_TAG_KIND) ve 42 (OS_LIFEBEAT) check'leri var; kalan kısım okuyucunun gerçek `.mdf` örneğiyle genişletilmesi (b).
 
 **(b) Dış veri / gerçek örnek / karar**
@@ -162,7 +162,7 @@ v1 KISMEN satırlarının tümünde kalan kısım dış veri (D–J), gerçek ö
 |---|---|---|---|
 | PK-1 | Tamam (29 satır, `forensic_coverage.json`, `backup_map.json`, markers, REASON_MISSING, 'Analiz_Edilemeyenler', girdi etiket kümesi, MP dışı proje etiketi, siber satırı) | - | siber içerik (I), arşiv verisi (D) |
 | PK-2 | Tamam (Ek A script, `verdict_state` + hüküm başlığı, `qa_claims` R13 dahil, `test_behavior_guards.py`) | - | - |
-| PK-3 | Kısmen: `an.loadprot` + Ek A 'ES son yükleme (log)', `source_probe`, `parsers/s7sources.py` (source listesi okunur, analiz + envanter + paket bağlı) | - | block ↔ source eşlemesi (`source_fbs`; 7, 8, 0G, 0AN gerçek örnek); online karşılaştırma (E) |
+| PK-3 | Kısmen: `an.loadprot` + Ek A 'ES son yükleme (log)', `source_probe`, `parsers/s7sources.py` (source listesi okunur, analiz + envanter + paket bağlı), `parsers/source_trace.py` (block başına kaynak izi) | - | block ↔ source eşlemesi (s7asrcom'da eşleme kaydı yok; 7, 8, 0G, 0AN gerçek örnek); online karşılaştırma (E) |
 | PK-4 | 10 check yazıldı (OS_PICTURE_TREE_PH, OS_TIME_SYNC, OS_CUSTOM_PDL_SCRIPT, OS_LANG_MISMATCH, OS_CONN_TYPES, OS_TEMPLATE_CONTROL, OS_TAG_KIND, OS_LIFEBEAT, OS_WEB_OPTION, OS_USER_ADMIN); OS_EMBEDDED_SCRIPT ayrı kurulmadı (OS_CUSTOM_PDL_SCRIPT kapsıyor) | - | 29, 30, 31, 35 / 42 (okuma), 36, 46, 0T, 0V, 0AH |
 | PK-5 | §5'te tanımlı değil (numara boş) | - | - |
 | PK-6 | Tamam (compile 12 adım, dry-run, kurulum, DL_NO HW, `driver_compile_lines`) | - | SFC + 410-5H / F kombinasyonu (karar) |

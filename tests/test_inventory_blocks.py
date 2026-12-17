@@ -109,7 +109,7 @@ def test_summary_and_detail_no_truncation():
 def test_detail_aggregated_once_across_as_and_library():
     """Aynı (author, dil): AS'ler + library projesi tek satır; block bir kez; Nerede hepsi, library sonda; boş author sonda."""
     d = []
-    for where in ("AS02", "Soda_lib (library)", "AS01", "AS03"):
+    for where in ("AS02", "Proj_lib (library)", "AS01", "AS03"):
         for nr, nm in ((675, "MOT_SC"), (678, "VAL_SC")):
             d.append((where, "SC", "SCL", ("FB", nr), I._block_text("FB", nr, nm)))
     d.append(("AS01", "", "STL", ("FC", 5), "FC5 X"))
@@ -117,7 +117,7 @@ def test_detail_aggregated_once_across_as_and_library():
     rows = I._special_detail_rows(d)
     assert rows[0] == ["ABC", "STL", "FB9 Y", "AS01"]
     sc = next(r for r in rows if r[0] == "SC")
-    assert sc == ["SC", "SCL", "FB675 MOT_SC · FB678 VAL_SC", "AS01, AS02, AS03, Soda_lib (library)"]
+    assert sc == ["SC", "SCL", "FB675 MOT_SC · FB678 VAL_SC", "AS01, AS02, AS03, Proj_lib (library)"]
     assert rows[-1][0] == "(header'sız)"
 
 
