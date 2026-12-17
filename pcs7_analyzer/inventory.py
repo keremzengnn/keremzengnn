@@ -2349,15 +2349,15 @@ def _cpu_params_sheet(inv: Inventory) -> None:
             cpu_rows.append([n.station, n.family or n.mlfb or "-", "-" if n.rack is None else n.rack, "-" if n.slot is None else n.slot,
                              p.cycle_monitor_ms if p.cycle_monitor_ms is not None else "-",
                              p.comm_load_pct if p.comm_load_pct is not None else "-",
-                             p.local_data_total if p.local_data_total is not None else "-", cyc])
+                             cyc])
         if n.subsys == "DP" and n.role == "head" and getattr(n, "dp_baud", ""):
             baud.setdefault((n.station, n.dp_system, n.dp_baud), set()).add(n.obj_id)
     if cpu_rows:
         inv.sheets.append(Sheet("CPU parametreleri",
                                 ["Station", "CPU", "Rack", "Slot", "Scan cycle monitoring (ms)", "Comm load (%)",
-                                 "Local data (byte)", "Cyclic interrupt aralıkları"],
-                                cpu_rows, widths=[26, 22, 7, 7, 14, 12, 14, 70], wrap_cols=[7],
-                                note="HW Config CPU properties (hOmSave7): Cycle / Clock memory, Local Data ve Cyclic interrupts "
+                                 "Cyclic interrupt aralıkları"],
+                                cpu_rows, widths=[26, 22, 7, 7, 14, 12, 70], wrap_cols=[6],
+                                note="HW Config CPU properties (hOmSave7): Cycle / Clock memory ve Cyclic interrupts "
                                      "sekmeleri. Okunamayan alan '-'."))
     if baud:
         inv.sheets.append(Sheet("PROFIBUS baud", ["Station", "DP master system", "Baud", "Slave sayısı"],

@@ -10,12 +10,13 @@ KANITLI kurallar (gerçek H-system test projesi + HW Config export'u ile satır 
   bazında MLFB / FW alanı DBF'lerde YOKTUR (CEXTTYPE boş); HATTRIB ATTRIID 4098 sadece 24 karakterlik kısaltılmış katalog anahtarıdır.
 - Eşit adetli / belirsiz katalog adayında MLFB boş bırakılır (tahmin yok) ve `confirm` doldurulur.
 
-.cfg referansı OLMAYAN (hepsi `confidence = low`, hiçbir rapor / check'e bağlanmaz; bkz. docs/hw_params_findings.md):
+CPU parametreleri (bkz. docs/hw_params_findings.md): `CPU_CONFIRMED_FIELDS` .cfg ile doğrulandı (HW_CPU_PROPS karar verir);
+diğer alanlar / PN device no teyitsiz (rapora girmez):
 - CPU parametreleri: HATTRME1 memo 110717 = TLV (`<toplam uzunluk u8><tag u8><payload>`, sondaki en çok 1 byte artık) ve 111139;
   `parse_cpu_params` -> `CpuParams` (`HwNode.cpu_params`, yalnız merkezi CPU modülü).
 - PN IO system (OBJTYP 1316787): `HwNode.pn_io_system` = DPSUBSN + 46 (cfg IOSUBSYSTEM 100 / 101 ile görüldü), `pn_device_no` = SUBSTATN
-  (= memo 111396 u32 LE; 252 / 252 head'de eşit), `pn_net_linked` = S7Netze Ethernet node'u head'e bağlı (bağımsız kanıt). `subsys` '?'
-  KALIR (hw_view PN yolu bu kodla açılmaz; karar sahibi: hw_codes.json `profinet_io_system.confirmed`).
+  (= memo 111396 u32 LE; 252 / 252 head'de eşit), `pn_net_linked` = S7Netze Ethernet node'u head'e bağlı (bağımsız kanıt). `subsys` 'PN'
+  (kullanıcı kararı 2026-12-16: `profinet_io_system.confirmed` = true; hw_view PN yolu açık).
 - DP baud: head -> S7Netze node -> subnet (`HwNode.dp_subnet`, `dp_baud`, `dp_baud_conf`).
 """
 from __future__ import annotations
@@ -39,6 +40,9 @@ REL_MODULE_SUB = 1315830             # HRELATI RELID: modül (S) -> submodule (T
 REL_UP = frozenset({1315827, 1315831, 1315819, 1315833, 1315825})
 PN_SYSTEM_OFFSET = 46                # PN IO system no = DPSUBSN + 46 (DP master system: DPSUBSN - 21)
 ATTR_CPU_CYCLE, ATTR_CPU_LOCAL = 110717, 111139      # HATTRME1 ATTRIIDM: CPU parametre memo'ları (low)
+_CPU_DIRS = ("s7hk41ax", "s7hk31ax")
+# CpuParams alanlarından HW Config .cfg ile doğrulananlar (110717 tag 2 + tag 13); diğerleri teyitsiz (karar vermez, çıktıya girmez)
+CPU_CONFIRMED_FIELDS = ("cycle_monitor_ms", "comm_load_pct", "cyclic_ob")
 _CPU_MLFB = re.compile(r"^6ES7 ?(31[2-9]|41[0-9]|15[14])-")
 
 
@@ -89,7 +93,8 @@ class HwNode:
 @dataclass
 class CpuParams:
     """CPU nesnesinin HATTRME1 parametre memo'larından (HW Config 'Cycle/Clock memory', 'Local Data', 'Cyclic interrupts' sekmeleri).
-    .cfg referansı olmadan çıkarıldı: tüm alanlar ÇIKARIM (`confidence` hep 'low'); None = memo'da yok / makul aralık dışı."""
+    HW Config .cfg ile doğrulananlar `CPU_CONFIRMED_FIELDS` (cycle_monitor_ms, comm_load_pct, cyclic_ob öncelik / aralık / faz);
+    diğer alanlar teyitsiz (111139 alanları bir CPU'da .cfg ile ÇELİŞTİ: çıktıya / karara girmez). None = memo'da yok / makul aralık dışı."""
     cycle_monitor_ms: int | None = None       # memo 110717 tag 2: scan cycle monitoring time (u16 BE; 150 / 6000 fabrika değerleri)
     comm_load_pct: int | None = None          # tag 2: cycle load from communication %
     diag_buffer: int | None = None            # tag 3: diagnostic buffer giriş sayısı (u16 LE)
@@ -579,8 +584,12 @@ def _bind_cpu_params(src, nodes, index, unknown) -> None:
     """Merkezi CPU modüllerine `cpu_params` (HATTRME1 memo 110717 / 111139, IDM == nesne ID). Dosya / memo yoksa dokunmaz."""
     cpus: dict[str, list[HwNode]] = {}
     for n in nodes:
-        if n.role == "module" and n.subsys == "central" and n.mlfb and _CPU_MLFB.match(n.mlfb):
-            cpus.setdefault(n.source.split(": ID")[0], []).append(n)
+        if n.role != "module" or n.subsys != "central":
+            continue
+        hrel = n.source.split(": ID")[0]
+        # MLFB çözülemeyen CPU (ör. V4.0 CPU kataloğu yok): CPU nesne dizininden (s7hk41ax / s7hk31ax) tanınır; memo yoksa atlanır
+        if (n.mlfb and _CPU_MLFB.match(n.mlfb)) or (not n.mlfb and hrel.replace("\\", "/").split("/")[-2].lower() in _CPU_DIRS):
+            cpus.setdefault(hrel, []).append(n)
     mat = getattr(src, "materialize_with_memo", src.materialize)
     for hrel, group in cpus.items():
         arel = index.get((hrel[:-len("HOBJECT1.DBF")] + "HATTRME1.DBF").lower())
@@ -600,7 +609,8 @@ def _bind_cpu_params(src, nodes, index, unknown) -> None:
             continue
         for n in group:
             m = memos.get(n.obj_id, {})
-            n.cpu_params = parse_cpu_params(m.get(ATTR_CPU_CYCLE), m.get(ATTR_CPU_LOCAL),
+            # 111139 (local data / PII / PIQ) bir 417-4H V4.0 CPU'da .cfg ile ÇELİŞTİ: düğüme bağlanmaz (inventory 'Local data' = '-')
+            n.cpu_params = parse_cpu_params(m.get(ATTR_CPU_CYCLE), None,
                                             f"{arel}: ATTRIIDM {ATTR_CPU_CYCLE} / {ATTR_CPU_LOCAL}, IDM {n.obj_id}")
             if m and n.cpu_params is None:
                 _unk(unknown, arel, "CPU parametre memo'su tanınmadı", "ATTRIIDM", sorted(m))

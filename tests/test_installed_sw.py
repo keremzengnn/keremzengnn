@@ -122,3 +122,22 @@ def test_v10_author_confirmed_but_not_family_when_others_older(tmp_path):
 def test_collect_keeps_export():
     from pcs7_analyzer.collect import needed
     assert needed("MP/installedsftwexport.csv", 4000) and needed("MP/License keys.csv", 8000)
+
+
+def test_classify_extra_products_synthetic():
+    c = isw.classify
+    assert c("WinCC Advanced Process Control") == "apc"
+    assert c("OpenPCS 7") == "openpcs"
+    assert c("SIMATIC S7 F Systems Library") == "f_systems" and c("S7 F ConfigurationPack") == "f_systems"
+    assert c("SIMATIC NET PC Software") == "net"
+    assert c("SIMATIC PCS 7 PID-Tuner") == "pid_tuner"
+    assert c("SIMATIC IL Step7 Function Blocks for S7 300") == "industry_library"
+    assert c("SIMATIC IL PCS 7 Faceplates for PCS7 OS") == "industry_library"
+    assert c("WinCC OPC Server") == "wincc" and c("SIMATIC PCS 7 Library") == "library"
+
+
+def test_roles_need_wincc_core_not_opc_option():
+    sw = isw.parse(("Name, Version, Release, Release number\r\nWinCC OPC Server, V3.9 + SP1, x, y\r\n").encode(), "x.csv")
+    assert sw.roles() == {"PC-1": "-"}
+    sw = isw.parse(OS_BODY.encode(), "x.csv")
+    assert sw.roles() == {"PC-1": "OS"}

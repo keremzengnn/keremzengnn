@@ -23,7 +23,30 @@ check / envanter çıktısına bağlanmadı (karar 12-06: DP adresi çıktıdan 
 | PN IO system no | **Çözüldü**: `DPSUBSN + 46` (cfg IOSUBSYSTEM 100 / 101 ile görüldü) | `HwNode.pn_io_system` |
 | PN device no | **Aday (low)**: `SUBSTATN` = memo 111396 u32 | `HwNode.pn_device_no` |
 | PN head <-> NetPro Ethernet node | **Doğrulandı (bağımsız kanıt)**: 252 / 252 | `HwNode.pn_net_linked` |
-| IO system kodu 1316787 `confirmed` | `false` kaldı (aşağıda: karar) | `data/hw_codes.json` |
+| IO system kodu 1316787 `confirmed` | `true` (kullanıcı kararı 2026-12-17; hw_view PN yolu açık) | `data/hw_codes.json` |
+
+## 0. HW Config .cfg doğrulaması (2026-12-17; 1 H station, CPU 417-4H V4.0, STEP 7 V5.7 export)
+
+Tek örnek; yalnız şema / sayı. Station eşleşmesi: CPU MLFB ailesi, PS 407 + CP 443-1 MLFB'leri, 2 rack x 2 H-Sync submodule, comm load ve cycle
+monitoring değerleri .cfg ile backup'ta aynı.
+
+| Parametre | Sonuç |
+|---|---|
+| 110717 tag 2: comm load (payload[0]) + scan cycle monitoring (payload[2:4] u16 BE) | **Doğrulandı** (2 / 2 değer birebir) |
+| 110717 tag 13: OB30..38 öncelik u8 / aralık u16 BE / faz u16 BE | **Doğrulandı** (27 değerden 26'sı birebir; OB34 aralığı backup'ta ve .cfg'de farklı: backup memo'su eski olabilir) |
+| 111139: local data total / PII / PIQ | **Tutmadı** (backup 65536 / 16384 / 16384, .cfg 32768 / 3072 / 3072): kullanılmaz; `_bind_cpu_params` düğüme bağlamaz |
+| 110717 tag 3 (diag buffer), tag 4 (local data / sınıf) | Teyit edilmedi (.cfg'de karşılığı yok / tutmadı) |
+| 110717 tag 46 (4 x u16) | .cfg MAXIMUM_SCAN_CYCLE_TIME_EXTENSION / MAXIMUM_COMMUNICATION_DELAY / MAXIMUM_DISABLING_TIME ile aynı sayılar; tek örnek ve fabrika değeri: teyit edilmedi |
+| OB1 PIP, OB31..36 PIP ataması | **Çözülemedi**: .cfg'de PART_PROCESS_IMAGE_INPUTS/OUTPUTS_OBxx = 0..6 deseni var; CPU HATTRME1 memo'larında (8 ATTRIIDM + TLV tag'leri) u8 / u16 LE / u16 BE 1..6 dizisi yok. OB1 için .cfg'de ayrı alan yok |
+| Clock / time-of-day sync | **Çözülemedi**: .cfg CPU PARAMETER bloğunda clock alanı yok (TIME_SYNC / NTP alanları CP 443-1 modülünde); 111217 ile eşleşme yok |
+| OB85 çağrı seçeneği | Teyit edilmedi: .cfg CALL_OB85_ON_IO_ACCESS_ERROR tek değer, tek örnekle ayırt edilemez |
+| Work memory | .cfg'de CPU PARAMETER bloğunda yok; backup'ta yok |
+| PROFIBUS baud kodu 6 | .cfg PROFIBUS_BAUDRATE 1.5_MBPS ile uyumlu; kod 2 (45,45 kbps) kullanıcı kararıyla kaldırıldı, yalnız 4 / 6 / 9 hız yazar |
+| PN device no | .cfg'de PN cihazı yok: teyit edilmedi |
+
+Bu CPU'da `HOBJECT1` MLFB'si çözülemiyor (V4.0 katalog); CPU `s7hk41ax` / `s7hk31ax` dizininden tanınır (`hwtree._CPU_DIRS`).
+`profinet_io_system.confirmed = true` (kullanıcı kararı); hw_view PN yolu açıldı. HW_CPU_PROPS yalnız doğrulanan alanları yazar, kalan
+alanlar 'VERİ YOK' / saha teyidi.
 
 ## 1. PROFIBUS baud (S7Netze/S7NONFGX.tab)
 
@@ -36,7 +59,8 @@ Nesne bloğu = bir başlıktan (`<alt tip><0x51 subnet | 0x52 node> 14 00 <id u3
 | `TSLOT` | subnet kaydı (bus parametreleri, `tid1` ile `tid2` arası) | u16 LE, t_bit |
 | `HSA` | subnet kaydı | u8 (126 DP, 31 MPI, 2 küçük PA / özel ağ) |
 
-Kod -> hız (`netze.BAUD_KBPS`): 0 9.6 · 1 19.2 · 2 45.45 · 3 93.75 · 4 187.5 · 5 500 · 6 1500 · 7 3000 · 8 6000 · 9 12000 kbit/s.
+Kod -> hız (`netze.BAUD_KBPS`, 2026-12-17 sonrası yalnız teyitli): 4 187.5 · 6 1500 · 9 12000 kbit/s. Diğer kodlar (0, 1, 2, 3, 5, 7, 8) hız
+yazmaz; 45,45 kbit/s hiçbir çıktıya girmez (kullanıcı kararı). Aşağıdaki dayanak paragrafı tarihçedir.
 
 Dayanak (gözlenen çiftler, subnet kaydı): kod 6 <-> TSLOT 300 (1.5 Mbit/s DP profili), kod 9 <-> 1000 (12 Mbit/s), kod 4 <-> 415 (MPI
 187.5 kbit/s), kod 2 <-> 100 (<= 187.5 kbit/s DP profili; tek GSD slave tipli bir master system'de 29 / 29 head). Kodlar 4 / 6 / 9

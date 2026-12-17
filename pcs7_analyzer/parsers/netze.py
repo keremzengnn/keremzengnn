@@ -42,8 +42,8 @@ _TSLOT = re.compile(rb"\x05TSLOT\x01\x00")
 _HSA = re.compile(rb"\x03HSA\x01\x00")
 T_MPI_SUBNET = 1331457
 # PROFIBUS baud kodu (Baudrate attribute değeri) -> kbit/s. 4 / 6 / 9 gerçek projelerde TSLOT ile tutarlı bulundu (yukarıda);
-# diğerleri aynı sıranın uzantısı (9.6, 19.2, 45.45, 93.75, 187.5, 500, 1500, 3000, 6000, 12000). .cfg ile teyit edilmedi.
-BAUD_KBPS = {0: 9.6, 1: 19.2, 2: 45.45, 3: 93.75, 4: 187.5, 5: 500.0, 6: 1500.0, 7: 3000.0, 8: 6000.0, 9: 12000.0}
+# diğer kodlar (0, 1, 2, 3, 5, 7, 8) teyitsiz: hız yazılmaz (kod 2 = 45,45 kbps KULLANILMAZ: kullanıcı kararı), baud 'VERİ YOK'.
+BAUD_KBPS = {4: 187.5, 6: 1500.0, 9: 12000.0}
 BAUD_ANCHORS = frozenset({4, 6, 9})
 # kod -> beklenen TSLOT (t_bit): DP profili <= 187.5k = 100, 500k = 200, 1.5M = 300, 3M = 400, 6M = 600, 12M = 1000; MPI 187.5k = 415
 _TSLOT_OK = {**{c: {100} for c in range(0, 5)}, 4: {100, 415}, 5: {200}, 6: {300}, 7: {400}, 8: {600}, 9: {1000}}
@@ -261,7 +261,7 @@ def _bind_baud(subs: list, nodes: list, tab: bytes) -> None:
             continue
         s.baud_code = code
         if code not in BAUD_KBPS:
-            s.baud_note = f"bilinmeyen baud kodu {code}"
+            s.baud_note = f"baud kodu {code} teyitli değil (hız yazılmadı)"
             continue
         seen = node_codes.get(s.subnet_id, set())
         if seen and seen != {code}:
@@ -271,8 +271,6 @@ def _bind_baud(subs: list, nodes: list, tab: bytes) -> None:
         s.baud_label = baud_label(s.baud_kbps)
         if s.tslot is not None and s.tslot not in _TSLOT_OK.get(code, set()):
             s.baud_note = f"TSLOT {s.tslot} bu baud için beklenen değerlerle uyuşmuyor"
-        elif code not in BAUD_ANCHORS:
-            s.baud_note = "baud kodu tablosu bu kod için yalnız sıra uzantısı (ÇIKARIM)"
 
 
 def probe_lines(s: NetStructure) -> list[str]:

@@ -596,6 +596,18 @@ def _write_os(bk: Path, mp: str, spec: Spec, gt: GroundTruth) -> None:
 # ---------------------------------------------------------------------------------------------------------------------
 # Ana üretici
 # ---------------------------------------------------------------------------------------------------------------------
+def _long_paths_ok() -> bool:
+    """Windows'ta 260 karakterden uzun yol (LongPathsEnabled=1) açık mı; Windows dışı her zaman açık sayılır."""
+    if os.name != "nt":
+        return True
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as k:
+            return winreg.QueryValueEx(k, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
+
+
 def build(root: Path, spec: Spec) -> tuple[Path, GroundTruth]:
     """root altında sentetik backup; (backup yolu, ground truth). Var olan klasör silinip yeniden yazılır."""
     root = Path(root)
@@ -607,7 +619,9 @@ def build(root: Path, spec: Spec) -> tuple[Path, GroundTruth]:
     gt = GroundTruth(spec.name, spec.version, old_copy=spec.old_copy, wincc_only=spec.wincc_only)
     mp = f"MP_{spec.name}"[:24]
     if spec.odd_names:
-        mp = f"{mp}/Proje Dosyaları/{'Çok_Uzun_Klasör_Adı_' * 6}"
+        # 260 karakteri aşan yol yalnız uzun path desteği açık makinede (CI / Linux) üretilir; kapalı Windows'ta uzun klasör
+        # adı atlanır (Türkçe karakter + boşluk kalır)
+        mp = f"{mp}/Proje Dosyaları" + (f"/{'Çok_Uzun_Klasör_Adı_' * 6}" if _long_paths_ok() else "")
     if spec.wincc_only:
         o = spec.os
         build_ = o.wincc_build or WINCC_BUILD.get(spec.version, "V07.05.01.00")

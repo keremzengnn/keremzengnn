@@ -21,8 +21,8 @@ from pathlib import Path
 RULES = Path(__file__).resolve().parent.parent / "data" / "installed_sw_rules.json"
 
 NAME_RE = re.compile(r"installed.*(sw|sftw|soft)", re.I)
-_CATEGORIES = ("step7", "cfc", "sfc", "wincc", "pcs7", "basis_library", "apl", "industry_library", "library",
-               "faceplate", "alm", "sql", "os", "other")
+_CATEGORIES = ("step7", "cfc", "sfc", "wincc", "apc", "pcs7", "basis_library", "apl", "industry_library", "library",
+               "faceplate", "f_systems", "openpcs", "net", "pid_tuner", "alm", "sql", "os", "other")
 
 
 @lru_cache(maxsize=1)
@@ -45,6 +45,18 @@ def classify(name: str) -> str:
         return "cfc"
     if re.match(r"^simatic sfc\b|^sfc\b", n):
         return "sfc"
+    if re.match(r"^(simatic )?wincc advanced process control\b", n):
+        return "apc"                                   # WinCC APC: WinCC çekirdeği değil, ayrı ürün
+    if re.match(r"^(simatic )?s7[ -]f\b", n) or re.search(r"f systems|f device integration|configuration ?pack", n):
+        return "f_systems"
+    if re.match(r"^openpcs\b", n):
+        return "openpcs"
+    if re.match(r"^simatic net\b", n):
+        return "net"
+    if re.search(r"pid[- ]?tuner", n):
+        return "pid_tuner"
+    if re.match(r"^simatic il\b", n):
+        return "industry_library"                      # 'SIMATIC IL ...' paketleri = PCS 7 Industry Library
     if "faceplate" in n:
         return "faceplate"
     if "advanced process library" in n:
@@ -105,7 +117,7 @@ class InstalledSoftware:
         for h in self.hosts:
             if self.of("step7", "cfc", host=h):
                 out[h] = "ES"
-            elif self.of("wincc", host=h):
+            elif any(norm_name(i.name) in set(rules().get("wincc_core_products", [])) for i in self.of("wincc", host=h)):
                 out[h] = "OS"
             else:
                 out[h] = "-"

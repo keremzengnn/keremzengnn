@@ -304,13 +304,21 @@ def backup_coverage(an) -> list[list[str]]:
     bk = po_from_backup(an)
     got = [k for k, man in (("as_rt_po", m.as_rt_po), ("os_po", m.os_po), ("archive_tags", m.archive_tags)) if man or k in bk]
     names = {"as_rt_po": "AS RT PO", "os_po": "OS PO", "archive_tags": "archive tag"}
-    rows.append(["Lisans (PO, archive tag, ALM key)", KISMEN if got else VERI_YOK,
-                 ("backup / manuel: " + ", ".join(names[k] for k in got)) if got else "-",
-                 "ALM key ve mevcut lisans listesi backup'tan okunamaz: PCS 7 License Information ve ALM key listesi "
-                 "müşteriden istenmeli" + ("" if len(got) == 3 else "; eksik: " + ", ".join(names[k] for k in names if k not in got))])
+    alm = getattr(an, "alm_licenses", None)
+    if alm:
+        miss = [names[k] for k in names if k not in got]
+        rows.append(["Lisans (PO, archive tag, ALM key)", KISMEN if miss else VAR,
+                     f"ALM export'u: {len(alm)} kayıt" + (("; backup / manuel: " + ", ".join(names[k] for k in got)) if got else ""),
+                     ("PCS 7 License Information (kullanılan PO) müşteriden istenmeli; eksik: " + ", ".join(miss)) if miss else "-"])
+    else:
+        rows.append(["Lisans (PO, archive tag, ALM key)", KISMEN if got else VERI_YOK,
+                     ("backup / manuel: " + ", ".join(names[k] for k in got)) if got else "-",
+                     "ALM key ve mevcut lisans listesi backup'tan okunamaz: PCS 7 License Information ve ALM key listesi "
+                     "müşteriden istenmeli" + ("" if len(got) == 3 else "; eksik: " + ", ".join(names[k] for k in names if k not in got))])
     from .licenses import effective_existing
     has_ex = bool(effective_existing(m))
-    rows.append(["Mevcut lisanslar (upgrade paketi adetleri)", VAR if has_ex else VERI_YOK, "manuel giriş" if has_ex else "-",
+    rows.append(["Mevcut lisanslar (upgrade paketi adetleri)", VAR if has_ex else VERI_YOK,
+                 ("ALM export'u" if alm else "manuel giriş") if has_ex else "-",
                  "-" if has_ex else "Mevcut lisans girilmedi: ALM erişimi yok, müşteri isterleri formunun Mevcut lisanslar sayfasına girilmeli; "
                  "paket adetleri girdi sayımına göre"])
     rows.append(["Compatibility Tool çıktısı", VERI_YOK, "-",
@@ -339,8 +347,13 @@ def _extra_coverage(an) -> list[list[str]]:
                  ("PH PC station: " + ", ".join(ph_pcs) + "; sürüm okunamaz") if ph_pcs else "-",
                  "Desteklenen yol: PH 2014 SP3 Upd6 / 2020 SP2 Upd6 / 2024 SP1 Upd2 -> 2024 SP1 Upd3; PH OS server'lardan ÖNCE "
                  "yükseltilir, OS değişirse Windows Server 2019/2022 ve tam backup/restore gerekir [1, 4.2 / 4.3 / 9.8.2]"])
-    rows.append(["ES yazılım versiyonları (Step7Bas.ver / SIMATIC Version View: STEP 7, CFC, SFC, Basis/APL, PDM, F Systems)", VERI_YOK, "-",
-                 "Kurulu yazılım sürümü backup'tan okunamaz; müşteriden Version View çıktısı istenmeli"])
+    sw = getattr(an, "installed_software", None)
+    if sw is not None and getattr(sw, "items", None):
+        rows.append(["ES yazılım versiyonları (Step7Bas.ver / SIMATIC Version View: STEP 7, CFC, SFC, Basis/APL, PDM, F Systems)",
+                     VAR, f"Installed Software export'u: {len(sw.items)} ürün, {len(sw.hosts)} PC", "-"])
+    else:
+        rows.append(["ES yazılım versiyonları (Step7Bas.ver / SIMATIC Version View: STEP 7, CFC, SFC, Basis/APL, PDM, F Systems)", VERI_YOK, "-",
+                     "Kurulu yazılım sürümü backup'tan okunamaz; müşteriden Version View çıktısı istenmeli"])
     rows.append(["Time synchronization (time master, NetPro time-of-day mode, WinCC Time Sync)", VERI_YOK, "-",
                  "V5-uyumlu mod kullanımı ve saat kaynağı bilinmiyor; ES / OS CP'lerinin time-of-day ayarı NetPro'da kontrol edilmeli [1, 4.3 / 9.4.1]"])
     rows.append(["Lifebeat Monitoring / OPC DA Server", VERI_YOK, "-",
@@ -987,7 +1000,25 @@ def forensic_coverage(o) -> dict:
             "backup_kind_labels": list(BACKUP_KINDS), "row_input_kinds": kinds,
             "reason_classes": dict(REASON_CLASSES), "reason_counts": rc,
             "evidence_classes": dict(EVIDENCE_CLASSES), "confidence_levels": list(CONFIDENCE_LEVELS),
-            "risk_levels": list(RISK_LEVELS), "rows": rows}
+            "risk_levels": list(RISK_LEVELS), "rows": rows, "online_required": online_required_rows(o)}
+
+
+def online_required_rows(o) -> list[dict]:
+    """DAHİLİ (79 / 78): backup tek başına offline projenin PLC'deki programa eşitliğini / parametrelerin AS'ten geri okunduğunu
+    kanıtlamaz: NOT VERIFIED, MISSING_REASON E. `evidence`: yalnız mevcut parser'ların zaten çıkardığı zaman damgaları (yoksa boş)."""
+    ev: list[dict] = []
+    for i, v in enumerate((getattr(o, "loadprot", None) or {}).values(), 1):
+        if isinstance(v, dict) and (v.get("first") or v.get("last")):
+            ev.append({"kind": "es_load_log", "n": i, "first": str(v.get("first") or ""), "last": str(v.get("last") or "")})
+    for i, st in enumerate(getattr(o, "chart_store", None) or [], 1):
+        ts = getattr(st, "timestamp", "")
+        if ts:
+            ev.append({"kind": "chart_store_timestamp", "n": i, "value": str(ts)})
+    why = {"offline_online_equality": "backup tek başına offline projenin PLC'deki programa eşit olduğunu kanıtlamaz",
+           "readback": "backup tek başına parametrelerin AS'ten geri okunduğunu kanıtlamaz"}
+    return [{"id": k, "status": "NOT VERIFIED", "reason_class": "E", "missing_reason": "E",
+             "reason": "REQUIRES ONLINE PLC", "detail": w, "evidence": ev if k == "offline_online_equality" else []}
+            for k, w in why.items()]
 
 
 # 0AS: backup tür etiket kümesi (DAHİLİ; `discovery.input_kinds`): proje / multiproject / OS-only / library / diagnostics / PC imajı
@@ -1041,14 +1072,15 @@ def backup_map(o) -> dict:
             unknown_files.append({"module": e.module, "path": mask(e.path) if e.path and e.path != "-" else "-",
                                   "reason_class": e.cls(), "parser_method": e.module,
                                   "confidence_level": "NOT VERIFIABLE"})
-    return {"schema_version": BACKUP_MAP_SCHEMA, "backup_kinds": d.input_kinds(),
+    from . import backup_graph
+    return backup_graph.merge_into({"schema_version": BACKUP_MAP_SCHEMA, "backup_kinds": d.input_kinds(),
             "projects": {"multiprojects": len(d.multiprojects), "projects": len(d.projects), "libraries": len(d.libraries),
                          "standalone_projects": len(standalone),
                          "standalone_examples": [mask(p) for p in standalone[:3]],
                          "block_folders": len(d.block_folders), "os_projects": len(real_os)},
             "scripts": scripts, "graphics": graphics, "archive_configuration": arch, "batch_rc": batch_rc,
             "reason_classes": dict(REASON_CLASSES),
-            "unknown_files": {"count": n_unknown, "listed": len(unknown_files), "entries": unknown_files}}
+            "unknown_files": {"count": n_unknown, "listed": len(unknown_files), "entries": unknown_files}}, o)
 
 
 def folder_read_gaps(an) -> tuple[int, int]:
@@ -1286,7 +1318,9 @@ def finding_model(f) -> dict:
     sub = subsystem_of(f.check_id)
     paths, docs = _split_sources(f.sources)
     action, owner = action_for(f.check_id)
-    return {"finding_id": f.fid, "category": dimension_of(f.check_id), "subsystem": sub,
+    ext = next((m.group(1).lower() for p in paths for m in [re.search(r"\.([A-Za-z0-9]{2,5})\s*$", str(p).split("/")[-1])] if m), "")
+    return {"backup_source_type": ext, "required_action": action,
+            "finding_id": f.fid, "category": dimension_of(f.check_id), "subsystem": sub,
             "project": "", "station": f.scope, "object": "", "current_value": "", "target_requirement": ref,
             "risk": risk_of(f), "evidence_class": evidence_class_of(f), "confidence_level": confidence_level_of(f),
             "backup_source_path": paths, "siemens_source": docs, "parser_method": _METHODS.get(sub, ""),
@@ -1299,7 +1333,8 @@ def not_checked_model(n: int, check_id: str, why: str) -> dict:
     from .report import dimension_of
     cls = classify_reason(why)
     sub = subsystem_of(check_id)
-    return {"finding_id": f"NC-{n:03d}", "category": dimension_of(check_id), "subsystem": sub, "risk": "NOT VERIFIED",
+    return {"backup_source_type": "", "required_action": "",
+            "finding_id": f"NC-{n:03d}", "category": dimension_of(check_id), "subsystem": sub, "risk": "NOT VERIFIED",
             "evidence_class": "F", "confidence_level": "NOT VERIFIABLE", "parser_method": _METHODS.get(sub, ""),
             "customer_input_required": cls in _CUSTOMER_REASONS,
             "site_verification_required": cls in _SITE_REASONS or check_id in SITE_BY_CHECK}

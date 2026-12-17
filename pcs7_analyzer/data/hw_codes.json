@@ -8,7 +8,7 @@
   ],
   "structure": {
     "dp_master_system": {"code": 1314971, "confirmed": true, "evidence": "cfg DPSUBSYSTEM; OBJLEVEL 4; DPSUBSN-21 = cfg DP sistem no (22->1, 23->2, 6001->5980 ... 6005->5984)"},
-    "profinet_io_system": {"code": 1316787, "confirmed": false, "evidence": "OBJLEVEL 4, DPSUBSN 54/55 <-> cfg IOSUBSYSTEM 100/101 görüldü ama hiçbir cfg'de PN device yok; device ağacı cfg ile doğrulanmadı. Bağımsız kanıt (cfg değil): bir projede 252/252 PN head'e S7Netze Ethernet node'u rol 65 ile bağlı (HwNode.pn_net_linked); IO system no = DPSUBSN + 46. confirmed=true yapılırsa hw_view PN yolu (subsys 'PN') açılır: karar sahibi koordinatör"}
+    "profinet_io_system": {"code": 1316787, "confirmed": true, "evidence": "OBJLEVEL 4, DPSUBSN 54/55 <-> cfg IOSUBSYSTEM 100/101 görüldü; kullanıcı kararı (2026-12-16): doğrulanmış sayılır. Bağımsız kanıt: bir projede 252/252 PN head'e S7Netze Ethernet node'u rol 65 ile bağlı (HwNode.pn_net_linked); IO system no = DPSUBSN + 46. hw_view PN yolu (subsys 'PN') açık"}
   },
   "objlevel": [
     {"code": 5, "name": "station", "confirmed": true},
@@ -47,13 +47,16 @@
     "pn_device_no": {"field": "HOBJECT1.SUBSTATN (= HATTRME1 memo 111396: 01 00 00 00 <u32 LE> 00)", "confirmed": false,
                      "evidence": "252 / 252 PN head'de SUBSTATN == memo u32; 5 dizinde benzersiz, boşluklu (silinmiş cihaz) -> HW Config 'Device number' adayı; cfg referansı yok, oluşturma sırası da olabilir"},
     "subnet_baud": {"attribute": "S7Netze/S7NONFGX.tab '\\x08Baudrate\\x01\\x00' + 8 byte -> kod (subnet kaydı ve her DP node'u)", "confirmed": false,
-                    "table_kbps": {"0": 9.6, "1": 19.2, "2": 45.45, "3": 93.75, "4": 187.5, "5": 500, "6": 1500, "7": 3000, "8": 6000, "9": 12000},
-                    "anchors": "kod 4 / 6 / 9 üç projede TSLOT (415 MPI / 300 / 1000) ile tutarlı; 2 = tek GSD slave tipli bir master system.de görüldü; 0, 1, 3, 5, 7, 8 hiç görülmedi (sıra uzantısı)",
+                    "table_kbps": {"4": 187.5, "6": 1500, "9": 12000},
+                    "anchors": "kod 4 / 6 / 9 üç projede TSLOT (415 MPI / 300 / 1000) ile tutarlı; kod 6 ayrıca HW Config .cfg PROFIBUS_BAUDRATE 1.5_MBPS ile uyumlu; diğer kodlar (0, 1, 2, 3, 5, 7, 8) teyitsiz: hız yazılmaz (kullanıcı kararı: kod 2 kullanılmaz)",
                     "evidence": "subnet kaydı ile bağlı DP node'ları aynı kodu taşıyor (4 projede çelişki yok); .cfg referansı yok"}
   },
   "cpu_param_memos": {
-    "_comment": "HATTRME1 (IDM = CPU nesne ID, ATTRIIDM, MEMOARRAYM ham). confirmed=false: .cfg referansı yok; değerler S7-400 / S7-300 fabrika varsayılanlarıyla örtüşüyor (iç tutarlılık), hiçbir çıktıya bağlı değil.",
+    "_comment": "HATTRME1 (IDM = CPU nesne ID, ATTRIIDM, MEMOARRAYM ham). confirmed_tags: HW Config .cfg (CPU 417-4H V4.0, PCS 7 V10.0) ile karşılaştırıldı; yalnız bu tag'ler HW_CPU_PROPS'a girer. Diğerleri teyitsiz, hiçbir çıktıya bağlı değil.",
     "110717": {"format": "TLV: <toplam uzunluk u8><tag u8><payload>; zincir sonda <= 1 artık byte ile biter (4 projede 16 / 16 CPU)", "confirmed": false,
+               "confirmed_tags": {"2": "comm load (payload[0]) + scan cycle monitoring (payload[2:4] u16 BE) = cfg COMMUNICATION / SCAN_CYCLE_MONITORING_TIME (2 / 2)",
+                                  "13": "OB30..38 öncelik / aralık / faz = cfg PRIORITY_OBxx / EXECUTION_OBxx / PHASE_OFFSET_OBxx (27 değerden 26'sı birebir; OB34 aralığı backup ve .cfg'de farklı: backup memo'su .cfg'den eski olabilir)"},
+               "unconfirmed_tags": "3 (diag buffer: cfg'de karşılığı yok), 4 (local data: cfg PRIORITY_CLASS_n değerleriyle tutmadı), 46 (cfg'deki MAXIMUM_SCAN_CYCLE_TIME_EXTENSION / MAXIMUM_COMMUNICATION_DELAY / MAXIMUM_DISABLING_TIME_FOR_PRIORITY_CLASSES ile aynı sayılar; tek örnek, fabrika değeri: teyit edilmedi), diğerleri",
                "tags": {"2": "payload[0] = cycle load from communication %, payload[2:4] u16 BE = scan cycle monitoring time ms",
                         "3": "payload[0:2] u16 LE = diagnostic buffer giriş sayısı",
                         "4": "u16 LE x 29 = öncelik sınıfı 1..29 local data (birim KB varsayımı; kullanılmayan OB sınıfı 0)",
@@ -61,6 +64,7 @@
                         "13": "6 byte x 9 = OB30..38: öncelik u8, 0, aralık u16 BE ms, faz u16 BE ms (fabrika 7..15 / 5000 2000 1000 500 200 100 50 20 10)",
                         "18/21/22/43": "metin / ad tag'leri: okunmuyor"}},
     "111139": {"format": "16 13 <u32 BE toplam local data byte> <u16 BE PII> <u16 BE PIQ> ...", "confirmed": false,
+               "cfg_check": "417-4H V4.0 CPU'da memo (65536 / 16384 / 16384) cfg USER_LOCAL_DATA_AREA / SIZE_OF_PROCESS_IMAGE_INPUT / _OUTPUT (32768 / 3072 / 3072) ile TUTMADI: alanlar kullanılmaz",
                "evidence": "410-5H 65536 / 16384 / 16384, 417-5H 32768 / 3072 / 3072, 414-5H 16384 / 768 / 768 (+ bir 414'te 14336 / 2000 / 2000)"}
   },
   "fields": {

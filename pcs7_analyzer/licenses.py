@@ -660,8 +660,24 @@ class LicenseView:
         return _chain_text(self.steps)
 
 
+_CORE_LIC_KEYS = ("es", "os_server", "os_single", "os_client")
+
+
+def licensed_family(an) -> str | None:
+    """Lisans upgrade yolu için başlangıç sürümü: ALM export'undaki çekirdek lisansların (ES / OS) en düşük sürümü.
+    Lisans yolu proje migration yolundan bağımsızdır; ALM çekirdek lisansı yoksa None (proje / kurulu sürümü kullanılır)."""
+    alm = getattr(getattr(an, "manual", None), "alm_existing", None) or {}
+    vers = [e.version for k, e in alm.items() if k in _CORE_LIC_KEYS and e.version and _parse(e.version)]
+    if not vers:
+        return None
+    return min(vers, key=lambda v: _parse(v))
+
+
 def build_view(an) -> LicenseView:
     fam = an.pcs7_family
+    lfam = licensed_family(an)
+    if lfam:
+        fam = lfam
     chain = upgrade_chain(fam)
     note = chain_note(fam) if not chain else ""
     ex = effective_existing(an.manual)
@@ -709,18 +725,41 @@ def build_view(an) -> LicenseView:
         else:
             pk = ("Kademe tablosunda" if key in used else
                   "Katalogda bu paket yok / zincir boş" if key not in pkg_keys or not chain else "Kademe tablosunda")
-        erows.append([EXISTING_KEYS[key], e.qty if e.qty is not None else e.raw, e.version, pk,
-                      clean_source((bk.get(key) or {}).get("text", "")) if key in PO_LABELS else ""])
+        btxt = clean_source((bk.get(key) or {}).get("text", "")) if key in PO_LABELS else ""
+        b = bk.get(key)
+        if btxt and b and e.qty is not None:      # Gereken (backup) <-> kurulu (ALM / giriş) karşılaştırması
+            btxt += " · kurulu lisans gerekeni karşılıyor" if e.qty >= b["qty"] else " · kurulu lisans gerekenden az"
+        erows.append([EXISTING_KEYS[key], e.qty if e.qty is not None else e.raw, e.version, pk, btxt])
     for key, b in bk.items():                 # backup'ta okunan ama girilmeyen PO kalemleri
         if key not in ex:
             erows.append([EXISTING_KEYS[key], "", "", po_note(key), clean_source(b["text"])])
+    alm = getattr(an, "alm_licenses", None)
+    if alm:                                   # ALM'de olup kademe tablosunda ayrı kalemi olmayan / sayılmayan ürünler
+        from .parsers.alm_keys import other_rows
+        erows += [[p, q, v, n, ""] for p, q, v, n in other_rows(alm)]
     conf: list[tuple[str, str]] = []
+    if alm and any((k.status or "").strip().lower() == "unknown" for k in alm):
+        conf.append(("ALM lisans durumu", "ALM export'unda durumu 'Unknown' olan lisanslar var: export lisansın geçerli / "
+                     "kullanımda olduğunu göstermiyor; lisans PC'sinde Automation License Manager'dan durum teyit edilmeli."))
+    bad = sorted({k.product for k in alm or () if not k.counted and k.status and not (k.reason or "").startswith("trial")})
+    if bad:
+        conf.append(("ALM geçersiz lisans", "ALM export'unda sayılmayan lisans (durum: bozuk / süresi dolmuş): "
+                     + ", ".join(bad[:5]) + (f" (+{len(bad) - 5})" if len(bad) > 5 else "")
+                     + ". Geçerli lisans olduğu ALM'den doğrulanmalı."))
     for key, b in bk.items():                 # girilen / ALM değeri ile backup değeri farkı
         e = ex.get(key)
         if e is None or e.qty is None or e.qty == b["qty"] or e.qty in b.get("values", ()):
             continue
+        from_alm = ex.get(key) is (getattr(an.manual, "alm_existing", None) or {}).get(key)
+        if from_alm and e.qty >= b["qty"]:
+            continue                          # ALM'deki kurulu lisans gereken sayıyı karşılıyor: fark değil, kapasite fazlası
         if not b["exact"] and e.qty >= b["qty"]:
             continue                          # üst sınır: mevcut lisans ondan büyük / eşitse çelişki yok
+        if from_alm:
+            conf.append((f"{EXISTING_KEYS[key]} yetersiz olabilir", f"{EXISTING_KEYS[key]}: kurulu lisans (ALM) {e.qty}, backup'tan "
+                         f"sayılan {b['qty']} ({clean_source(b['text'])}): ek lisans gerekip gerekmediğini PCS 7 License Information "
+                         "ile doğrula."))
+            continue
         conf.append((f"{EXISTING_KEYS[key]} farkı", f"{EXISTING_KEYS[key]}: girilen / ALM değeri {e.qty}, {clean_source(b['text'])}: "
                      "farkı PCS 7 License Information ile doğrula."))
     if "os_po" in bk and "os_po" not in ex:

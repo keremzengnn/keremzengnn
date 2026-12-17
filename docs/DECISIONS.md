@@ -250,3 +250,14 @@ Master prompt'taki [DANIŞ] maddeleri ve diğer mimari kararlar. Her karar: tari
 `wincc_conn.parse_mdf` tablo adıyla okur (11–14 sütun). Daha önce görünmeyen OPC bağlantıları artık `analyze.opc_in_use` ve
 OpenPCS 7 opsiyon satırına giriyor; bir gerçek teklif çiftinde 1 fazla satır çıktı (gerçek teklifte OPC kalemi yok). Kanıt gerçek
 konfigürasyondan olduğu için kural korundu, ölçüm tabanı `out_new6` oldu; fark Dayanak'ta teyit maddesi olarak kalır.
+
+## 2026-12-16: Kullanıcı kararları K-2, K-3, PN IO system, baud kodu 2 (DEVIR §4)
+- **K-2 `_SC` library:** Siemens kaynaklı Standard Chemistry; Basis / APL / Industry Library gibi genel standart DEĞİL, projeye özel.
+  Müşteri / entegratör kodu sayılmaz (dahili köken `ORIGIN_SIEMENS_SPECIAL`); özel blok olarak listelenir ve sayılır, upgrade'de kaynağı /
+  uyumluluğu ayrıca doğrulanır. Önceki "müşteri / integratör, custom" notunun yerine geçer.
+- **K-3 `.s7h` firmware:** Released eşleşmesinde kullanılmaz, yalnız çapraz kontrol (mevcut davranış korunur).
+- **PN IO system kodu:** doğrulanmış sayılır (`data/hw_codes.json` `profinet_io_system.confirmed = true`); hw_view PN yolu açılır.
+- **Baud kodu 2 (45,45 kbps):** kullanılmaz; yalnız teyitli kodlar (4 / 6 / 9 ve .cfg ile doğrulananlar) baud olarak yazılır, diğerleri
+  'veri yok' / teyit edilecek nokta.
+- **Test altyapısı:** 260 karakteri aşan yol (mock M12) yalnız uzun path desteği açık makinede üretilir (`tests/mock_customer._long_paths_ok`);
+  kapalı Windows'ta uzun klasör adı atlanır, Türkçe karakter / boşluk / iç içe zip kalır.

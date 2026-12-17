@@ -914,9 +914,10 @@ def licenses(c, an):
         return []
     opts = sorted({f for b in an.as_folders for f in b.features} & {"F-System", "Logic Matrix", "Modbus TCP / Siemens add-on", "SFC"})
     from . import licenses as _lic
-    chain = _lic.upgrade_chain(getattr(an, "pcs7_family", None))
-    head = (f"Lisans upgrade paketleri kademeli: {_lic.chain_text(an.pcs7_family)} [1, Bölüm 4.3]." if chain
-            else f"Lisans upgrade zinciri: {_lic.chain_note(getattr(an, 'pcs7_family', None))}")
+    fam = _lic.licensed_family(an) or getattr(an, "pcs7_family", None)      # ALM verilmişse lisansın sürümü (proje yolundan bağımsız)
+    chain = _lic.upgrade_chain(fam)
+    head = (f"Lisans upgrade paketleri kademeli: {_lic.chain_text(fam)} [1, Bölüm 4.3]." if chain
+            else f"Lisans upgrade zinciri: {_lic.chain_note(fam)}")
     return [_f(c, head
                + (f" {', '.join(opts)} gibi opsiyonların lisansları ayrıca kontrol edilmeli." if opts else ""))]
 
@@ -970,8 +971,13 @@ def os_volume(c, an):
     if libs and ref is not an.os_projects:
         lp, ls = sum(o.pictures.get("custom", 0) for o in libs), sum(len(o.scripts) for o in libs)
         if lp or ls:
-            lib_txt = f" Library projesindeki OS (master data) ayrıca: {lp} custom picture, {ls} VBS script."
-    return [_f(c, f"ES'teki {len(ref)} OS projesinde {pics} custom picture, {scr} VBS script.{lib_txt} CCMigrator migration saatler sürebilir.")]
+            lib_txt = f" Library projesindeki OS (master data) ayrıca: {lp} custom picture, {_vbs_txt(ls)}."
+    return [_f(c, f"ES'teki {len(ref)} OS projesinde {pics} custom picture, {_vbs_txt(scr)}.{lib_txt} CCMigrator migration saatler sürebilir.")]
+
+
+def _vbs_txt(n):
+    """Script'ler ikili biçimde okunamadığı için 0 = 'tespit edilmedi' (ZERO_SAFETY: '0 VBS script' yazılmaz)."""
+    return f"{n} VBS script" if n else "VBS script tespit edilmedi (script içerikleri incelenmedi)"
 
 
 def wincc_diff(c, an):
@@ -1749,8 +1755,6 @@ def _cpu_param_text(p) -> str:
         parts.append(f"cycle monitoring {p.cycle_monitor_ms} ms")
     if p.comm_load_pct is not None:
         parts.append(f"comm load %{p.comm_load_pct}")
-    if p.local_data_total is not None:
-        parts.append(f"local data {p.local_data_total} byte")
     ob = ", ".join(f"OB{n} {v[1]} ms" for n, v in sorted((p.cyclic_ob or {}).items()) if v and v[1])
     if ob:
         parts.append(ob)
@@ -1775,8 +1779,10 @@ def _baud_kbps(label: str) -> str:
 
 
 def hw_cpu_props(c, an):
-    """CPU properties kontrolü karar vermez (referans yok); backup'ta hOmSave7'den okunan CPU parametreleri ve PROFIBUS baud hızı yalnız
-    BİLGİ olarak teyit maddesine yazılır (okunamayan alan yazılmaz). Okunan hiçbir şey yoksa bulgu üretmez; yol haritasında bilgi adımı."""
+    """CPU properties: backup'ta hOmSave7'den okunan ve HW Config .cfg ile doğrulanmış parametreler (cycle monitoring, comm load,
+    cyclic interrupt OB30..38 öncelik / aralık / faz) ve teyitli kodlu PROFIBUS baud hızı bulgu olarak yazılır; update sonrası aynı değerlerin
+    korunması teyit maddesidir (manual bölümü yok: kaynak 'Teyit edilecek nokta'). Clock / OB85 / OB1 PIP / work memory / local data
+    backup'tan doğrulanamadı: 'VERİ YOK' olarak belirtilir, değer yazılmaz. Okunan hiçbir şey yoksa bulgu üretmez."""
     nodes = getattr(an, "hw_tree", None) or []
     by: dict[tuple, list] = {}
     for n in nodes:
@@ -1798,16 +1804,17 @@ def hw_cpu_props(c, an):
             if d:
                 diffs.append((st, d, cpus[0].source))
     if lines:
-        out.append(_f(c, "Backup'ta (hOmSave7) okunan CPU parametreleri, yalnız bilgi: " + _short(lines, 6) + ". Clock / time-of-day sync, OB85 ve "
-                         "OB1 PIP ayarları okunamadı. Update sonrası CPU properties'te Local Data boyutu, clock ve OB85 ayarları kontrol edilir.",
-                      src[:3], Confidence.LOW, scope="CPU parametreleri",
-                      confirm="Update sonrası HW Config > CPU properties'te Local Data boyutunu, clock (In AS = As slave, On MPI = None), OB1 PIP ve "
-                              "OB85 ayarlarını backup'taki değerlerle karşılaştırarak kontrol et."))
+        out.append(_f(c, "Backup'ta (hOmSave7) CPU parametreleri: " + _short(lines, 6) + ". Clock / time-of-day sync, OB85, OB1 PIP, "
+                         "work memory ve local data: VERİ YOK (backup'tan okunmadı).",
+                      src[:3], Confidence.HIGH, scope="CPU parametreleri",
+                      confirm="Update sonrası HW Config > CPU properties'te cycle monitoring, comm load ve cyclic interrupt (OB30..38) değerlerinin "
+                              "backup'taki değerlerle aynı kaldığını kontrol et; Local Data, clock (In AS = As slave, On MPI = None), OB1 PIP, "
+                              "OB85 ve work memory ayarlarını sahada HW Config'ten oku (backup'tan okunamadı)."))
     if diffs:
         txt = "; ".join(f"{st}: {', '.join(d)}" for st, d, _s in diffs[:6])
         out.append(_f(c, "H çiftinin iki CPU'sunda cyclic interrupt (öncelik / aralık / faz) farkı backup'ta okundu: " + txt + ". "
                          "H çiftinin CPU'ları aynı parametrelerle çalışmalıdır; fark yarım kalmış bir değişiklik olabilir.",
-                      [s for _st, _d, s in diffs[:3]], Confidence.LOW, scope="H CPU farkı",
+                      [s for _st, _d, s in diffs[:3]], Confidence.HIGH, scope="H CPU farkı",
                       confirm="H çiftinin iki CPU'sunda cyclic interrupt ayarlarının farkını HW Config'te kontrol et; fark kasıtlı değilse eşitle."))
     baud: dict[tuple, str] = {}
     bsrc = ""
@@ -1817,7 +1824,7 @@ def hw_cpu_props(c, an):
             bsrc = bsrc or n.source
     if baud:
         txt = "; ".join(f"{_baud_kbps(lbl)} (subnet {sid})" for (sid, lbl) in sorted(baud))
-        out.append(_f(c, f"PROFIBUS baud: {txt}.", [bsrc], Confidence.LOW, scope="PROFIBUS baud",
+        out.append(_f(c, f"PROFIBUS baud: {txt}.", [bsrc], Confidence.HIGH, scope="PROFIBUS baud",
                       confirm="PROFIBUS baud hızını HW Config / NetPro'daki subnet ayarıyla karşılaştır."))
     return out
 
@@ -2378,7 +2385,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "BLK_PA_CPU_MANUAL": ("Her AS'de PA_CPU'yu CFC library'den block folder'a elle kopyala.", "Siemens"),
     "LIB_STD_LIB": ("Eski Standard Library block'ları için V7.1 paketleri veya APL'e geçiş kararı al.", "Siemens + Müşteri"),
     "AS_SIZE": ("Büyük AS için compile / test süresini iş planında ayrı kalem yap.", "Siemens"),
-    "LICENSES": ("PCS 7 License Information ve ALM key listesini müşteriden al; upgrade paketlerini belirle.", "Müşteri"),
+    "LICENSES": ("Verilmiş ALM export'unu lisans tablosuyla karşılaştır; yoksa PCS 7 License Information ve ALM key listesini müşteriden al; upgrade paketlerini belirle.", "Müşteri"),
     "CAS_PH": ("CAS yerine Process Historian geçişini planla; .PCK dosyalarını sil. PH / IS sürümünü teyit et: PH, OS server'lardan "
                "ÖNCE yükseltilir; OS değişirse Windows Server 2019/2022 ve tam backup/restore gerekir.", "Siemens + Müşteri"),
     "BLK_CUSTOM": ("Custom block source'larını iste; dry-run'da compile ve fonksiyon testi yap.", "Siemens + Müşteri"),

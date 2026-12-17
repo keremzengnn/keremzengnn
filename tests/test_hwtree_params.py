@@ -78,11 +78,30 @@ def test_cpu_params_bound_to_central_cpu_only(tmp_path):
                             {"IDM": 16, "ATTRIIDM": 110717, "ATTFORMATM": 4, "MEMOARRAYM": b"\xff" * 30}])
     nodes, unk = _tree(tmp_path)
     c0, c1 = _cpu(nodes, 0), _cpu(nodes, 1)
-    assert c0.cpu_params is not None and c0.cpu_params.cycle_monitor_ms == 6000 and c0.cpu_params.local_data_total == 65536
+    assert c0.cpu_params is not None and c0.cpu_params.cycle_monitor_ms == 6000
+    assert c0.cpu_params.local_data_total is None and c0.cpu_params.pii_bytes is None   # 111139 teyitsiz: düğüme bağlanmaz
     assert "HATTRME1.DBF" in c0.cpu_params.source
     assert c1.cpu_params is None                                          # tanınmayan memo -> alan yok, uyarı var
     assert any("tanınmadı" in str(r.get("reason", "")) for r in unk.to_list())
     assert all(n.cpu_params is None for n in nodes if n is not c0)
+
+
+def test_cpu_params_bound_when_cpu_mlfb_unresolved(tmp_path):
+    """MLFB'si çözülemeyen CPU (katalog yok) s7hk41ax dizininden tanınır; memo yoksa bağlanmaz."""
+    from pcs7_analyzer.parsers import hwtree
+    proj = tmp_path / "Proj"
+    write_hw_tree_project(proj)
+    _write_cpu_memos(proj, [{"IDM": 14, "ATTRIIDM": 110717, "ATTFORMATM": 4, "MEMOARRAYM": _cycle_memo(cyclic=((7, 5000, 0), (11, 350, 0)))}])
+    with FolderSource(tmp_path) as src:
+        nodes = build_hw_tree(src, UnknownRecorder())
+        for n in nodes:
+            n.cpu_params = None
+            if n.role == "module" and n.subsys == "central" and n.mlfb.startswith("6ES7 410"):
+                n.mlfb = ""
+        hwtree._bind_cpu_params(src, nodes, {e.rel.lower(): e.rel for e in src.entries}, UnknownRecorder())
+    bound = [n for n in nodes if n.cpu_params is not None]
+    assert len(bound) == 1 and bound[0].cpu_params.cycle_monitor_ms == 6000 and bound[0].cpu_params.cyclic_ob[30][1] == 5000
+    assert all(n.cpu_params is None or not n.mlfb for n in nodes)
 
 
 def test_cpu_params_absent_when_no_hattrme(tmp_path):
@@ -148,16 +167,22 @@ def test_baud_node_subnet_conflict_gives_no_speed(tmp_path):
 def test_baud_unknown_code_and_tslot_mismatch(tmp_path):
     _net_project(tmp_path, sub_baud=15, node_baud=15)
     s = next(x for x in _structure(tmp_path).subnets if x.subnet_id == 500)
-    assert s.baud_kbps is None and s.baud_code == 15 and "bilinmeyen" in s.baud_note
+    assert s.baud_kbps is None and s.baud_code == 15 and "teyitli değil" in s.baud_note
     _net_project(tmp_path / "b", sub_baud=6, node_baud=6, tslot=1000)
     s = next(x for x in _structure(tmp_path / "b").subnets if x.subnet_id == 500)
     assert s.baud_kbps == 1500.0 and "TSLOT" in s.baud_note
 
 
-def test_baud_extension_codes_are_flagged(tmp_path):
-    _net_project(tmp_path, sub_baud=2, node_baud=2, tslot=100)            # kod 2: tabloda sıra uzantısı (ÇIKARIM)
-    s = next(x for x in _structure(tmp_path).subnets if x.subnet_id == 500)
-    assert s.baud_label == "45.45 kbit/s" and "ÇIKARIM" in s.baud_note
+def test_baud_unconfirmed_codes_give_no_speed(tmp_path):
+    """Kod 2 (45,45 kbps) dahil teyitsiz kodlar: hız / etiket yazılmaz (kullanıcı kararı)."""
+    assert 2 not in netze.BAUD_KBPS and set(netze.BAUD_KBPS) == {4, 6, 9}
+    for i, code in enumerate((2, 5, 0)):
+        d = tmp_path / f"c{i}"
+        _net_project(d, sub_baud=code, node_baud=code, tslot=100)
+        s = next(x for x in _structure(d).subnets if x.subnet_id == 500)
+        assert s.baud_kbps is None and s.baud_label == "" and s.baud_code == code and "teyitli değil" in s.baud_note
+    hc = Path(netze.__file__).resolve().parents[1] / "data" / "hw_codes.json"
+    assert "45.45" not in hc.read_text(encoding="utf-8")
 
 
 def test_no_baud_attribute_leaves_fields_empty(tmp_path):
@@ -219,10 +244,22 @@ def test_pn_system_and_device_fields(tmp_path):
     pn = [n for n in nodes if n.pn_io_system is not None]
     assert len(pn) == 2 and {n.role for n in pn} == {"head", "module"}
     assert all(n.pn_io_system == 100 and n.pn_device_no == 5 for n in pn)   # DPSUBSN 54 + 46; SUBSTATN = device no adayı
-    assert all(n.subsys == "?" and n.confidence == "low" for n in pn)       # subsys DEĞİŞMEZ (hw_view PN yolu açılmaz)
+    assert all(n.subsys == "PN" for n in pn)                                # profinet_io_system doğrulanmış sayılır: hw_view PN yolu açık
     head = next(n for n in pn if n.role == "head")
     assert head.pn_net_linked is True
     assert all(n.pn_io_system is None for n in nodes if n not in pn)
+
+
+def test_pn_devices_counted_in_hw_view(tmp_path):
+    """profinet_io_system doğrulanmış: hw_view PN cihazını ayrı sayar (DP / other_dp'ye düşmez)."""
+    from pcs7_analyzer import hw_view
+    proj = tmp_path / "Proj"
+    write_hw_tree_project(proj)
+    _add_pn(proj)
+    nodes, _ = _tree(tmp_path)
+    ts = hw_view.tree_stations(nodes)
+    assert sum(t.pn for t in ts) == 1
+    assert not any(n.subsys == "?" for n in nodes if n.role == "head")
 
 
 def test_pn_head_without_ethernet_link_is_false_and_without_netze_none(tmp_path):

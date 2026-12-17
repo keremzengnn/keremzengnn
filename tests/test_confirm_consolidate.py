@@ -153,8 +153,14 @@ def test_os_volume_excludes_library_os_and_reports_it_separately():
     srv = NS(in_es=True, role="server", pictures=Counter({"custom": 47}), scripts=[])
     lib = NS(in_es=True, role="library", pictures=Counter({"custom": 25}), scripts=["a.bmo"])
     (f,) = os_volume(get_check("OS_MIGRATION_VOLUME"), NS(os_projects=[srv, lib]))
-    assert "1 OS projesinde 47 custom picture, 0 VBS script" in f.detail
-    assert "Library projesindeki OS" in f.detail and "25 custom picture" in f.detail
+    assert "1 OS projesinde 47 custom picture, VBS script tespit edilmedi" in f.detail
+    assert "0 VBS" not in f.detail
+    assert "Library projesindeki OS" in f.detail and "25 custom picture" in f.detail and "1 VBS script" in f.detail
+    lib0 = NS(in_es=True, role="library", pictures=Counter({"custom": 25}), scripts=[])
+    (g,) = os_volume(get_check("OS_MIGRATION_VOLUME"), NS(os_projects=[srv, lib0]))
+    assert "0 VBS" not in g.detail and g.detail.count("VBS script tespit edilmedi") == 2
+    from pcs7_analyzer.negative import absolute_claims
+    assert absolute_claims(f.detail) == [] and absolute_claims(g.detail) == []
 
 
 def test_pc_station_manual_row_uses_backup_when_available():

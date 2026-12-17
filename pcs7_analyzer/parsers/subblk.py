@@ -216,14 +216,17 @@ ORIGIN_CUSTOMER = "CUSTOMER"
 ORIGIN_INTEGRATOR = "SYSTEM INTEGRATOR"
 ORIGIN_THIRD_PARTY = "THIRD PARTY"
 ORIGIN_UNKNOWN = "UNKNOWN"
-ORIGIN_CUSTOMER_OR_INTEGRATOR = "CUSTOMER veya INTEGRATOR (ayrım yok)"     # `_SC` kodları: karar bekliyor K-2
-ORIGIN_CLASSES = (ORIGIN_SIEMENS_STANDARD, ORIGIN_PCS7_LIBRARY, ORIGIN_ADDON, ORIGIN_CUSTOMER, ORIGIN_INTEGRATOR,
-                  ORIGIN_THIRD_PARTY, ORIGIN_UNKNOWN)
+# `_SC` kodları (Standard Chemistry; kullanıcı kararı K-2, 2026-12-16): Siemens kaynaklı ama Basis / APL / Industry Library gibi
+# genel standart library DEĞİL, projeye özel; müşteri / entegratör kodu da sayılmaz. `block_category` değişmez: özel blok olarak
+# listelenir ve sayılır (upgrade'de kendi kaynağı / uyumluluk bilgisi ayrıca doğrulanmalı).
+ORIGIN_SIEMENS_SPECIAL = "SIEMENS PROJE ÖZEL LIBRARY"
+ORIGIN_CLASSES = (ORIGIN_SIEMENS_STANDARD, ORIGIN_PCS7_LIBRARY, ORIGIN_ADDON, ORIGIN_SIEMENS_SPECIAL, ORIGIN_CUSTOMER,
+                  ORIGIN_INTEGRATOR, ORIGIN_THIRD_PARTY, ORIGIN_UNKNOWN)
 _SC_RE = re.compile(r"_SC$", re.I)
 
 
 def origin_class(header, protected: bool = False, symbol: str = "") -> str:
-    """Block'un dahili köken sınıfı (7 sınıf + `_SC` için 'CUSTOMER veya INTEGRATOR'). ÇIKARIM: author / isim kalıbından."""
+    """Block'un dahili köken sınıfı (7 sınıf + `_SC` için 'SIEMENS PROJE ÖZEL LIBRARY'). ÇIKARIM: author / isim kalıbından."""
     author = (header.author or "").strip()
     fam = (getattr(header, "family", "") or "").strip()
     name = (header.name or symbol or "").strip().upper()
@@ -233,7 +236,7 @@ def origin_class(header, protected: bool = False, symbol: str = "") -> str:
         return ORIGIN_INTEGRATOR
     if cat in (CAT_PROTECTED_NON_SIEMENS, CAT_UNKNOWN_AUTHOR, CAT_HEADERLESS):
         if _SC_RE.search(author) or _SC_RE.search(fam):
-            return ORIGIN_CUSTOMER_OR_INTEGRATOR
+            return ORIGIN_SIEMENS_SPECIAL
         return ORIGIN_UNKNOWN
     if cat in (CAT_MODBUS, CAT_ADDON) or lib in ("Redundant IO library", "Drive ES PCS 7 library") or lib.startswith("Siemens add-on"):
         return ORIGIN_ADDON

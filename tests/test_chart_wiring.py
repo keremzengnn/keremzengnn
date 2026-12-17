@@ -308,8 +308,8 @@ def test_cpu_params_sheet_and_baud():
                    node(role="head", subsys="DP", rack=None, slot=None, obj_id=8, dp_system=1, dp_baud="1.5 Mbit/s")]
     _cpu_params_sheet(inv)
     sh = inv.sheet("CPU parametreleri")
-    assert sh.rows[0] == ["ST1", "CPU 410-5H", 0, 3, 6000, 20, 65536, "OB32 500 ms · OB35 100 ms"]
-    assert sh.rows[1][0] == "ST2" and sh.rows[1][4] == "-" and sh.rows[1][5] == 30 and sh.rows[1][6:] == ["-", "-"] and len(sh.rows) == 2
+    assert sh.rows[0] == ["ST1", "CPU 410-5H", 0, 3, 6000, 20, "OB32 500 ms · OB35 100 ms"]
+    assert sh.rows[1][0] == "ST2" and sh.rows[1][4] == "-" and sh.rows[1][5] == 30 and sh.rows[1][6:] == ["-"] and len(sh.rows) == 2
     assert not any("güven" in str(c).lower() for r in sh.rows for c in r) and "güven" not in sh.note.lower()
     assert inv.sheet("PROFIBUS baud").rows == [["ST1", 1, "1.5 Mbit/s", 2]]
     inv.hw_tree, inv.sheets = [], []

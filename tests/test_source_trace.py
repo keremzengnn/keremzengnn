@@ -82,7 +82,7 @@ def test_origin_class():
     assert sb.origin_class(_h("SIEMENS", "MB_CLIENT")) == sb.ORIGIN_ADDON
     assert sb.origin_class(_h("ZZZZ")) == sb.ORIGIN_UNKNOWN
     assert sb.origin_class(_h("", "")) == sb.ORIGIN_UNKNOWN
-    assert sb.origin_class(_h("MOT_SC")) == sb.ORIGIN_CUSTOMER_OR_INTEGRATOR
+    assert sb.origin_class(_h("MOT_SC")) == sb.ORIGIN_SIEMENS_SPECIAL       # Siemens kaynaklı, projeye özel (K-2)
     assert sb.origin_class(_h("", "TCON")) == sb.ORIGIN_SIEMENS_STANDARD
     # block_category değişmedi
     assert sb.block_category(_h("MOT_SC"), False) == sb.CAT_UNKNOWN_AUTHOR

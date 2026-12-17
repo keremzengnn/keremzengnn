@@ -416,7 +416,7 @@ ayrımı **dahili model** olarak kalır (`Confidence`, `confidence: low`); sadec
   harness'i kuralların kendi şartnamesiyle tutarlılığını ölçer; gerçek doğruluk ölçüsü yalnız gerçek çiftlerdir (`eslesme.csv` isteğe bağlı
   `isterler` sütunu). 'Yalnız upgrade' çifti gerilememeli (upgrade paketleri birebir, fazla 0).
 
-- `_SC` author / family kodlu block'lar (MOT_SC, VAL_SC, MEAS_SC …) = müşteri / integratör library'si, custom sayılır (kullanıcı teyitli, 2026-12-15).
+- `_SC` author / family kodlu block'lar (MOT_SC, VAL_SC, MEAS_SC …) = Siemens kaynaklı Standard Chemistry library'si, ama Basis / APL / Industry Library gibi genel standart değil, projeye özel (kullanıcı kararı K-2, 2026-12-16): müşteri / entegratör kodu sayılmaz, özel blok olarak listelenir / sayılır (`block_category` aynı), dahili köken `ORIGIN_SIEMENS_SPECIAL`; upgrade'de kaynağı / uyumluluğu ayrıca doğrulanır.
   Gerçek teklifteki 'C-LIBRARY UPGRADE' kalemi bu library'ye ait olabilir (hangi ürün olduğu bilinmiyor; ürün adı uydurulmaz).
   Siemens author / library kodlarının tam resmi listesi elde yok: tanıma `subblk.classify_author` kalıpları + `data/known_integrators.json`;
   dokümanlarda (APL / Basis Readme, katalog) ürün adları var, author kodu yok.

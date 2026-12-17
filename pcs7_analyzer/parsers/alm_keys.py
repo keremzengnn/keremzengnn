@@ -90,6 +90,9 @@ _RULES: list[tuple[str, str]] = [
     (r"logic matrix", "logic_matrix"),
     (r"^simatic logon", "logon"),
     (r"^maintenance station runtime", "maintenance"),
+    # Bilinen ama upgrade kademe tablosunda ayrı paketi olmayan ürün lisansları (key '' = listelenir, kalem toplamına girmez)
+    (r"^(simatic )?step ?7\b|^s7[- ]|^cfc\b|^sfc\b|safety matrix|version cross manager|^pid-?tuner|^iea\b|^open os\b"
+     r"|^wincc advanced process|^wincc ", ""),
 ]
 _NOT_COUNTED_STATUS = re.compile(r"corrupt|expired|invalid", re.I)
 _NOT_COUNTED_TYPE = re.compile(r"trial|test", re.I)
@@ -214,6 +217,26 @@ def to_existing(keys: list[LicenseKey]) -> dict:
         if k.version and (not ver.get(k.key) or _vkey(k.version) > _vkey(ver[k.key])):
             ver[k.key] = k.version
     return {key: ExistingLicense(key, n, ver.get(key, ""), str(n)) for key, n in tot.items()}
+
+
+def other_rows(keys: list[LicenseKey]) -> list[list]:
+    """Kademe tablosunda ayrı kalemi olmayan veya sayılmayan ALM satırları: [ürün, adet, sürüm, durum notu].
+    Anahtar / seri yok; yalnız ürün, sürüm, adet, geçerlilik. Aynı ürün + sürüm birleştirilir (adet toplanır)."""
+    acc: dict[tuple[str, str, str], int] = {}
+    for k in keys:
+        if k.key:
+            continue
+        if k.counted and k.reason == "eşlenemedi":
+            note = "Ürün tanınmadı (lisans kalemine eşlenmedi)"
+        elif k.counted:
+            note = "Kurulu lisans (kademe tablosunda ayrı paket yok)"
+        elif k.status and _NOT_COUNTED_STATUS.search(k.status):
+            note = f"Sayılmadı: lisans durumu '{k.status}'"
+        else:
+            note = "Sayılmadı: test / trial lisansı"
+        key = (k.product, k.version, note)
+        acc[key] = acc.get(key, 0) + k.qty
+    return [[p, q, v or "-", n] for (p, v, n), q in acc.items()]
 
 
 def _vkey(v: str) -> tuple:

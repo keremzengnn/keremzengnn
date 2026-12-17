@@ -684,6 +684,8 @@ def site_checks(o) -> list[SiteCheck]:
     if f["as_n"] or f["folders_full"]:
         out.append(SiteCheck("online_as", "Online AS ↔ ES karşılaştırması (son compile / download zamanı)", "Her AS (online) ve ES",
                              "Offline proje = online AS eşitliği backup'tan doğrulanamaz: AS'teki program ES projesiyle aynı mı sahada görülür"))
+        out.append(SiteCheck("readback", "AS'ten geri okunan güncel parametreler", "Her AS (online)",
+                             "Backup parametrelerin AS'te çalışan değerleri olduğunu göstermez; güncel değerler AS'ten okunur"))
         out.append(SiteCheck("fw_actual", "CPU ve modüllerin gerçek firmware sürümü (online)", "Her AS: Module Information / HW Config online",
                              "Backup " + FW_CONFIGURED_NOTE + "; Released Modules uyumu gerçek FW ile kesinleşir"))
         out.append(SiteCheck("redundancy", "H-system redundancy durumu (master / reserve, sync, son switchover)", "H AS'ler (online)",

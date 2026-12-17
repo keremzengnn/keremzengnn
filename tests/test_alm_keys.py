@@ -86,3 +86,17 @@ def test_analysis_from_zip_feeds_effective_existing(tmp_path):
     assert an.discovery.alm_key_files == ["DEMO_BACKUP/License keys.csv"]
     assert an.alm_licenses is not None and len(an.alm_licenses) == 12
     assert effective_existing(an.manual)["os_server"].qty == 3
+
+
+def test_known_products_not_reported_unmapped_and_other_rows():
+    txt = (HEAD + row("Unknown", "SFC", "7.1", 1) + row("Unknown", "Safety Matrix Viewer", "7.0", 1)
+           + row("Unknown", "S7-PLCSIM V5.4", "5.4", 2) + row("License key corrupt", "AS Engineering", "10.0", 1)
+           + row("Unknown", "Countable Test License (unlimited)", "-", 1) + row("Unknown", "OS Server", "10.0", 1))
+    ks = alm.parse(txt.encode(), "License keys.csv")
+    assert ks.unknown == [] and not ks.warnings
+    rows = alm.other_rows(ks)
+    names = {r[0]: r for r in rows}
+    assert names["S7-PLCSIM V5.4"][1] == 2 and "OS Server" not in names
+    assert "durum" in names["AS Engineering"][3] and "test" in names["Countable Test License (unlimited)"][3]
+    assert "SECRET" not in repr(rows) and "99999999" not in repr(rows)
+    assert "es" not in alm.to_existing(ks) and alm.to_existing(ks)["os_server"].version == "V10.0"
