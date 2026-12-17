@@ -88,6 +88,29 @@ def test_origin_class():
     assert sb.block_category(_h("MOT_SC"), False) == sb.CAT_UNKNOWN_AUTHOR
 
 
+def test_library_project_source_uses_library_step():
+    """Library projesinin kendi s7asrcom source'u 'MP'deki diğer projeler' (5) değil library adımında (6) aranır."""
+    rows = _rows(pd="LIB1", files=[("STL", "PUMP_X")], folder="00000001")
+    mp = lambda p: "MP"                                           # noqa: E731  (hepsi aynı multiproject)
+    ctx = st.build_context("P1", "P1/ombstx/offline/0000000a", rows, [("LIB1", "Std_Lib", [("FB", "PUMP_X")]), ("LIB2", "Other", [])], mp)
+    r = st.trace_block(_ref(), ctx)
+    assert r.source and [s[0] for s in r.steps] == [6]
+    assert r.steps[0][1] == st.STEP_NAMES[6]
+    # library olmayan başka proje: adım 5
+    ctx2 = st.build_context("P1", "P1/ombstx/offline/0000000a", _rows(pd="P2", files=[("STL", "PUMP_X")]), [], mp)
+    assert [s[0] for s in st.trace_block(_ref(), ctx2).steps] == [5]
+
+
+def test_origin_of_and_counts_use_protected():
+    bf = sb.BlockFolder(path=None)
+    h1, h2 = _h("ZZZZ", "A", num=1), _h("ZZZZ", "B", num=2)
+    bf.blocks = [h1, h2]
+    bf.protected = {("FB", 1)}
+    assert sb.origin_of(bf, h1) == sb.origin_class(h1, True)
+    c = sb.origin_counts(bf)
+    assert sum(c.values()) == 2 and set(c) <= set(sb.ORIGIN_CLASSES)
+
+
 def test_status_summary():
     assert st.status_summary(["a", "a"]) == "a"
     assert st.status_summary(["a", "b", "a"]) == "a (2) · b (1)"

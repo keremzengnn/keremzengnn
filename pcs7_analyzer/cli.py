@@ -210,6 +210,11 @@ def run(source: Path, out_dir: Path | None = None, target: str = TARGET, release
         an.isterler = ist
         from .report_ir import input_hash
         src_hash = input_hash(src.entries)
+        try:                                              # DAHİLİ DBF başlık kataloğu (forensic_coverage.json); kaynak kapanmadan
+            from .forensics import dbf_catalog
+            an.dbf_catalog = dbf_catalog(src)
+        except Exception:  # noqa: BLE001 - katalog analizi engellemez
+            an.dbf_catalog = None
         for attr in ("installed_sw_files",):          # yazılan rapor.json'da yalnız dosya adı (yolda PC / müşteri adı olabilir)
             try:
                 setattr(an.discovery, attr, [leaf_name(x) for x in getattr(an.discovery, attr, [])])

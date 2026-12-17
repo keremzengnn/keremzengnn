@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from . import docrefs
 from .fmt import fmt_date, fmt_month, fmt_num
 from .model import Confidence, Finding, Severity
-from .negative import zero_text
+from .negative import instance_count_text, instance_tag, zero_text
 from .parsers.comm_params import (ST_NO_CONN, ST_NO_PEER, ST_OK, ST_OTHER_PARTNER, ST_PARTNER_UNKNOWN, ST_PEER_ID_OTHER,
                                   ST_PEER_UNREAD)
 from .parsers.subblk import lang_name
@@ -29,8 +29,30 @@ BASIS_README = "[3] Basis Library Readme V10.0 SP2"
 H, M, L = Severity.HIGH, Severity.MEDIUM, Severity.LOW
 
 
+REASON_LETTERS = "ABCDEFGHIJKL"       # readiness.REASON_CLASSES anahtarları (DAHİLİ neden sınıfı; kullanıcı çıktısında harf yok)
+
+
 class NotChecked(Exception):
-    """Kontrol veri eksikliği nedeniyle yapılamadı (sebep mesajda)."""
+    """Kontrol veri eksikliği nedeniyle yapılamadı (sebep mesajda). `reason_class` (opsiyonel, A-L): neden kesin biliniyorsa
+    dahili sınıf; boşsa tüketici `readiness.classify_reason(metin)` ile türetir. Eski `NotChecked(sebep)` çağrıları aynen çalışır."""
+
+    def __init__(self, reason: str = "", reason_class: str = ""):
+        super().__init__(reason)
+        if reason_class and reason_class not in REASON_LETTERS:
+            raise ValueError(f"bilinmeyen neden sınıfı: {reason_class!r}")
+        self.reason = reason
+        self.reason_class = reason_class
+
+
+class ReasonText(str):
+    """`an.not_checked` girdisinin sebep metni: sade `str` gibi davranır (2'li tuple tüketicileri değişmez), ek olarak
+    `.reason_class` taşır (boş = belirtilmedi)."""
+    reason_class: str = ""
+
+    def __new__(cls, text: str, reason_class: str = ""):
+        obj = super().__new__(cls, text)
+        obj.reason_class = reason_class
+        return obj
 
 
 @dataclass(frozen=True)
@@ -118,9 +140,9 @@ def _hw_read_stations(an) -> list:
 
 def hw_released(c, an):
     if not _hw_read_stations(an):
-        raise NotChecked("HW Config (.cfg / .s7h) bulunamadı")
+        raise NotChecked("HW Config (.cfg / .s7h) bulunamadı", "A")
     if not an.released_list:
-        raise NotChecked("data/released_modules_<versiyon>.csv yok")
+        raise NotChecked("data/released_modules_<versiyon>.csv yok", "A")
     out = []
     blocked = [m for m in an.hw_matches if re.search(r"not released|nicht freigegeben|unsupported|desteklenmiyor",
                                                      m.note, re.I)]
@@ -265,14 +287,16 @@ def lib_lm(c, an):
         st = an.lm_status.get(b.as_label, {})
         status = st.get("status", "")
         if status.startswith("kurulu, kullanılmıyor"):
-            out.append(_f(c, f"{b.as_label}: Logic Matrix kurulu, kullanılmıyor ({st.get('blocks', 0)} LM block tipi, instance "
-                             f"{st.get('instances', 0)}, "
+            out.append(_f(c, f"{b.as_label}: Logic Matrix kurulu, kullanılmıyor ({st.get('blocks', 0)} LM block tipi, "
+                             f"{instance_count_text(st.get('instances', 0), read=getattr(b, 'memo_available', True), complete=not getattr(b, 'truncated_records', 0))}, "
                              f"{zero_text(st.get('wincc', 0), 'LM tag/mesajı', read=True, scope='WinCC export' + chr(39) + 'larında')}"
                              "). Kaldırılması veya library update ile "
                              "taşınması kararı gerekir; tesis PC'lerinde ayrı Logic Matrix Viewer olup olmadığı kontrol edilmeli.",
                           [b.info.dbf], scope=b.as_label, severity=L))
         else:
-            detail = (f"{b.as_label}: Logic Matrix {status or 'block''ları var'} (instance {st.get('instances', 0)}"
+            detail = (f"{b.as_label}: Logic Matrix {status or 'block''ları var'} ("
+                      + instance_count_text(st.get('instances', 0), read=getattr(b, 'memo_available', True),
+                                            complete=not getattr(b, 'truncated_records', 0))
                       + (f", WinCC LM referansı {st.get('wincc')}" if an.wincc else "") + "); upgrade without new "
                       "functionality desteklenmez -> library update zorunlu.")
             out.append(_f(c, detail, [b.info.dbf], scope=b.as_label,
@@ -577,7 +601,7 @@ def lib_masterdata_diff(c, an):
     from .analyze import author_label, master_data_folders, masterdata_diff
     masters = master_data_folders(an)
     if not masters:
-        raise NotChecked("master data library projesi (.s7l) backup'ta yok: block tip / sürüm karşılaştırması yapılamadı")
+        raise NotChecked("master data library projesi (.s7l) backup'ta yok: block tip / sürüm karşılaştırması yapılamadı", "A")
     msrc = sorted({b.info.dbf for b in masters})
     out = []
     for d in masterdata_diff(an):
@@ -604,8 +628,15 @@ def blk_custom(c, an):
         if not b.custom_blocks:
             continue
         memo = getattr(b, "memo_available", True)          # DBT yoksa instance sayısı bilinmiyor: '[0 inst.]' yazılmaz
+        # 13 sıfır instance kilidi (negative.instance_tag): '[0 inst.]' yalnız memo okunmuş + kayıtlar eksiksiz + multi-instance
+        # taraması tam + çağrı kanıtı yoksa yazılır
+        complete = not getattr(b, "truncated_records", 0) and not getattr(b, "fb_no_interface", 0)
+        traced = {(s.kind, s.number) for s in (getattr(an, "block_sources", None) or [])
+                  if s.label == b.as_label and (s.usage or "").startswith(_USAGE_EVIDENCE)}
         items = [f"FB{x.number} {x.name or '(header yok)'}" + (" STL" if lang_name(x.lang) == "STL" else "")
-                 + (f" [{x.instances} inst.]" if memo else "") for x in b.custom_blocks]
+                 + instance_tag(x.instances, read=memo, complete=complete,
+                                called=(getattr(x, "kind", "FB"), x.number) in traced or xutils_called(b, "FB", x.number))
+                 for x in b.custom_blocks]
         # Tek tanım (pricing.fb_sets): custom FB = integratör + şifreli tanınmayan author; F-System = SIS FB;
         # header'sız / tanınmayan author'lu block'lar ayrı kategori (custom FB sayısına girmez).
         n_cust = sum(1 for x in b.custom_blocks if x.category in (CAT_CUSTOM, CAT_PROTECTED_NON_SIEMENS))
@@ -629,31 +660,49 @@ def blk_custom(c, an):
 _USAGE_EVIDENCE = ("çağrı ağacında", "chart'ta", "multi-instance")      # parsers.source_trace.usage_text kanıt metinleri
 
 
+def xutils_called(b, kind: str, number: int) -> bool:
+    """86: XUTILS çağrı ağacında bu block'u (FB / FC) çağıran başka bir block var mı. Çağıran bilgisi eski / düşük kapsamlıysa
+    (`callers_stale`) veya hiç yoksa False (kanıt sayılmaz). Kendi kendini çağıran kayıt sayılmaz."""
+    if getattr(b, "callers_stale", False):
+        return False
+    tree = (getattr(b, "fc_callers", None) if kind == "FC" else getattr(b, "callers", None)) or {}
+    return any((t, n) != (kind, number) for t, n, _c in tree.get(number, ()))
+
+
+def _lib_fb_number(label: str) -> int | None:
+    m = re.match(r"FB(\d+)\b", label)
+    return int(m.group(1)) if m else None
+
+
 def blk_unused(c, an):
     out = []
     for b in an.as_folders:
         if not b.memo_available or getattr(b, "truncated_records", 0):     # kesik DBF: eksik instance DB'leri 'yok' sayılmaz
             continue
         # Instance DB'si yok ama kaynak izinde çağrı ağacı / chart / multi-instance kanıtı olan block listeden düşer
-        # ('kullanılıyor' denmez, yalnız 'instance DB'si bulunamadı' listesinde yer almaz).
+        # ('kullanılıyor' denmez, yalnız 'instance DB'si bulunamadı' listesinde yer almaz). 86: XUTILS çağrı ağacında başka bir
+        # block tarafından çağrılan FB de aynı şekilde düşer (multi-instance çağrısı instance DB'siz görünür).
         traced = {(s.kind, s.number) for s in (getattr(an, "block_sources", None) or [])
                   if s.label == b.as_label and (s.usage or "").startswith(_USAGE_EVIDENCE)}
         unused = [f"FB{x.number} {x.name}" for x in b.custom_blocks
-                  if x.instances == 0 and (getattr(x, "kind", "FB"), x.number) not in traced]
-        if unused or b.unused_library_fbs:
+                  if x.instances == 0 and (getattr(x, "kind", "FB"), x.number) not in traced
+                  and not (getattr(x, "kind", "FB") == "FB" and xutils_called(b, "FB", x.number))]
+        unused_lib = [s for s in b.unused_library_fbs
+                      if (_lib_fb_number(s) is None or not xutils_called(b, "FB", _lib_fb_number(s)))]
+        if unused or unused_lib:
             n_noif = getattr(b, "fb_no_interface", 0)
             if n_noif:
                 # Çağıran FB'lerin bir kısmında plaintext interface kaydı yok (korumalı / PLC'den yüklenmiş): multi-instance
                 # taranamadı; 'kullanılmıyor' denmez, teyit maddesi.
                 txt = (f"{b.as_label}: instance DB'si bulunamadı: custom: {_short(unused, 5) or '-'}; library: "
-                       f"{_short(b.unused_library_fbs, 5) or '-'}; multi-instance kullanımı {n_noif} FB'de (interface kaydı yok) "
+                       f"{_short(unused_lib, 5) or '-'}; multi-instance kullanımı {n_noif} FB'de (interface kaydı yok) "
                        "doğrulanamadı")
                 out.append(_f(c, txt, [b.info.dbf], Confidence.LOW, scope=b.as_label,
                               confirm=f"{b.as_label}: instance DB'si bulunamayan block'ların multi-instance olarak kullanılıp "
                                       f"kullanılmadığını teyit et ({n_noif} FB'de interface kaydı yok)."))
                 continue
             out.append(_f(c, f"{b.as_label}: instance DB'si olmayan custom: {_short(unused, 5) or '-'}; library: "
-                             f"{_short(b.unused_library_fbs, 5) or '-'} (multi-instance kullanımı hariç)", [b.info.dbf],
+                             f"{_short(unused_lib, 5) or '-'} (multi-instance kullanımı hariç)", [b.info.dbf],
                           scope=b.as_label))      # multi-instance kontrolü ACTIONS['BLK_UNUSED'] aksiyonunda (teyit değil)
     return out
 
@@ -831,7 +880,7 @@ def _block_changes(an) -> list[dict]:
 def lib_interface(c, an):
     changes = _block_changes(an)
     if not changes:
-        raise NotChecked(f"data/block_changes_{an.target}.csv yok")
+        raise NotChecked(f"data/block_changes_{an.target}.csv yok", "A")
     iface = {}
     for r in changes:
         if r["interface_change"] == "yes":
@@ -982,7 +1031,7 @@ def _vbs_txt(n):
 
 def wincc_diff(c, an):
     if not an.wincc:
-        raise NotChecked("WinCC Configuration Studio export'u yok (Tag Management / Alarm Logging -> Export)")
+        raise NotChecked("WinCC Configuration Studio export'u yok (Tag Management / Alarm Logging -> Export)", "D")
     out = []
     for d in an.export_diffs:
         parts = []
@@ -1139,7 +1188,7 @@ def archives(c, an):
 
 def cons_es_server(c, an):
     if not an.os_diffs:
-        raise NotChecked("karşılaştırılacak OS proje çifti yok (ENG+SRV projesi veya OS PC'den wincproj kopyası bulunamadı)")
+        raise NotChecked("karşılaştırılacak OS proje çifti yok (ENG+SRV projesi veya OS PC'den wincproj kopyası bulunamadı)", "D")
     out = []
     for d in an.os_diffs:
         oa, ob = d.relevant(d.only_a), d.relevant(d.only_b)
@@ -1867,10 +1916,10 @@ def _released_v91():
 
 def hw_released_dropped(c, an):
     if not _hw_read_stations(an) or not an.released_list:
-        raise NotChecked("HW Config (.cfg / .s7h) veya data/released_modules_<versiyon>.csv yok")
+        raise NotChecked("HW Config (.cfg / .s7h) veya data/released_modules_<versiyon>.csv yok", "A")
     old = _released_v91()
     if old is None:
-        raise NotChecked("data/released_modules_V9.1.csv yok")
+        raise NotChecked("data/released_modules_V9.1.csv yok", "A")
     from .mlfb_info import successor_text
     from .released_modules import MatchStatus
     hits = [m for m in an.hw_matches if m.kind == "modül" and m.status == MatchStatus.NOT_FOUND.value
@@ -2017,7 +2066,7 @@ def os_time_sync(c, an):
         return []
     read = [(o, d) for o, d in rows if d and d.time_sync]
     if not read:
-        raise NotChecked("TimeSyncGeneral / TimeSyncDevices okunamadı (OS .mdf)")
+        raise NotChecked("TimeSyncGeneral / TimeSyncDevices okunamadı (OS .mdf)", "D")
     none = [o for o, d in read if d.time_sync.get("configured") is False]
     off = [o for o, d in read if d.time_sync.get("configured") and not d.time_sync.get("active")]
     if not none and not off:
@@ -2053,7 +2102,7 @@ def os_lang_mismatch(c, an):
         return []
     ok = [(o, d) for o, d in rows if d and d.languages and d.alarm_languages]
     if not ok:
-        raise NotChecked("proje dilleri (TXTLanguages) veya alarm metin dilleri (Alg.mdf) okunamadı")
+        raise NotChecked("proje dilleri (TXTLanguages) veya alarm metin dilleri (Alg.mdf) okunamadı", "D")
     diff = [(o, d) for o, d in ok if len(d.languages) != len(d.alarm_languages)]
     if not diff:
         return []
@@ -2124,12 +2173,12 @@ def os_lifebeat(c, an):
         return []
     ok = [(o, d) for o, d in rows if d and d.status.get("lifebeat")]
     if not ok:
-        raise NotChecked("LBM_INFO okunamadı (OS .mdf)")
+        raise NotChecked("LBM_INFO okunamadı (OS .mdf)", "D")
     hit = [(o, d) for o, d in ok if d.options.get("lifebeat")]
     if not hit:
         return []
     return [_f(c, f"OS'te Lifebeat Monitoring yapılandırması var ({_os_names([o for o, _d in hit])}). İzlenen cihaz listesi "
-                  "okunamadı; V10.0 SP2'de Lifebeat Monitoring'in cihaz listesi müşteriyle teyit edilmeli.",
+                  "okunamadı; V10.0 SP2'de Lifebeat Monitoring'in cihaz listesinin müşteriyle birlikte kontrol edilmesi gerekir.",
                [_os_src(d, "connections") for _o, d in hit[:3]])]
 
 
@@ -2331,7 +2380,7 @@ def run_checks(an) -> None:
         try:
             an.findings.extend(c.func(c, an))
         except NotChecked as e:
-            an.not_checked.append((c.id, str(e)))
+            an.not_checked.append((c.id, ReasonText(str(e), e.reason_class)))
         except Exception as e:  # noqa: BLE001  - bir kontrol hatası raporu durdurmaz
             an.not_checked.append((c.id, f"hata: {e}"))
     order = {Severity.HIGH: 0, Severity.MEDIUM: 1, Severity.LOW: 2}

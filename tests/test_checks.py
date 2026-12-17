@@ -60,3 +60,54 @@ def test_hw_cpu_props_writes_backup_values_as_info():
     assert "OB32" in f[1].detail and "H çiftinin" in f[1].detail
     assert f[2].detail.startswith("PROFIBUS baud: 1500 kbps (subnet 7)")
     assert c.func(c, NS(hw_tree=[])) == []
+
+
+def test_notchecked_reason_class_and_compat():
+    import copy
+    import pickle
+    from types import SimpleNamespace as NS
+    from pcs7_analyzer.checks import NotChecked, ReasonText, run_checks
+    e = NotChecked("sebep")                       # eski imza
+    assert str(e) == "sebep" and e.reason_class == "" and e.reason == "sebep"
+    assert NotChecked("x", "D").reason_class == "D"
+    import pytest
+    with pytest.raises(ValueError):
+        NotChecked("x", "Z")
+    r = ReasonText("metin", "A")
+    assert r == "metin" and r.startswith("met") and r.reason_class == "A"
+    for r2 in (copy.deepcopy(r), pickle.loads(pickle.dumps(r))):
+        assert r2 == "metin" and r2.reason_class == "A"
+    assert dict([("ID", r)])["ID"] == "metin"
+
+
+def test_run_checks_records_reason_class_in_not_checked():
+    from types import SimpleNamespace as NS
+    from pcs7_analyzer import checks as C
+    from pcs7_analyzer.checks import Check, NotChecked
+
+    def boom_a(c, an):
+        raise NotChecked("dosya yok", "A")
+
+    def boom_plain(c, an):
+        raise NotChecked("sebep yok")
+
+    saved = C.CHECKS
+    C.CHECKS = [Check("T_A", "t", "t", Severity.LOW, "-", boom_a), Check("T_P", "t", "t", Severity.LOW, "-", boom_plain)]
+    try:
+        an = NS(not_checked=[], findings=[], as_folders=[], os_projects=[], stations=[], netpro=None, blockmap=None)
+        C.run_checks(an)
+    finally:
+        C.CHECKS = saved
+    rows = {cid: why for cid, why in an.not_checked if cid.startswith("T_")}
+    assert rows["T_A"] == "dosya yok" and rows["T_A"].reason_class == "A"
+    assert rows["T_P"] == "sebep yok" and getattr(rows["T_P"], "reason_class", "") == ""
+    assert all(len(t) == 2 for t in an.not_checked)          # tuple biçimi değişmedi
+
+
+def test_real_notchecked_sites_carry_valid_reason_class():
+    import re
+    from pathlib import Path
+    from pcs7_analyzer import checks as C
+    src = Path(C.__file__).read_text(encoding="utf-8")
+    classes = re.findall(r'raise NotChecked\((?:f?"[^"\n]*"), "([A-Z])"\)', src)
+    assert len(classes) >= 10 and set(classes) <= set(C.REASON_LETTERS)

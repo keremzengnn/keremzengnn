@@ -121,6 +121,9 @@ def build_context(folder_project: str, folder_path: str, source_rows, libraries,
     exports: export_artifacts() çıktısı; folder_path: block klasörü (son bileşen = ID hex)."""
     ctx = TraceContext()
     fid = PurePosixPath(str(folder_path).replace("\\", "/")).name.lower()
+    only = len(libraries or []) == 1
+    # Library projesinin kendi s7asrcom source'u: 5 / 8 değil, library adımı (3 / 4 / 6 / 8) altında aranır.
+    lib_step = {ld: _lib_step(ld, lab, folder_project, mp_of, only) for ld, lab, _b in libraries or []}
     for r in source_rows or []:
         pd = r.get("project_dir", "")
         if pd == folder_project:
@@ -128,6 +131,8 @@ def build_context(folder_project: str, folder_path: str, source_rows, libraries,
         for c in r["inv"].containers:
             if pd == folder_project:
                 step = 1 if c.folder == fid else 2
+            elif pd in lib_step:
+                step = lib_step[pd]
             elif mp_of(pd) == mp_of(folder_project):
                 step = 5
             else:
@@ -139,9 +144,8 @@ def build_context(folder_project: str, folder_path: str, source_rows, libraries,
                     ctx.sources.append(Cand(step, s.name, s.kind, f"{pd or '.'}/s7asrcom/{c.folder}/{s.filename}"))
     for rel, name, t in exports or ():
         ctx.sources.append(Cand(7, name, t, rel))
-    only = len(libraries or []) == 1
     for ld, lab, blocks in libraries or []:
-        ctx.libs.append(LibCopy(_lib_step(ld, lab, folder_project, mp_of, only), lab,
+        ctx.libs.append(LibCopy(lib_step[ld], lab,
                                 {(k, str(n).upper()) for k, n in blocks if n}))
     return ctx
 

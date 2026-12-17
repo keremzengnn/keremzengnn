@@ -93,6 +93,21 @@ def test_missing_or_damaged_never_raises(tmp_path):
     assert inv.containers == [] and inv.error
 
 
+def test_header_text_and_dates(tmp_path):
+    t2 = datetime.datetime(2021, 3, 4, 9, 0, 0)
+    _mk(tmp_path, [(1, "Sources"), (2, "Quellen")],
+        {1: [(5, ss.TYPE_SCL, "SRC_A", T), (6, ss.TYPE_STL, "SRC_B", t2)]})
+    inv = ss.parse_sources(tmp_path)
+    c1, c2 = inv.containers
+    assert c1.source_dates() == ("2021-03-04", "2023-11-24")
+    assert c1.header_text == "Sources: 2 source (SCL 1 · STL 1), 2021-03-04 – 2023-11-24"
+    assert c2.header_text == "Quellen: 0 source" and c2.source_dates() == ("", "")
+    assert inv.newest_created() == "2023-11-24"
+    s = {x.name: x for x in c1.sources}
+    assert s["SRC_B"].header_text == "SRC_B (STL, .AWL, 2021-03-04)"
+    assert ss.SourceInventory().newest_created() == ""
+
+
 def test_container_folder_missing_in_package(tmp_path):
     _mk(tmp_path, [(1, "Sources")], {1: [(5, ss.TYPE_SCL, "A", T)]})
     import shutil

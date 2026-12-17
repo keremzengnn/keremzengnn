@@ -123,3 +123,42 @@ def test_internal_labels_not_in_user_outputs(tmp_path):
     mj = json.loads((out / "backup_map.json").read_text(encoding="utf-8"))
     assert all(k in mj for k in PROMPT_KEYS) and "ownership" in mj
     assert "ownership" not in (out / "rapor.json").read_text(encoding="utf-8")
+
+
+def _synthetic_pc_ph(os_names, ph_summary):
+    """Sentetik: tek proje, PC station'lar ve OS projeleri (klasör adı ile eşleşme), PH özeti."""
+    from pcs7_analyzer.discovery import OsProjectInfo
+    d = DiscoveryResult(root="x", projects=["P/P.s7p"])
+    osl = [N(role="OS", info=OsProjectInfo(path=f"P/wincproj/{n}", project="P/P.s7p", mcp=f"{n}.mcp", wincc_build="", n_files=1,
+                                           custom_pictures=pics, faceplates_and_templates=0, vbs_modules=0, vbs_actions=0,
+                                           c_actions=0, newest_mtime="-", is_library=False)) for n, pics in os_names]
+    np_ = N(pc_stations=[N(project="P/P.s7p", name="OS_A", type_code="x"), N(project="P/P.s7p", name="ES_B", type_code="x")],
+            connections=[], subnets=[])
+    return N(discovery=d, os_projects=osl, netpro=np_, plant_hierarchies=ph_summary)
+
+
+def test_pc_station_mcp_link_only_on_equal_name():
+    o = _synthetic_pc_ph([("OS_A", 3), ("OS_X", 1)], {})
+    proj = bg.build_backup_map(o)["ownership"]["multiprojects"][0]["projects"][0]
+    pcs = {s["pc_station"]["id"]: s["pc_station"] for s in proj["stations"] if s["pc_station"]}
+    asg = {a["os_id"]: a for a in proj["os_assignments"]}
+    hit = [a for a in asg.values() if a["match"] == "name_equal"]
+    miss = [a for a in asg.values() if a["match"] == "none"]
+    assert len(hit) == 1 and len(miss) == 1
+    assert [w["mcp"] for p in pcs.values() for w in p["wincc_projects"]] == [True]
+    # eşleşmeyen OS: bağ KURULMAZ, yalnız aday listesi (iki PC station)
+    assert miss[0]["pc_station_id"] is None and sorted(miss[0]["pc_station_candidates"]) == sorted(pcs)
+    assert hit[0]["pc_station_candidates"] == []
+
+
+def test_ph_picture_ownership_edge():
+    ph = {"P": {"project_dir": "P", "confidence": "high", "objects": {"picture": 4, "chart": 2}}}
+    o = _synthetic_pc_ph([("OS_A", 3), ("OS_X", 1)], ph)
+    phn = bg.build_backup_map(o)["ownership"]["multiprojects"][0]["projects"][0]["plant_hierarchy"]
+    assert phn["present"] and phn["picture_objects"] == 4
+    assert sorted(x["custom_pictures"] for x in phn["picture_owners"]) == [1, 3]
+    assert all(x["basis"] == "same_project" for x in phn["picture_owners"])
+    # yapısı doğrulanmamış PH: picture sayısı verilmez (None), sıfır yazılmaz
+    ph["P"]["confidence"] = "low"
+    phn = bg.build_backup_map(_synthetic_pc_ph([("OS_A", 3)], ph))["ownership"]["multiprojects"][0]["projects"][0]["plant_hierarchy"]
+    assert phn["picture_objects"] is None

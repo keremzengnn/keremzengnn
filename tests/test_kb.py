@@ -130,6 +130,17 @@ def test_build_schema_and_dedupe(db):
     assert kinds == {"chunk", "page"}
 
 
+def test_doc_records(db):
+    from pcs7_analyzer import docrefs
+    db_path, _ = db
+    recs = kb.doc_records(db_path)
+    by_no = {r.doc_no: r for r in recs if r.doc_no}
+    assert by_no["A5E52547920-AD"].version == "V10.0 SP2"
+    assert all(r.title and not r.sios_id and not r.pub_date for r in recs)
+    rows = docrefs.version_table(recs, "V10.0 SP2")
+    assert any(r["status"] == "hedef sürümle aynı" for r in rows)
+
+
 def test_metadata(db):
     db_path, _ = db
     docs = {r[0]: r[1:] for r in _q(db_path, "SELECT path, doc_title, product_version, doc_no, title_mismatch"

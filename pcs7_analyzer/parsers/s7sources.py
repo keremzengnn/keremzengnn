@@ -49,6 +49,12 @@ class SourceFile:
     def extension(self) -> str:
         return Path(self.filename).suffix.upper()
 
+    @property
+    def header_text(self) -> str:
+        """Kaynağın başlık bilgisi (yalnız DBF'ten; içerik okunmaz): 'PUMP_X (STL, .AWL, 2019-03-04)'."""
+        parts = [self.kind] + ([self.extension] if self.extension else []) + ([self.created[:10]] if self.created else [])
+        return f"{self.name or self.filename or self.obj_id} ({', '.join(parts)})"
+
 
 @dataclass
 class SourceContainer:
@@ -67,6 +73,19 @@ class SourceContainer:
     def counts(self) -> dict[str, int]:
         return dict(Counter(s.kind for s in self.sources))
 
+    def source_dates(self) -> tuple[str, str]:
+        """(en eski, en yeni) kaynak oluşturma günü 'YYYY-MM-DD'; tarih okunamadıysa ('', '')."""
+        ds = sorted(s.created[:10] for s in self.sources if s.created)
+        return (ds[0], ds[-1]) if ds else ("", "")
+
+    @property
+    def header_text(self) -> str:
+        """Container başlığı (yalnız DBF): 'Sources: 12 source (SCL 3 · STL 9), 2019-03-04 – 2021-06-01'."""
+        kinds = " · ".join(f"{k} {n}" for k, n in sorted(self.counts().items()))
+        old, new = self.source_dates()
+        span = "" if not old else (f", {old}" if old == new else f", {old} – {new}")
+        return f"{self.name or self.folder}: {len(self.sources)} source" + (f" ({kinds})" if kinds else "") + span
+
 
 @dataclass
 class SourceInventory:
@@ -84,6 +103,10 @@ class SourceInventory:
         for c in self.containers:
             k.update(c.counts())
         return {"containers": len(self.containers), "sources": self.total_sources, "by_kind": dict(k)}
+
+    def newest_created(self) -> str:
+        """Tüm container'lardaki en yeni kaynak günü 'YYYY-MM-DD' ('' = tarih yok)."""
+        return max((c.source_dates()[1] for c in self.containers), default="")
 
     def block_folder_hint(self, container: SourceContainer, offline_ids) -> str | None:
         """Container ID'sine eşit `ombstx/offline/<ID>` klasörü varsa onu döndürür (ÇIKARIM: 3 projeden 2'sinde tam örtüştü)."""

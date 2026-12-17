@@ -303,15 +303,23 @@ def _ownership(o) -> dict:
                                     "s7_programs_cpu_unresolved": [], "pc_station": None})
         n["pc_station"] = {"id": hid("pc", key[0], p.name), "type_code": p.type_code, "wincc_projects": []}
     # --- OS projelerini PC station / projeye bağla ---
+    os_pics: dict = {}
     for p in os_all:
         pd, nm = _pdir(p.info.project), (p.info.path.rsplit("/", 1)[-1] or "").casefold()
-        osn = {"id": hid("os", p.info.path), "rel": _mask(p.info.path), "role": p.role}
+        osn = {"id": hid("os", p.info.path), "rel": _mask(p.info.path), "role": p.role,
+               "mcp": bool(getattr(p.info, "mcp", "")), "custom_pictures": getattr(p.info, "custom_pictures", 0) or 0}
+        os_pics[osn["id"]] = osn["custom_pictures"]
         if pd in pnodes:
             pst = snodes.get((pd, nm))
             hit = bool(pst and pst["pc_station"] is not None)
             if hit:
                 pst["pc_station"]["wincc_projects"].append(osn)
-            pnodes[pd]["os_assignments"].append({"os_id": osn["id"], "pc_station_id": pst["pc_station"]["id"] if hit else None})
+            # PC station <-> MCP: kesin bağ yalnız OS klasör adı == PC station adı ise ("name_equal"); aksi halde bağ KURULMAZ,
+            # aynı projedeki PC station'lar yalnız aday olarak listelenir (adaylar bağ değildir).
+            cands = [] if hit else sorted(s["pc_station"]["id"] for (k, _n), s in snodes.items()
+                                          if k == pd and s["pc_station"] is not None)
+            pnodes[pd]["os_assignments"].append({"os_id": osn["id"], "pc_station_id": pst["pc_station"]["id"] if hit else None,
+                                                 "match": "name_equal" if hit else "none", "pc_station_candidates": cands})
         else:
             una["wincc_projects"].append(osn)
     # --- program zincirini bağla ---
@@ -392,8 +400,16 @@ def _ownership(o) -> dict:
             pn["networks"] = {"connections": conn_by.get(pd, 0), "subnets": subn_by.get(pd, 0)}
         pn["pdm_data"] = pdm_by.get(pd, 0)
         name = pd.rsplit("/", 1)[-1]
-        if name in ph or pd in ph:
+        phs = ph.get(name) or ph.get(pd) or next((s for s in ph.values() if s.get("project_dir") == pd), None)
+        if name in ph or pd in ph or phs is not None:
             pn["plant_hierarchy"] = {"id": hid("ph", pd), "present": True}
+            # PH <-> picture: PH 'picture' nesneleri ile aynı projedeki OS custom picture'ları (sahiplik = aynı proje; resim
+            # bazında eşleme yok, adlar karşılaştırılmaz). Sayı yalnız hiyerarşi yapısı doğrulanmışsa (confidence high) verilir.
+            ok = bool(phs) and phs.get("confidence") == "high"
+            pn["plant_hierarchy"]["picture_objects"] = (phs.get("objects") or {}).get("picture", 0) if ok else None
+            pn["plant_hierarchy"]["picture_owners"] = [
+                {"os_id": a["os_id"], "custom_pictures": os_pics.get(a["os_id"], 0), "basis": "same_project"}
+                for a in pn["os_assignments"]]
     for key, lst in charts.items():       # birden çok program: ES_LOC <-> program eşlemesi bilinmiyor -> sahibi belirsiz
         if key not in used_chart:
             una["chart_folders"] += [dict(c, project_id=hid(_pdir(key)) if _pdir(key) in pnodes else None) for c in lst]

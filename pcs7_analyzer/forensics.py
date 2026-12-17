@@ -210,12 +210,131 @@ def parser_coverage(o) -> dict:
     return {"counts": counts, "rows": rows}
 
 
-def forensic_extras(o) -> dict:
-    """forensic_coverage.json'a eklenen alanlar."""
+# ---------------------------------------------------------------------------
+# (d) DBF başlık kataloğu (matris 6; DAHİLİ: yalnız şema / offset / sayı, hücre içeriği yok)
+# ---------------------------------------------------------------------------
+DBF_CATALOG_MAX_TABLES = 2000          # ayrıntı satırı sınırı (özet sayıları tüm tabloları kapsar)
+DBF_DELETED_SCAN_BYTES = 64 * 1024 * 1024   # tablo başına silinmiş-kayıt taraması üst sınırı
+_DBF_VERSIONS = {0x02: "FoxBase", 0x03: "dBase III", 0x04: "dBase IV", 0x05: "dBase V", 0x30: "Visual FoxPro",
+                 0x31: "Visual FoxPro (autoincrement)", 0x32: "Visual FoxPro (varchar)", 0x83: "dBase III + memo",
+                 0x8B: "dBase IV + memo", 0x8E: "dBase IV SQL", 0xF5: "FoxPro 2 + memo", 0xFB: "FoxBase"}
+# dBase dil sürücüsü bayt (offset 29) -> kod sayfası (yaygın, belgelenmiş değerler)
+_DBF_LDID = {0x01: "cp437", 0x02: "cp850", 0x03: "cp1252", 0x57: "cp1252", 0x58: "cp1252", 0x59: "cp1252", 0x64: "cp852",
+             0x65: "cp866", 0x66: "cp865", 0xC8: "cp1250", 0xC9: "cp1251", 0xCA: "cp1254", 0xCB: "cp1253"}
+_MEMO_TYPES = ("M", "B", "G", "P")
+
+
+def _safe_name(b: bytes) -> str:
+    s = b.split(b"\x00", 1)[0].decode("latin1", "replace")
+    return "".join(c if 32 <= ord(c) < 127 else "?" for c in s)
+
+
+def _count_deleted(path, nrec: int, hlen: int, rlen: int) -> tuple[int, bool]:
+    """Silinmiş (ilk bayt '*') kayıt sayısı, tarama tamam mı. Yalnız ilk bayt sayılır; içerik okunup saklanmaz."""
+    done = deleted = 0
+    budget = DBF_DELETED_SCAN_BYTES
+    step = max(1, (1 << 20) // rlen)
+    with open(path, "rb") as f:
+        f.seek(hlen)
+        while done < nrec:
+            take = min(step, nrec - done, max(1, budget // rlen))
+            if budget < rlen:
+                return deleted, False
+            buf = f.read(take * rlen)
+            got = len(buf) // rlen
+            if got == 0:
+                break
+            deleted += buf[:got * rlen:rlen].count(b"*")
+            done += got
+            budget -= got * rlen
+    return deleted, True
+
+
+def dbf_table_header(head: bytes, size: int) -> dict:
+    """DBF başlık baytlarından şema satırı (saf fonksiyon; dosya açmaz). Bozuk başlık -> status 'bozuk_başlık'."""
+    if len(head) < 33:
+        return {"status": "bozuk_başlık", "reason": "başlık 33 bayttan kısa"}
+    ver = head[0]
+    nrec = int.from_bytes(head[4:8], "little")
+    hlen = int.from_bytes(head[8:10], "little")
+    rlen = int.from_bytes(head[10:12], "little")
+    ldid = head[29]
+    if hlen < 33 or rlen < 1:
+        return {"status": "bozuk_başlık", "reason": "başlık / kayıt uzunluğu geçersiz", "version_byte": f"0x{ver:02X}"}
+    fields, off, pos = [], 1, 32
+    while pos + 32 <= min(len(head), hlen) and head[pos] != 0x0D:
+        d = head[pos:pos + 32]
+        fields.append({"name": _safe_name(d[:11]), "type": chr(d[11]) if 32 <= d[11] < 127 else "?",
+                       "length": d[16], "decimals": d[17], "offset": off})
+        off += d[16]
+        pos += 32
+    expect = hlen + nrec * rlen
+    return {"status": "ok" if size >= expect else "kesik", "version_byte": f"0x{ver:02X}",
+            "version_name": _DBF_VERSIONS.get(ver, "bilinmiyor"), "records": nrec, "header_len": hlen, "record_len": rlen,
+            "encoding": _DBF_LDID.get(ldid, "belirtilmemiş" if ldid == 0 else f"bilinmiyor(0x{ldid:02X})"),
+            "language_driver": f"0x{ldid:02X}", "field_count": len(fields), "fields_len_sum": off - 1,
+            "record_len_matches_fields": off == rlen, "expected_size": expect, "fields": fields}
+
+
+def dbf_catalog(src) -> dict:
+    """Paketteki tüm .dbf dosyaları için başlık kataloğu (şema, alan, kayıt sayısı, encoding, silinmiş kayıt, memo varlığı).
+    DAHİLİ (forensic_coverage.json); kullanıcı çıktısına girmez. Hücre içeriği okunmaz / yazılmaz. DBF yoksa 'pakette yok'."""
+    entries = list(getattr(src, "entries", []) or [])
+    lc = {e.rel.lower(): e for e in entries}
+    dbfs = sorted((e for e in entries if e.name.lower().endswith(".dbf")), key=lambda e: e.rel)
+    if not dbfs:
+        return {"catalog_schema": 1, "tables": 0, "note": "pakette yok", "entries": []}
+    rows, tot_rec, tot_del = [], 0, 0
+    by_status: dict[str, int] = {}
+    by_enc: dict[str, int] = {}
+    for e in dbfs:
+        row: dict = {"path": _mask(e.rel), "size": e.size}
+        if e.size <= 0:
+            row.update(status="pakette yok", reason="dosya içeriği boş")
+        else:
+            try:
+                hl = int.from_bytes(src.read_head(e.rel, 12)[8:10], "little")
+                head = src.read_head(e.rel, max(33, min(hl, 8224)) if hl >= 33 else 8224)
+                row.update(dbf_table_header(head, e.size))
+                if row["status"] in ("ok", "kesik") and row["records"]:
+                    try:
+                        row["deleted"], row["deleted_scan_complete"] = _count_deleted(
+                            src.materialize(e.rel), row["records"], row["header_len"], row["record_len"])
+                    except OSError:
+                        row["deleted"], row["deleted_scan_complete"] = None, False
+                elif row["status"] in ("ok", "kesik"):
+                    row["deleted"], row["deleted_scan_complete"] = 0, True
+            except (OSError, KeyError, ValueError) as ex:
+                row.update(status="okunamadı", reason=type(ex).__name__)
+        mf = [f["name"] for f in row.get("fields", []) if f["type"] in _MEMO_TYPES]
+        if mf:
+            stem = e.rel.rsplit(".", 1)[0]
+            mem = next((lc[k] for k in (stem.lower() + ".dbt", stem.lower() + ".fpt") if k in lc), None)
+            row["memo"] = {"fields": mf, "file": "var" if mem is not None and mem.size > 0 else "pakette yok"}
+        by_status[row["status"]] = by_status.get(row["status"], 0) + 1
+        if "encoding" in row:
+            by_enc[row["encoding"]] = by_enc.get(row["encoding"], 0) + 1
+        tot_rec += row.get("records", 0) or 0
+        tot_del += row.get("deleted", 0) or 0
+        rows.append(row)
+    return {"catalog_schema": 1, "tables": len(rows), "total_records": tot_rec, "total_deleted": tot_del,
+            "by_status": dict(sorted(by_status.items())), "by_encoding": dict(sorted(by_enc.items())),
+            "memo_missing": sum(1 for r in rows if r.get("memo", {}).get("file") == "pakette yok"),
+            "listed": min(len(rows), DBF_CATALOG_MAX_TABLES), "entries": rows[:DBF_CATALOG_MAX_TABLES]}
+
+
+def forensic_extras(o, src=None) -> dict:
+    """forensic_coverage.json'a eklenen alanlar. `src` verilirse (veya `o.dbf_catalog` varsa) DBF kataloğu da eklenir."""
+    from .probes import parser_generations
     from .readiness import coverage_pct
-    return {"forensics_schema": FORENSICS_SCHEMA, "completeness": completeness(o), "parser_coverage": parser_coverage(o),
-            "coverage_pct": coverage_pct(o), "unused_files": unused_files(o)}
+    out = {"forensics_schema": FORENSICS_SCHEMA, "completeness": completeness(o), "parser_coverage": parser_coverage(o),
+           "coverage_pct": coverage_pct(o), "unused_files": unused_files(o)}
+    cat = dbf_catalog(src) if src is not None else getattr(o, "dbf_catalog", None)
+    if cat is not None:
+        out["dbf_catalog"] = cat
+    out["parser_generations"] = parser_generations(cat)
+    return out
 
 
 __all__ = ["completeness", "completeness_label", "parser_coverage", "parser_status", "unused_files", "scan_unused",
-           "forensic_extras", "LEVELS", "PARSER_STATUSES"]
+           "forensic_extras", "dbf_catalog", "dbf_table_header", "LEVELS", "PARSER_STATUSES"]

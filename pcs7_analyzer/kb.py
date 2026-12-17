@@ -1735,6 +1735,19 @@ def refs_for_findings(db_path: Path, findings: Iterable, target_version: str | N
     return out
 
 
+# --------------------------------------------------------------------------- doküman kayıtları (madde 129)
+def doc_records(db_path: Path) -> list:
+    """KB'deki dokümanlardan `docrefs.DocRecord` listesi (başlık, sürüm, doküman no; tarih / SIOS ID KB'de yok = boş)."""
+    from .docrefs import DocRecord
+
+    con = sqlite3.connect(_ro_uri(Path(db_path)), uri=True)
+    try:
+        rows = con.execute("SELECT doc_title, product_version, doc_no, file_name FROM docs ORDER BY path").fetchall()
+    finally:
+        con.close()
+    return [DocRecord(title=t or fn, version=v or "", doc_no=n or "") for t, v, n, fn in rows]
+
+
 # --------------------------------------------------------------------------- digest (kural adayı pasajlar)
 DIGEST_NAME = "kb_ozet.md"               # parçalar: kb_ozet_01.md, kb_ozet_02.md …
 DIGEST_INDEX_NAME = "kb_ozet_index.csv"

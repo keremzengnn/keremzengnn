@@ -403,6 +403,14 @@ _REASON_RULES = (        # (regex, sınıf): ilk eşleşen kazanır; NotChecked 
 
 
 def classify_reason(text: str) -> str:
+    """Önce checks.NotChecked'ın açık sınıfı (ReasonText.reason_class); yoksa metinden türet."""
+    explicit = getattr(text, "reason_class", "")
+    if explicit:
+        return explicit
+    return _classify_reason_text(text)
+
+
+def _classify_reason_text(text: str) -> str:
     """NotChecked / VERİ YOK metninden DAHİLİ neden sınıfı (A–L). Eşleşme yoksa 'B' (okundu, anlaşılmadı)."""
     for pat, cls in _REASON_RULES:
         if re.search(pat, str(text or ""), re.I):
@@ -753,7 +761,7 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
                     "ve baud hızı okunamadı; DP adresi çıktıya alınmaz (karar)", ext_cfg, KISMEN, "B", "medium")
             elif f["tree_nodes"]:
                 add(key, sub, exp, hw_txt, mod_read,
-                    "HW ağacında DP slave head'i tespit edilmedi: PROFIBUS slave'i olup olmadığı HW Config'ten teyit edilmeli",
+                    "HW ağacında DP slave head'i tespit edilmedi: PROFIBUS slave'i olup olmadığı HW Config'ten kontrol edilmesi gerekir",
                     ext_cfg, KISMEN, "A", "medium")
             else:
                 add(key, sub, exp, hw_txt, mod_read, miss + "; DP adresi çıktıya alınmaz (karar)", ext_cfg, KISMEN, "B", "medium")
@@ -767,7 +775,7 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
                     ext_cfg, KISMEN, "B", "medium")
             elif f["tree_nodes"]:
                 add(key, sub, exp, hw_txt, mod_read,
-                    "HW ağacında PN IO system nesnesi tespit edilmedi: PROFINET cihazı olup olmadığı HW Config'ten teyit edilmeli",
+                    "HW ağacında PN IO system nesnesi tespit edilmedi: PROFINET cihazı olup olmadığı HW Config'ten kontrol edilmesi gerekir",
                     ext_cfg, KISMEN, "A", "medium")
             else:
                 add(key, sub, exp, hw_txt, mod_read, miss, ext_cfg, KISMEN, "B", "medium")
@@ -1023,7 +1031,12 @@ def online_required_rows(o) -> list[dict]:
 
 # 0AS: backup tür etiket kümesi (DAHİLİ; `discovery.input_kinds`): proje / multiproject / OS-only / library / diagnostics / PC imajı
 # (+ export_only: yalnız export dosyaları). Kullanıcı çıktısında yok.
-BACKUP_KINDS = ("project", "multiproject", "os_only", "library", "diagnostics", "pc_image", "export_only")
+#
+# Sözleşme (matris, P-B <-> P-C): P-C `discovery.input_kinds` yalnız aşağıdaki adları üretir. İlk 7 = mevcut, son 6 = yeni:
+#   os_server_copy (OS server kopyası), runtime_archive (çalışma zamanı arşivi), batch (BATCH), route_control (RC),
+#   master_data_library (master data library), ph_backup (Process Historian backup biçimi).
+BACKUP_KINDS = ("project", "multiproject", "os_only", "library", "diagnostics", "pc_image", "export_only",
+                "os_server_copy", "runtime_archive", "batch", "route_control", "master_data_library", "ph_backup")
 BACKUP_MAP_SCHEMA = 1
 _UNKNOWN_FILES_MAX = 200
 
@@ -1213,7 +1226,7 @@ def _kb(an, check_id: str) -> list[str]:
     from .kb import ref_name
     got = refs.get(check_id) or []
     names = list(dict.fromkeys(ref_name(r) for r in got))        # yalnız doküman adı, tekrarsız
-    return [f"Doküman: {n}" for n in names] or ["Doküman: kaynak bulunamadı"]
+    return [f"Doküman: {n.replace('?', '').strip()}" for n in names] or ["Doküman: kaynak bulunamadı"]
 
 
 FINDINGS_COLUMNS = ["ID", "Konu", "Durum", "Önem", "Güven", "Detay", "Aksiyon (sorumlu)", "Kaynak"]
@@ -1319,13 +1332,17 @@ def finding_model(f) -> dict:
     paths, docs = _split_sources(f.sources)
     action, owner = action_for(f.check_id)
     ext = next((m.group(1).lower() for p in paths for m in [re.search(r"\.([A-Za-z0-9]{2,5})\s*$", str(p).split("/")[-1])] if m), "")
+    trace = [dict(t) for t in (getattr(f, "trace", None) or []) if isinstance(t, dict)]
     return {"backup_source_type": ext, "required_action": action,
             "finding_id": f.fid, "category": dimension_of(f.check_id), "subsystem": sub,
-            "project": "", "station": f.scope, "object": "", "current_value": "", "target_requirement": ref,
+            "project": getattr(f, "project", ""), "station": f.scope, "object": getattr(f, "object", ""),
+            "current_value": "", "target_requirement": ref,
+            "trace": trace, "trace_objid": [t["value"] for t in trace if t.get("kind") == "objid" and "value" in t],
+            "trace_record_no": [t["value"] for t in trace if t.get("kind") == "subblk_record" and "value" in t],
             "risk": risk_of(f), "evidence_class": evidence_class_of(f), "confidence_level": confidence_level_of(f),
             "backup_source_path": paths, "siemens_source": docs, "parser_method": _METHODS.get(sub, ""),
             "customer_input_required": owner == "Müşteri",
-            "site_verification_required": f.check_id in SITE_BY_CHECK, "notes": ""}
+            "site_verification_required": f.check_id in SITE_BY_CHECK, "notes": getattr(f, "notes", "")}
 
 
 def not_checked_model(n: int, check_id: str, why: str) -> dict:

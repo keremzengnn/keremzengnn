@@ -150,3 +150,22 @@ def test_pdm_negative_wording(tmp_path):
     assert "cihaz yok" not in rows["pdm"].read
     if rows["pdm"].read.startswith("Evet"):
         assert "tespit edilmedi" in rows["pdm"].read
+
+
+def test_finding_model_project_object_notes_trace():
+    """131 / 143: project / object / notes + OBJID / SUBBLK kayıt no trace yalnız dahili modelde (sentetik değerler)."""
+    f = _f()
+    f.project, f.object, f.notes = "PRJ_SYN", "FB100", "sentetik not"
+    f.trace = [{"kind": "objid", "value": 4711, "path": "hOmSave7/s7hstatx/HOBJECT1.DBF"},
+               {"kind": "subblk_record", "value": 17, "path": "ombstx/offline/00000001/SUBBLK.DBF"}]
+    m = finding_model(f)
+    assert (m["project"], m["object"], m["notes"]) == ("PRJ_SYN", "FB100", "sentetik not")
+    assert m["trace_objid"] == [4711] and m["trace_record_no"] == [17] and len(m["trace"]) == 2
+    d = f.to_dict()
+    assert d["trace"][0]["value"] == 4711
+
+
+def test_finding_model_defaults_empty():
+    m = finding_model(_f())
+    assert m["project"] == "" and m["object"] == "" and m["notes"] == ""
+    assert m["trace"] == [] and m["trace_objid"] == [] and m["trace_record_no"] == []

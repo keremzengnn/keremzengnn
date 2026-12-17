@@ -279,6 +279,7 @@ class BlockHeader:
     version: str
     author: str
     lang: str          # BLKLANG ham kodu ('00001'); okunur ad: lang_name / .language
+    timestamp: datetime.datetime | None = None   # ana kaydın TIMESTAMP1'i (block'un son değişiklik zamanı); None = okunamadı
 
     @property
     def language(self) -> str:
@@ -327,6 +328,8 @@ class BlockFolder:
     comm_ifaces: dict = field(default_factory=dict)
     # Klasördeki en yeni block zamanı (ana kayıtların TIMESTAMP1'i, OB/FB/FC/DB); None = okunamadı
     newest_block_ts: datetime.datetime | None = None
+    # Block başına zaman damgası: {(kind, nr): datetime} (OB/FB/FC/DB ana kaydının TIMESTAMP1'i; aynı block'ta birden çok kayıt: en yeni)
+    block_ts: dict = field(default_factory=dict)
     # CFC / SFC'nin ürettiği (author ES_MAP) ana FC / DB kayıtları, BLOCKNAME tür adına göre: {'GROUP': n, 'ACTION': n, ...};
     # bilinmeyen ad 'diğer'. Ayrıntı: chart_counters().
     cfc_counts: collections.Counter = field(default_factory=collections.Counter)
@@ -620,6 +623,7 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
     headers: dict[tuple, dict] = {}
     main_headers: dict[tuple, dict] = {}
     newest_ts = None
+    ts_by_block: dict[tuple, tuple] = {}
     for rec in table:
         bf.n_records += 1
         if progress and bf.n_records % 20000 == 0:
@@ -653,6 +657,8 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
                 t = _ts_key(rec.get("TIMESTAMP1"))
                 if t is not None and (newest_ts is None or t > newest_ts):
                     newest_ts = t
+                if t is not None and t > ts_by_block.get((kind, nr), (0, 0)):
+                    ts_by_block[(kind, nr)] = t
             if kind in ("FC", "DB") and str(rec.get("USERNAME") or "").strip().upper().startswith(ES_MAP_AUTHOR):
                 bf.cfc_counts[_cfc_type(kind, rec.get("BLOCKNAME"))] += 1
             if kind in ("FB", "FC"):
@@ -676,6 +682,7 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
     bf.code_bytes = sum(bf.code_len.values())
     bf.data_bytes = sum(bf.data_len.values())
     bf.newest_block_ts = _ts_datetime(newest_ts)
+    bf.block_ts = {k: _ts_datetime(v) for k, v in ts_by_block.items()}
     c = collections.Counter(_KIND.get(t) or MAIN_KIND[t] for t, _ in present)
     bf.counts = dict(c)
     # Interface kaydı olmayan FB/FC'ler: başlık ana kayıttan
@@ -693,6 +700,7 @@ def _parse_subblk(dbf_path: Path, with_instances: bool = True, progress=None) ->
                 family=rec["BLOCKFNAME"].strip(), name=name,
                 version=decode_block_version(rec["VERSION"]),
                 author=rec["USERNAME"].strip(), lang=str(rec["BLKLANG"]),
+                timestamp=bf.block_ts.get((_KIND[ty], nr)),
             )
         )
     return bf
@@ -804,3 +812,44 @@ def library_summary(bf: BlockFolder) -> dict[str, collections.Counter]:
         if b.kind == "FB" or b.library not in ("CFC generated",):
             out[b.library][b.author or "(no header)"] += 1
     return out
+
+
+def origin_of(bf: BlockFolder, header) -> str:
+    """Block'un dahili köken sınıfı, klasörün know-how protected bilgisiyle (analiz ve envanter aynı çağrıyı kullanır: tek kaynak)."""
+    return origin_class(header, (header.kind, header.number) in bf.protected)
+
+
+def origin_counts(bf: BlockFolder) -> collections.Counter:
+    """{köken sınıfı: block sayısı} (bf.blocks: FB + isimli FC). Dahili; kullanıcı çıktısına girmez."""
+    return collections.Counter(origin_of(bf, b) for b in bf.blocks)
+
+
+# Library türü (dahili sınıf + kullanıcı metni). Kanıt: library proje / klasör adı ve block köken sınıfları (SUBBLK header'ları).
+LIB_MASTER = "MASTER DATA LIBRARY"
+LIB_CUSTOM_PROJECT = "CUSTOM PROJECT LIBRARY"
+LIB_SIEMENS_COPY = "SIEMENS LIBRARY COPY"
+LIB_INTEGRATOR = "INTEGRATOR LIBRARY"
+LIB_UNKNOWN = "UNKNOWN"
+LIBRARY_KIND_TEXT = {LIB_MASTER: "master data library", LIB_CUSTOM_PROJECT: "projeye özel library",
+                     LIB_SIEMENS_COPY: "Siemens library kopyası", LIB_INTEGRATOR: "entegratör library'si",
+                     LIB_UNKNOWN: "sınıflanamadı"}
+_MASTER_NAME_RE = re.compile(r"master[\s_\-]*data|masterdata", re.I)
+_SIEMENS_ORIGINS = (ORIGIN_SIEMENS_STANDARD, ORIGIN_PCS7_LIBRARY, ORIGIN_ADDON)
+
+
+def library_kind(bf: BlockFolder, name: str = "") -> str:
+    """Library (.s7l) block klasörünün türü. Sıra: adında 'master data' geçiyorsa MASTER DATA LIBRARY; bilinen entegratör
+    author'u varsa INTEGRATOR LIBRARY; `_SC` (projeye özel Siemens) veya müşteri kodu varsa CUSTOM PROJECT LIBRARY; tüm block'lar
+    Siemens library kaynaklıysa SIEMENS LIBRARY COPY; aksi halde (boş, tanınmayan author) UNKNOWN. Tahmin yok: kanıt yoksa UNKNOWN."""
+    if name and _MASTER_NAME_RE.search(name):
+        return LIB_MASTER
+    c = origin_counts(bf)
+    if not c:
+        return LIB_UNKNOWN
+    if c.get(ORIGIN_INTEGRATOR):
+        return LIB_INTEGRATOR
+    if c.get(ORIGIN_SIEMENS_SPECIAL) or c.get(ORIGIN_CUSTOMER):
+        return LIB_CUSTOM_PROJECT
+    if all(k in _SIEMENS_ORIGINS for k in c):
+        return LIB_SIEMENS_COPY
+    return LIB_UNKNOWN

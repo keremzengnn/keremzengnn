@@ -65,6 +65,15 @@ class NegativeEvidence:
     def unread_labels(self) -> list[str]:
         return [lab for k, lab in self.kinds if self.obs.get(k) is None]
 
+    def counters(self) -> dict:
+        """DAHİLİ sayaçlar (findings.json / forensic_coverage.json için; kullanıcı çıktısında yok). Kanıt türleri: toplam,
+        okunan, iz bulunan, iz yok, okunamayan; hüküm durumu ve 'kullanılmıyor' hükmüne izin."""
+        vals = [self.obs.get(k) for k, _ in self.kinds]
+        return {"subsystem": self.subsystem, "total": self.total, "read": self.read,
+                "found": sum(1 for v in vals if v is True), "absent": sum(1 for v in vals if v is False),
+                "unread": sum(1 for v in vals if v is None), "unread_kinds": [k for k, _ in self.kinds if self.obs.get(k) is None],
+                "state": self.state, "may_claim_unused": self.may_claim_unused}
+
     @property
     def state(self) -> str:
         if any(v is True for v in self.obs.values()):
@@ -104,6 +113,32 @@ def zero_text(n: int, unit: str, *, read: bool | None, scope: str = "dosya siste
     return f"{unit} incelenmedi"
 
 
+def instance_count_text(n: int, *, read: bool | None, complete: bool = True, called: bool = False) -> str:
+    """Instance sayısı ifadesi (13 / 86 sıfır instance kilidi). 'Sıfır instance' yalnız memo (DBT) okunmuş, kayıtlar eksiksiz
+    ve multi-instance taraması tamamsa söylenir; çağrı ağacı / chart / multi-instance kanıtı varsa 'kullanılmıyor' dolaylı
+    bile yazılmaz. n > 0 -> '3 instance'."""
+    if n:
+        return f"{n} instance"
+    if not read or not complete:
+        return "instance sayısı doğrulanamadı"
+    if called:
+        return "instance DB'si tespit edilmedi (çağrı kanıtı var, multi-instance olabilir)"
+    return "0 instance (instance DB'si olarak tespit edilmedi)"
+
+
+def instance_tag(n: int, *, read: bool | None, complete: bool = True, called: bool = False) -> str:
+    """Köşeli kısa biçim: '[3 inst.]'; kilit koşulları `instance_count_text` ile aynı. Okunamadıysa '' (etiket yazılmaz)."""
+    if n:
+        return f" [{n} inst.]"
+    if not read:
+        return ""
+    if not complete:
+        return " [inst. doğrulanamadı]"
+    if called:
+        return " [instance DB yok, çağrılıyor]"
+    return " [0 inst.]"
+
+
 def embedded_pdl_text(n: int, *, read: bool | None) -> str:
     """PDL'e gömülü script / action: okunamadıysa 'incelenmedi', okunduysa 0 = 'tespit edilmedi'."""
     return zero_text(n, "gömülü PDL action", read=read, scope="incelenen PDL'lerde")
@@ -116,8 +151,9 @@ _NEG = r"(?:yok|kullanılmıyor|kullanılmamaktadır|kullanılmaz|bulunmuyor|mev
 # 'BATCH yok', 'F-System: yok', '**PDM:** kullanılmıyor', "Route Control'de yok"; tablo hücreleri ('|' ile ayrık) kapsam dışı
 ABSOLUTE_SUBSYSTEM = re.compile(rf"(?<![\w-])(?P<subj>{_SUBJ})(?:['’]\w+)?\**\s*:?\**\s*(?:[-–]\s*)?(?P<neg>{_NEG})\b", re.I)
 # '0 script', '0 VBS', 'script yok'
-ABSOLUTE_ZERO = re.compile(r"(?<![\w.,/-])0\s+(?:script(?:'?ler)?|VBS(?:\s+\w+)?|C\s+action|global\s+action)\b|"
-                           r"\bscript(?:'?ler)?\s*:?\s*(?:yok|bulunmuyor)\b", re.I)
+ABSOLUTE_ZERO = re.compile(r"(?<![\w.,/-])0\s+(?:script(?:'?ler)?|VBS(?:\s+\w+)?|C\s+action|global\s+action|instance(?:'?lar)?)\b|"
+                           r"\bscript(?:'?ler)?\s*:?\s*(?:yok|bulunmuyor)\b|"
+                           r"(?<!AS'te )\binstance\s*:?\s*bulunmuyor\b|(?<!AS'te )\binstance\s+yok\b|\binstance\s+DB['’]?si\s+yok\b", re.I)
 # aynı cümlede kapsam / sınır ifadesi varsa iddia kapsamlıdır (veya reddedilmiştir)
 SCOPE_QUALIFIER = re.compile(
     r"tespit\s+edilmedi|okunan|okundu|okunamad|incelen|teyit|kontrol\s+edilmedi|dosya\s+sisteminde|backup['’]ta\s+izi|"
@@ -144,5 +180,10 @@ def absolute_claims(text: str) -> list[str]:
     return out
 
 
-__all__ = ["NegativeEvidence", "zero_text", "embedded_pdl_text", "absolute_claims", "SUBSYSTEM_EVIDENCE", "SEPARATE_BACKUP",
+def negative_counters(evidence) -> dict:
+    """{alt sistem: NegativeEvidence.counters()} (DAHİLİ JSON; sıra alt sistem adına göre sabit)."""
+    return {e.subsystem: e.counters() for e in sorted(evidence, key=lambda e: e.subsystem)}
+
+
+__all__ = ["NegativeEvidence", "negative_counters", "instance_count_text", "instance_tag", "zero_text", "embedded_pdl_text", "absolute_claims", "SUBSYSTEM_EVIDENCE", "SEPARATE_BACKUP",
            "FOUND", "ABSENT", "PARTIAL", "UNREAD"]

@@ -64,6 +64,8 @@ class Inventory:
     special_spans: list = field(default_factory=list)    # [(proje klasörü, block klasörü, ilk, son)] special_blocks içinde
     detail_items: list = field(default_factory=list)     # 'Blok detayı' ham satırları (nerede, author, dil, (tür, no), metin)
     detail_paths: list = field(default_factory=list)     # detail_items ile paralel: block klasörü yolu
+    detail_ts: list = field(default_factory=list)        # detail_items ile paralel: block zaman damgası (datetime | None; eski kopya = yok)
+    library_kinds: dict = field(default_factory=dict)    # {library block klasörü yolu: subblk.LIB_* (dahili sınıf)}
     special_cats: Counter = field(default_factory=Counter)   # kategori -> block sayısı (eski kopyalar hariç; özet sayfası)
     blockmap: object = None                              # blockmap.BlockMap (bir kez çözülür)
     projects_meta: list = field(default_factory=list)    # [(ad, proje klasörü, en yeni dosya tarihi)]
@@ -683,9 +685,10 @@ def _block_text(kind: str, nr, name: str) -> str:
 
 
 def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = None,
-                  detail: list | None = None, where: str = "") -> tuple[list[list], Counter, set]:
+                  detail: list | None = None, where: str = "", stamps: list | None = None) -> tuple[list[list], Counter, set]:
     """Bir block klasörünün 'Bloklar' satırları + kategori başına block sayısı + tanınmayan author'lar.
-    F-System author başına tek satır (özet). nums verilirse {kategori: ["FB1990", ...]} doldurulur (özet sayfası)."""
+    F-System author başına tek satır (özet). nums verilirse {kategori: ["FB1990", ...]} doldurulur (özet sayfası).
+    stamps verilirse detail ile paralel block zaman damgası (datetime | None) eklenir."""
     from .checks import STD_COMM_SFB
     order = _cat_order()
     rows, f_groups = [], defaultdict(list)
@@ -706,6 +709,8 @@ def _special_rows(bf, proj: str, label: str, syms: dict, nums: dict | None = Non
         if detail is not None and cat in subblk.CUSTOM_LIKE:   # 'Blok detayı': (nerede, author, dil, sıra, metin); yalnız özel library
             detail.append((where or label, b.author, b.language, (b.kind, b.number),
                            _block_text(b.kind, b.number, b.name or sym)))
+            if stamps is not None:
+                stamps.append(getattr(b, "timestamp", None))
         if cat == subblk.CAT_FSYS:
             f_groups[b.author or "(header yok, symbol adından)"].append((b, n))
             continue
@@ -775,6 +780,16 @@ def _special_summary(cats: Counter, nums: dict) -> list[list]:
 
 
 SPECIAL_DETAIL_HEADERS = ["Library (author)", "Dil", "Block'lar", "Nerede"]
+BLOCK_DATES_HEADER = "Block tarihleri"
+LIBRARY_KIND_HEADER = "Library türü"
+
+
+def _date_span(stamps) -> str:
+    """'2019-03-04 – 2021-06-01' (en eski – en yeni block değişikliği); tek gün ise o gün; hiç tarih yoksa ''."""
+    ds = sorted(s.strftime("%Y-%m-%d") for s in stamps if s is not None)
+    if not ds:
+        return ""
+    return ds[0] if ds[0] == ds[-1] else f"{ds[0]} – {ds[-1]}"
 NO_HEADER_AUTHOR = "(header'sız)"
 _KIND_RANK = {"FB": 0, "FC": 1, "SFB": 2, "DB": 3, "OB": 4}
 
@@ -783,21 +798,28 @@ def _where_sort(w: str) -> tuple:
     return w.endswith("(library)"), w.lower()
 
 
-def _special_detail_rows(detail: list) -> list[list]:
+def _special_detail_rows(detail: list, stamps: list | None = None) -> list[list]:
     """TOPLU 'Blok detayı': (author, dil) başına tek satır; Block'lar = o author'un TÜM AS / projelerindeki block'ların
     birleşimi (her block bir kez, kesme yok), Nerede = block'ların bulunduğu AS / proje adları.
-    detail öğesi: (nerede, author, dil, (tür, no), 'FB1990 ad')."""
+    detail öğesi: (nerede, author, dil, (tür, no), 'FB1990 ad'). stamps (detail ile paralel, datetime | None) verilmişse ve
+    en az bir tarih varsa sona 'Block tarihleri' (en eski – en yeni) sütunu eklenir."""
     groups: dict[tuple, dict] = {}
-    for where, author, lang, key, text in detail:
-        g = groups.setdefault(((author or "").strip(), (lang or "").strip()), {"blocks": {}, "where": set()})
+    use_ts = bool(stamps) and len(stamps) == len(detail) and any(s is not None for s in stamps)
+    for i, (where, author, lang, key, text) in enumerate(detail):
+        g = groups.setdefault(((author or "").strip(), (lang or "").strip()), {"blocks": {}, "where": set(), "ts": {}})
         g["blocks"][(key, text)] = key
         g["where"].add(where)
+        if use_ts and stamps[i] is not None:
+            g["ts"][(where, key)] = stamps[i]
     res = []
     for (author, lang), g in sorted(groups.items(), key=lambda kv: (not kv[0][0], kv[0][0].lower(), kv[0][1])):
         items = sorted(g["blocks"], key=lambda kt: (_KIND_RANK.get(kt[0][0], 9), kt[0][1] if isinstance(kt[0][1], int) else -1,
                                                     kt[1]))
-        res.append([author or NO_HEADER_AUTHOR, lang, " · ".join(t for _, t in items),
-                    ", ".join(sorted(g["where"], key=_where_sort))])
+        row = [author or NO_HEADER_AUTHOR, lang, " · ".join(t for _, t in items),
+               ", ".join(sorted(g["where"], key=_where_sort))]
+        if use_ts:
+            row.append(_date_span(g["ts"].values()))
+        res.append(row)
     return res
 
 
@@ -826,6 +848,8 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     all_cats: Counter = Counter()
     all_nums: dict = {}
     detail: list = []
+    detail_ts: list = []                             # detail ile paralel block zaman damgası
+    lib_kinds: dict[int, str] = {}                   # folders.rows indeksi -> library türü metni
     no_as: list[str] = []
     ob_only: list[str] = []
     spans = []                                       # [(info, bf, ilk satır, son satır)] -> çağıran sütunu
@@ -864,7 +888,12 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
         where = label + (" (library)" if info.is_library and not label.endswith("(library)") else "")
         n_detail = len(detail)
         rows, cats, unk = _special_rows(bf, proj, label, _folder_symbols(src, d, bm, info),
-                                        None if no_sum else all_nums, None if old_copy else detail, where)
+                                        None if no_sum else all_nums, None if old_copy else detail, where,
+                                        None if old_copy else detail_ts)
+        if info.is_library and bf.counts:
+            lk_kind = subblk.library_kind(bf, Path(info.project).name)
+            lib_kinds[len(folders.rows)] = subblk.LIBRARY_KIND_TEXT[lk_kind]
+            inv.library_kinds[info.path] = lk_kind           # dahili sınıf (subblk.LIB_*); kullanıcıya metin sütunu gider
         inv.detail_paths += [info.path] * (len(detail) - n_detail)
         if not no_sum:
             all_cats.update(cats)
@@ -909,8 +938,15 @@ def _blocks(src: Source, d: DiscoveryResult, inv: Inventory, log) -> dict[str, s
     inv.special_cats = Counter(all_cats)                         # Mevcut durum + özet sayfası sayımı (eski kopyalar hariç)
     summary = Sheet("Bloklar", ["Kategori", "Adet", "Block numaraları"], _special_summary(all_cats, all_nums),
                     note=special.note + (" Adet: aynı projenin eski kopyaları hariç (en yeni kopya sayılır)." if stale else ""))
-    det = Sheet("Blok detayı", list(SPECIAL_DETAIL_HEADERS), _special_detail_rows(detail),
-                widths=[22, 8, 90, 36], wrap_cols=[2, 3])
+    det_rows = _special_detail_rows(detail, detail_ts)
+    dated = bool(det_rows) and len(det_rows[0]) > len(SPECIAL_DETAIL_HEADERS)
+    inv.detail_ts = list(detail_ts)
+    det = Sheet("Blok detayı", list(SPECIAL_DETAIL_HEADERS) + ([BLOCK_DATES_HEADER] if dated else []), det_rows,
+                widths=[22, 8, 90, 36] + ([24] if dated else []), wrap_cols=[2, 3])
+    if lib_kinds:     # yalnız library (.s7l) klasörü varsa: 'Library türü' sütunu (AS satırları boş)
+        folders.headers = list(folders.headers) + [LIBRARY_KIND_HEADER]
+        for i, r in enumerate(folders.rows):
+            r.append(lib_kinds.get(i, ""))
     if any(chart_cells):
         folders.headers = list(folders.headers) + ["CFC / SFC"]
         for r, cell in zip(folders.rows, chart_cells):
@@ -2080,7 +2116,10 @@ def _current_state(inv: Inventory, d: DiscoveryResult) -> Sheet:
         from .analyze import sources_text
         txt = sources_text(inv.source_rows)
         if txt:
+            newest = max((r["inv"].newest_created() for r in inv.source_rows if hasattr(r.get("inv"), "newest_created")), default="")
             rows.append(["Source", "S7 source (STL / SCL)", txt])
+            if newest:
+                rows.append(["Source", "En yeni source tarihi", newest])
     if inv.loadprot:        # yalnız LOADPROT.LOG okunduysa: AS başına ES'te son yükleme tarihi (bilgi; online AS ile karşılaştırılmadı)
         from .analyze import loadprot_text
         rows.append(["Yükleme", "Son yükleme (log)", loadprot_text(inv.loadprot)])
@@ -2266,7 +2305,7 @@ def _block_source_status(src: Source, d: DiscoveryResult, inv: Inventory) -> Non
         if h is None:
             continue
         pd, label = fold_label.get(info.dbf, (_project_dir(info), ""))
-        ref = st.BlockRef(h.kind, h.number, h.name, h.author, h.lang, subblk.origin_class(h, key in bf.protected),
+        ref = st.BlockRef(h.kind, h.number, h.name, h.author, h.lang, subblk.origin_of(bf, h),
                           key in bf.protected, bf.code_len.get(key), bf.instances_per_fb.get(key, 0), 0,
                           key in charts.get((pd, label), set()), bool(bf.multi_instances.get(key)))
         status.setdefault(((author or "").strip(), (lang or "").strip()), []).append(st.trace_block(ref, ctxs[path]).status)

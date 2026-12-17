@@ -152,6 +152,17 @@ class DiscoveryResult:
             kinds.append("diagnostics")
         if mk.get("pc_image"):
             kinds.append("pc_image")
+        # P-C (matris 1): ek backup türleri (DAHİLİ etiket). Ad listesi readiness.BACKUP_KINDS'e P-B tarafından eklenir.
+        if any(o.project == "-" for o in real_os):
+            kinds.append("os_server_copy")          # .s7p dışında duran OS projesi = OS PC'den kopya (içerik / rol ayrımı yapılmaz)
+        if mk.get("archive_runtime"):
+            kinds.append("runtime_archive")         # ArchiveManager/ veya <OS>Alg/Tlg segment dosyası izi (içerik okunmaz)
+        if mk.get("batch"):
+            kinds.append("batch")
+        if mk.get("routecontrol"):
+            kinds.append("route_control")
+        if any(b.is_library and not b.is_empty for b in self.block_folders):
+            kinds.append("master_data_library")     # içinde dolu block klasörü olan .s7l
         return kinds
 
     def standalone_projects(self) -> list[str]:
@@ -183,6 +194,8 @@ _MARKER_EXT = {".pdl": "pdl", ".mdf": "mdf", ".ldf": "ldf", ".evtx": "evtx", ".a
                ".tib": "pc_image", ".e01": "pc_image"}     # PC imajı (disk / sanal disk imajı; içi okunmaz)
 # Route Control proje dosya adı kalıbı kaynakla teyit edilmedi: yalnız klasör adı 'routecontrol' (boşluksuz) sayılır.
 _MARKER_DIRS["routecontrol"] = "/routecontrol/"
+_MARKER_DIRS["archive_runtime"] = "/archivemanager/"
+_ARCHIVE_SEG = re.compile(r"(alg|tlg)(_.*)?\.(mdf|ldf)$")      # <OS>Alg.mdf, <OS>Tlg.ldf, <OS>_ALG_<tarih>.mdf (parsers.wincc.archive_files ile aynı kalıp)
 
 
 def _markers(rel: str) -> list[str]:
@@ -192,6 +205,8 @@ def _markers(rel: str) -> list[str]:
     dot = name.rfind(".")
     if dot >= 0 and name[dot:] in _MARKER_EXT:
         out.append(_MARKER_EXT[name[dot:]])
+    if _ARCHIVE_SEG.search(name) and "archive_runtime" not in out:
+        out.append("archive_runtime")
     if name.startswith("gsdml") and name.endswith(".xml"):          # GSDML-<üretici>-<cihaz>-<tarih>.xml
         out.append("gsdml")
     if name == "loadprot.log":                                       # ES yükleme / compile protokolü

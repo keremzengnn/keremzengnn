@@ -29,6 +29,19 @@ def test_parser_coverage_derived_from_coverage_table(tmp_path):
     assert all(r["parser_status"] in forensics.PARSER_STATUSES for r in pc["rows"])
 
 
+def test_forensic_extras_dbf_catalog_and_generations(tmp_path):
+    from pcs7_analyzer.source import FolderSource
+    root = build_demo_project(tmp_path)
+    an = analyze(root)
+    with FolderSource(root) as src:
+        ex = forensics.forensic_extras(an, src)
+    assert {"dbf_catalog", "parser_generations"} <= set(ex)
+    cat = ex["dbf_catalog"]
+    assert cat.get("note") == "pakette yok" or cat["tables"] == len(cat["entries"]) > 0
+    no_src = forensics.forensic_extras(an)
+    assert "dbf_catalog" not in no_src and "parser_generations" in no_src
+
+
 def test_coverage_pct_matches_report_thresholds(tmp_path):
     an = analyze(build_demo_project(tmp_path))
     lab, pct, unread = backup_confidence(an)

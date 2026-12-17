@@ -1590,3 +1590,33 @@ def _dbn_shape(src, es) -> list[str]:
         out.append(f"  - AMDBase.dbn {len(d)} bayt: yazdırılabilir ASCII var, uzunluklar "
                    + ", ".join(str(m.end() - m.start()) for m in runs) + f" (içerik yazılmadı); hex (xx = maskeli): {hx}")
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Parser-nesil kaydı (matris 5; DAHİLİ: forensic_coverage.json). Hangi parser hangi STEP 7 / PCS 7 nesli için doğrulandı?
+# Gerçek bir backup ile doğrulama kaydı repoda yok; bu yüzden `verified_generations` boştur ve yalnız sentetik fixture
+# ile doğrulandığı yazılır. Nesil adı UYDURULMAZ: gerçek örnek / Siemens dokümanı gelince `verified_generations` doldurulur.
+# ---------------------------------------------------------------------------------------------------------------
+_GEN_NEED = "gerçek örnek backup veya Siemens dokümanı lazım"
+PARSER_GENERATIONS: dict[str, dict] = {
+    name: {"kind": kind, "verified_generations": [], "verification": "yalnız sentetik fixture", "needs": _GEN_NEED}
+    for name, kind in (("hw_probe", "hOmSave7 DBF"), ("netpro_probe", "CONN / CO_n DBF"), ("cpu_param_probe", "HATTRME1 / HATTARY1 memo"),
+                       ("chart_probe", "chart DOTS / GEN"), ("ph_probe", "Plant Hierarchy"), ("source_probe", "source / log"),
+                       ("wincc_probe", "WinCC proje"), ("version_probe", "sürüm dizgisi"),
+                       ("blockmap._TolerantParser", "DBF alan çözümleyici"), ("subblk.memo_format", "SUBBLK.DBT memo (db3 / db4)"))
+}
+
+
+def parser_generations(catalog: dict | None = None) -> dict:
+    """Parser başına doğrulanmış nesil kaydı + (katalog varsa) pakette GÖZLENEN DBF biçimi (sürüm baytı / encoding sayıları)."""
+    out = {"schema": 1, "parsers": {k: dict(v, verified_generations=list(v["verified_generations"]))
+                                      for k, v in sorted(PARSER_GENERATIONS.items())}}
+    if catalog and catalog.get("entries"):
+        ver: Counter = Counter()
+        for r in catalog["entries"]:
+            if r.get("version_byte"):
+                ver[r["version_byte"]] += 1
+        out["observed_dbf"] = {"version_bytes": dict(sorted(ver.items())), "encodings": dict(catalog.get("by_encoding", {}))}
+    else:
+        out["observed_dbf"] = {"note": "pakette yok"}
+    return out

@@ -40,6 +40,11 @@ class Finding:
     blocking: bool = False   # upgrade'i engelleyen bulgu
     fid: str = ""            # deterministik Finding ID (F-001 …): rapordaki her satır buna bağlanır
     confirm_action: str = ""  # doğrulanamayan bulguda kullanıcının yapacağı iş (aksiyon cümlesi)
+    # 131 / 143: DAHİLİ alanlar (yalnız findings.json; kullanıcı çıktısına girmez). Hepsi opsiyonel, eski çağrılar bozulmaz.
+    project: str = ""        # proje adı (çok projeli backup'ta bulgunun ait olduğu proje)
+    object: str = ""         # bulgunun ilgili olduğu nesne (block / modül / station adı)
+    notes: str = ""          # serbest dahili not
+    trace: list = field(default_factory=list)   # 143: [{"kind": "objid"|"subblk_record", "value": int|str, "path": str}]
 
     @property
     def verified(self) -> bool:

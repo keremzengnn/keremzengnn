@@ -41,3 +41,32 @@ def test_real_data_known_sections():
     assert docrefs.page_for("[1]", "9.8") == 106
     assert docrefs.page_for("[7]", "7.3") == 54
     assert docrefs.with_page("[1, Bölüm 9.5]") == "[1, Bölüm 9.5, s. 75]"
+
+
+_A = docrefs.DocRecord(title="Doc A", version="V10.0 SP2", doc_no="X1", section="3.1", page=7)
+_B = docrefs.DocRecord(title="Doc B", version="V9.0 SP3")
+_C = docrefs.DocRecord(title="Doc C")
+
+
+def test_version_table_and_missing():
+    rows = docrefs.version_table([_A, _B, _C], "V10.0 SP2")
+    assert [r["status"] for r in rows] == ["hedef sürümle aynı", "hedef sürüm değil", "sürüm teyidi için doküman lazım"]
+    assert _A.missing() == ["pub_date", "sios_id"]
+    assert docrefs.DocRecord.from_dict({"title": " T ", "page": "x"}).page is None
+    assert docrefs.applies_to_target(docrefs.DocRecord(version="V10.0 SP1"), "V10.0 SP2") is False
+
+
+def test_conflict_authority_target_match():
+    cs = docrefs.find_conflicts([("Limit", "100", _A), ("limit ", "80", _B), ("Limit", "100", _A)], "V10.0 SP2")
+    assert len(cs) == 2                       # A-B ve B-A'(3.) çifti; A-A aynı değer, çelişki değil
+    c = cs[0]
+    assert c.authority == "A" and c.likely_reason == "farklı doküman sürümleri"
+    assert "Doc A" in c.authority_text() and "s. 7" in c.authority_text()
+    assert c.conflict_text() == "Limit: A = 100; B = 80"
+
+
+def test_conflict_no_silent_pick():
+    cs = docrefs.find_conflicts([("k", "1", _B), ("k", "2", _C)], "V10.0 SP2")
+    assert len(cs) == 1 and cs[0].authority == "" and cs[0].authority_text() == "doküman lazım"
+    assert docrefs.find_conflicts([("k", "1", _A), ("k", "2", _B)], "") [0].authority == ""
+    assert docrefs.find_conflicts([("k", "1", _A)], "V10.0 SP2") == []

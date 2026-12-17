@@ -123,3 +123,11 @@ def test_batch_rc_ph_use_evidence_counter(tmp_path):
     for k in ("batch", "route_control"):
         assert "tespit edilmedi (1/5 kaynak okundu" in rows[k].missing and "kullanılmadığı anlamına gelmez" in rows[k].missing
     assert "tespit edilmedi (1/4 kaynak okundu" in rows["ph"].missing
+
+
+def test_backup_kinds_contract_names():
+    """P-B <-> P-C sözleşmesi: yeni tür adları sabit ve tekrarsız; eski 7 tür korunur."""
+    from pcs7_analyzer.readiness import BACKUP_KINDS
+    old = ("project", "multiproject", "os_only", "library", "diagnostics", "pc_image", "export_only")
+    new = ("os_server_copy", "runtime_archive", "batch", "route_control", "master_data_library", "ph_backup")
+    assert BACKUP_KINDS[:7] == old and BACKUP_KINDS[7:] == new and len(set(BACKUP_KINDS)) == 13

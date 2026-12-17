@@ -25,7 +25,32 @@ def test_pc_image_kind_and_label_set():
     d2 = DiscoveryResult(root="x", multiprojects=["a.s7f"], projects=["a/a.s7p"], libraries=["l/l.s7l"],
                          markers={"evtx": 2})
     assert {"multiproject", "project", "library", "diagnostics"} <= set(d2.input_kinds())
-    assert set(d.input_kinds() + d2.input_kinds()) <= set(BACKUP_KINDS)
+    # P-C ek türleri (P-B BACKUP_KINDS'e ekleyene kadar bu testte hariç tutulur)
+    assert set(d.input_kinds() + d2.input_kinds()) - set(_P_C_KINDS) <= set(BACKUP_KINDS)
+
+
+_P_C_KINDS = ("os_server_copy", "runtime_archive", "batch", "route_control", "master_data_library")
+
+
+def test_new_backup_kinds():
+    from pcs7_analyzer.discovery import BlockFolderInfo, OsProjectInfo
+    assert "archive_runtime" in _markers("OS1/ArchiveManager/x.dat") and "archive_runtime" in _markers("OS1/OS1Alg.mdf")
+    assert "archive_runtime" in _markers("OS1/OS1_TLG_20240101.ldf") and "archive_runtime" not in _markers("OS1/OS1.mdf")
+    assert DiscoveryResult(root="x").input_kinds() == []            # veri yok: tür uydurulmaz
+    d = DiscoveryResult(root="x", markers={"archive_runtime": 2, "batch": 1, "routecontrol": 1})
+    assert {"runtime_archive", "batch", "route_control"} <= set(d.input_kinds())
+
+    def osp(project):
+        return OsProjectInfo(path="OS1", project=project, mcp="OS1.mcp", wincc_build="", n_files=1, custom_pictures=0,
+                             faceplates_and_templates=0, vbs_modules=0, vbs_actions=0, c_actions=0, newest_mtime="-")
+    assert "os_server_copy" in DiscoveryResult(root="x", os_projects=[osp("-")]).input_kinds()
+    assert "os_server_copy" not in DiscoveryResult(root="x", os_projects=[osp("P/P.s7p")]).input_kinds()
+
+    def bf(lib, n):
+        return BlockFolderInfo(path="L/ombstx/offline/0000000a", project="L/L.s7l", dbf="d", dbt=None, dbf_size=1, dbf_mtime="-",
+                               n_records=n, dbt_size=None, dbt_mtime=None, has_baustein=False, is_library=lib)
+    assert "master_data_library" in DiscoveryResult(root="x", block_folders=[bf(True, 5)]).input_kinds()
+    assert "master_data_library" not in DiscoveryResult(root="x", block_folders=[bf(True, 0), bf(False, 5)]).input_kinds()
 
 
 def test_backup_map_sections_and_privacy(tmp_path):

@@ -104,3 +104,22 @@ def test_checks_use_scoped_wording_for_logic_matrix(tmp_path):
     f = get_check("LIB_LOGIC_MATRIX").func(get_check("LIB_LOGIC_MATRIX"), an)
     assert f and "0 LM tag/mesajı (WinCC export'larında tespit edilmedi)" in f[0].detail
     assert absolute_claims(f[0].detail) == []
+
+
+def test_negative_counters_internal():
+    from pcs7_analyzer.negative import negative_counters
+    ev = NegativeEvidence("batch")
+    ev.observe("pc_station", False).observe("block", None).observe("artifact", True)
+    c = ev.counters()
+    assert c["total"] == 5 and c["read"] == 2 and c["found"] == 1 and c["absent"] == 1 and c["unread"] == 3
+    assert c["state"] == FOUND and not c["may_claim_unused"]
+    assert set(c["unread_kinds"]) == {"project_object", "block", "project_data"}
+    allc = negative_counters([_all("pdm", False), _all("f_system", False)])
+    assert list(allc) == ["f_system", "pdm"] and allc["f_system"]["may_claim_unused"] and allc["pdm"]["absent"] == 3
+    import json
+    assert json.loads(json.dumps(allc)) == allc
+
+
+def test_scoped_instance_phrases_not_flagged():
+    assert absolute_claims("Logic Matrix: kurulu, AS'te instance yok (WinCC export'u olmadan kesinleşmez)") == []
+    assert absolute_claims("3 instance, instance sayısı doğrulanamadı, instance DB'si bulunamadı") == []
