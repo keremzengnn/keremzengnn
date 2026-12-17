@@ -71,7 +71,9 @@ class EngRow:
     basis: str
     finding_ids: list[str] = field(default_factory=list)
     note: str = ""            # Dayanak: analiz parametrelerinin tam listesi (saat hesaplanmaz)
-    tip: str = ""             # Mühendislik E sütunu: kısa öneri notu (ayar teklif_oneri_notlari ile kapatılır)
+    tip: str = ""             # Mühendislik not sütunu (başlıktan bulunur): kısa öneri notu (ayar teklif_oneri_notlari ile kapatılır)
+    location: str = ""        # hat / lokasyon adı (çok hat teklifi); Location sütunu varsa oraya, yoksa Description başına
+    ister: str = ""           # Proje Teknik Çalışma 'Müşteri İsteri': ister formundan (formsuz koşuda boş)
 
 
 @dataclass
@@ -95,6 +97,7 @@ class PricingDraft:
     po_notes: list[str] = field(default_factory=list)       # Dayanak: backup PO sayıları (paket satırları: _po_rows)
     info_notes: list[str] = field(default_factory=list)     # Dayanak: yalnız bilgi satırları (ör. H-AS'e bağlı OS PC / REDCONNECT)
     ister_notes: list[tuple[str, str]] = field(default_factory=list)   # Dayanak: müşteri isteri (ister formu) satırları (kalem, açıklama)
+    downtime: list[EngRow] = field(default_factory=list)    # Mühendislik sayfası 'Downtime' tablosu (saat yok; Hours boş)
 
     @property
     def items(self) -> list[Product]:
@@ -102,9 +105,16 @@ class PricingDraft:
         return self.products
 
     @property
-    def work_steps(self) -> list[tuple[str, str, str]]:
-        """'Proje Teknik Çalışma': (iş adımı, yapılacak işler, sorumlu). Saat yok."""
-        return [(e.desc, f"{e.type}: {e.basis}" if e.basis else e.type, "Siemens") for e in self.engineering]
+    def work_steps(self) -> list[tuple[str, str, str, str]]:
+        """'Proje Teknik Çalışma': (iş adımı, müşteri isteri, yapılacak işler, sorumlu). Saat yok."""
+        return [(e.desc, e.ister, f"{e.type}: {e.basis}" if e.basis else e.type, "Siemens") for e in self.engineering]
+
+
+_TYPE_DEFAULTS = {
+    "muhendislik_tipleri": ["Engineering", "Commissioning", "Travel", "Other Type"],
+    "downtime_tipleri": ["Saha çalışması", "Pano Montajı", "Mekanik Montaj"],
+    "diger_maliyet_tipleri": ["Diğer Maliyetler", "Non-Siemens Product", "İşçilik", "External Proje Yönetimi", "Diğer", "Service Protect"],
+}
 
 
 @lru_cache(maxsize=1)
@@ -113,6 +123,12 @@ def _texts() -> dict:
         return json.loads(TEXTS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"activities": [], "technical": {}}
+
+
+def _types(key: str) -> list[str]:
+    """Tip sözlüğü (pricing_texts.json); anahtar yoksa / bozuksa gömülü varsayılan."""
+    v = _texts().get(key)
+    return list(v) if isinstance(v, list) and v and all(isinstance(x, str) for x in v) else list(_TYPE_DEFAULTS[key])
 
 
 # ---------------------------------------------------------------------------
@@ -887,6 +903,70 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
     return out
 
 
+def _ister_text(aid: str, ist, facts: dict, p: dict) -> str:
+    """Proje Teknik Çalışma 'Müşteri İsteri' hücresi: yalnız ister formunda cevap varsa (formsuz koşuda boş). Saat / adam-gün yok."""
+    if ist is None or ist.is_empty:
+        return ""
+    if aid == "sinyal_testi" and ist.get("sinyal_testi") and ist.get("sinyal_testi") != "yok":
+        return f"Sinyal testi kapsamı: {facts.get('sinyal_kapsam', '')}".strip()
+    if aid == "ekran_revizyon" and ist.get("ekran_revizyon_adet"):
+        return f"{ist.get('ekran_revizyon_adet')} ekran"
+    if aid == "devreye_alma":
+        return p.get("pencere", "")
+    if aid == "yolculuk" and ist.get("lokasyon"):
+        return f"Lokasyon: {ist.get('lokasyon')}"
+    if aid == "pc_kurulum":
+        return ", ".join(x for x, on in (("PC yenileme", ist.yes("pc_yenileme")), ("Sanallaştırma", ist.yes("sanallastirma"))) if on)
+    return ""
+
+
+def _downtime(an, ist) -> list[EngRow]:
+    """Downtime tablosu satırları (Hours boş): yalnız CPU STOP / complete download gerektiren AS'ler (adet; AS adı yazılmaz)
+    ve ister formundaki izin verilen duruş süresi. Kaynak yoksa boş liste."""
+    from . import roadmap
+    typ = _types("downtime_tipleri")[0]
+    rows: list[EngRow] = []
+    dl = roadmap.download_impact(an)
+    for cls, label in ((roadmap.DL_COMPLETE, "complete download"), (roadmap.DL_STOP, "CPU STOP")):
+        hit = [r for r in dl if r.cls == cls]
+        if hit:
+            fids = sorted({f for r in hit for f in r.why})
+            rows.append(EngRow(f"downtime_{cls.lower()}", typ, None, f"{len(hit)} AS {label}",
+                               "download etkisi (roadmap.download_impact)", fids, "saat boş (ekip hesaplar)"))
+    if ist is not None and not ist.is_empty and ist.get("durus_suresi_gun") is not None:
+        rows.append(EngRow("downtime_ister", typ, None, f"İzin verilen duruş {ist.get('durus_suresi_gun')} gün",
+                           "müşteri isteri", [], "saat boş (ekip hesaplar)"))
+    return rows
+
+
+def _third_party(an) -> list[tuple[str, str, str, int | None, str]]:
+    """'Diğer Maliyetler' 3rd party satırları: yalnız bulgu kanıtından (HW_GSD_3RD_PARTY: station GSD cihazları;
+    OPC_3RD_PARTY: OPC server üreticisi). Aynı ürün tek satır; Qty boş. Installed Software'de Siemens dışı ürün kaynağı yok
+    (parser üretici alanını doldurmuyor): satır üretilmez."""
+    seen: set[str] = set()
+    out: list[tuple[str, str, str, int | None, str]] = []
+
+    def add(kind: str, name: str, fids: list[str]) -> None:
+        key = f"{kind}|{name}".casefold()
+        if not name or key in seen:
+            return
+        seen.add(key)
+        out.append(("Non-Siemens Product", "3rd Party", f"{kind}: {name}: V10.0 SP2 uyumluluğu / güncel sürüm üreticiden teyit",
+                    None, "3rd party bulgusu: " + (", ".join(fids) or "-")))
+    gsd_f = _fids(an, "HW_GSD_3RD_PARTY")
+    if gsd_f:
+        for s in an.stations:
+            for k in s.gsd:
+                add("GSD cihazı", re.sub(r"\s*×\d+$", "", str(k)).strip(), gsd_f)
+    opc_f = _fids(an, "OPC_3RD_PARTY")
+    if opc_f:
+        for w in an.wincc.values():
+            for cn in w.connections:
+                if cn.kind == "opc":
+                    add("OPC server", (cn.opc_vendor or cn.name or "").strip(), opc_f)
+    return out
+
+
 def _engineering(an, facts: dict, st: dict, confirm: list, ist=None) -> list[EngRow]:
     """Mühendislik satırları. SAAT HESAPLANMAZ (Hours boş; ekip girer): analiz parametreleri Description'a kısa eklenir
     ('PCS 7 projesi upgrade (ofis çalışması) — 3 AS (1 H), 4 OS istasyonu (ES 1, Single 2, Client 1), V8.2 → V10.0 SP2, ...');
@@ -936,7 +1016,7 @@ def _engineering(an, facts: dict, st: dict, confirm: list, ist=None) -> list[Eng
         tip = tips.get(a["id"], "")
         if a["id"] == "sinyal_testi" and facts.get("sinyal_kapsam") == "tüm IO":
             tip = ""
-        rows.append(EngRow(a["id"], a["type"], None, desc, "", fids, note, tip))
+        rows.append(EngRow(a["id"], a["type"], None, desc, "", fids, note, tip, ister=_ister_text(a["id"], ist, facts, p)))
     if not p["sinif"]:
         confirm.append(("Proje sınıfı", "Proje standart / standart dışı sınıfı belirlenemedi; mühendislik satırında yazılmadı."))
     if any(r.type == "Travel" for r in rows) and not (ist is not None and ist.get("lokasyon")):
@@ -1062,17 +1142,29 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
                         "Matrix vb.); sipariş öncesi License Information / ALM ile doğrula."))
     other: list[tuple[str, str, str, int | None, str]] = []
     if any("Modbus TCP / Siemens add-on" in b.features for b in an.as_folders):
-        other.append(("Diğer", "Lisans Gereksinimi", "Modbus TCP / Siemens add-on lisans kalemi: ekip seçer",
+        other.append(("Diğer", "Siemens", "Modbus TCP / Siemens add-on lisans kalemi: ekip seçer",
                       None, "Block klasöründe Modbus TCP / Siemens add-on block'ları var; lisans durumu backup'tan okunamaz "
                             + ", ".join(_fids(an, "LIB_MODBUS_TCP"))))
         confirm.append(("Add-on lisansı", "Modbus TCP / Siemens add-on lisans durumunu müşteriden teyit et."))
+    third = _third_party(an)
+    if third:
+        other.extend(third)
+        confirm.append(("3rd party ürünler", "3rd party ürünlerin (GSD cihazı / OPC server) V10.0 SP2 uyumluluğunu ve güncel "
+                                             "sürümünü müşteri, ürün üreticisinden teyit etsin."))
+    try:
+        downtime = _downtime(an, ist)
+    except Exception as e:      # noqa: BLE001 - yardımcı hesap taslağı düşürmez; Dayanak'a not
+        downtime = []
+        info_dt = f"Downtime tablosu hesaplanamadı ({type(e).__name__}); satır yazılmadı"
+    else:
+        info_dt = ""
     risks = []
     for f in an.findings:
         s = finding_status(f)
         if s in ("BLOCKER", "RİSK") and f.verified and f.fid:
             first = re.split(r"(?<=[.!?])\s", f.detail.strip(), maxsplit=1)[0]
             risks.append((f.fid, f.title, s, f.scope, first[:240]))
-    info = [t for t in (_redconnect_info(an),) if t]
+    info = [t for t in (_redconnect_info(an), info_dt) if t]
     n_stby = _backup_standby(an)
     if n_stby and str(st.get("fiyatlama_lisans_modu") or "upgrade").strip().lower() != "tam":
         info.append(f"Redundant OS server: {n_stby} standby — OS Server upgrade paketi adedi server + standby PC sayısıdır "
@@ -1080,7 +1172,7 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
     if not ist.is_empty:
         confirm = drop_answered(ist, confirm)                    # ister formunda cevaplanan konular teyitten düşer
         confirm += [x for x in diff_items(an, ist) if x not in confirm]
-    return PricingDraft(cust, products, eng, tech, confirm, risks, other, po_notes, info, inotes)
+    return PricingDraft(cust, products, eng, tech, confirm, risks, other, po_notes, info, inotes, downtime=downtime)
 
 
 # ---------------------------------------------------------------------------
@@ -1196,6 +1288,15 @@ def _ci(letters: str) -> int:
     for ch in letters:
         n = n * 26 + ord(ch) - 64
     return n
+
+
+def _cl(n: int) -> str:
+    """Sütun numarası (1 = A) -> harf."""
+    s = ""
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
 
 
 def _norm(s: str) -> str:
@@ -1425,11 +1526,14 @@ def _formula_ref(sh: _Sheet, c: _Cell | None) -> tuple[str, str, int] | None:
     return next(iter(refs))
 
 
-def _header(sh: _Sheet, wanted: dict[str, tuple[str, ...]], max_row: int = 12) -> tuple[int, dict[str, str]] | None:
-    """Başlık satırını metinden bul: wanted = {anahtar: (tam eşleşme / ön ek ...)}. İlk 'anahtar' zorunlu sayılır."""
+def _header(sh: _Sheet, wanted: dict[str, tuple[str, ...]], max_row: int = 12, min_row: int = 1) -> tuple[int, dict[str, str]] | None:
+    """Başlık satırını metinden bul: wanted = {anahtar: (tam eşleşme / ön ek ...)}. İlk 'anahtar' zorunlu sayılır.
+    Arama aralığı min_row..max_row (varsayılan: sayfa başı)."""
     for r in sh.rows:
         if r.n > max_row:
             break
+        if r.n < min_row:
+            continue
         cols: dict[str, str] = {}
         for c in r.cells:
             t = _norm(sh.text(c))
@@ -1442,6 +1546,9 @@ def _header(sh: _Sheet, wanted: dict[str, tuple[str, ...]], max_row: int = 12) -
         if first in cols and len(cols) >= 2:
             return r.n, cols
     return None
+
+
+_TOTAL_COLS = frozenset("ABCDE")        # 'Total' / 'Downtime' etiketinin arandığı sütunlar
 
 
 class _Fill:
@@ -1540,13 +1647,16 @@ class _Fill:
             self.res.leftover += [f"{e.type}: {e.desc}" for e in self.d.engineering]
             return
         sh = self.b.sheet(ent)
-        h = _header(sh, {"type": ("type",), "hours": ("hours",), "desc": ("description", "text", "açıklama")}, 3)
+        h = _header(sh, {"type": ("type",), "hours": ("hours",), "desc": ("description", "text", "açıklama"),
+                         "loc": ("location", "lokasyon"), "rate": ("hourly price",)}, 3)
         cols = h[1] if h else {}
         ct, ch, cd = cols.get("type", "B"), cols.get("hours", "C"), cols.get("desc", "D")
         limit = 11
+        total_row = 0
         for r in sh.rows:
-            if r.n >= 2 and any(_norm(t).startswith("total") for col, t in sh.row_texts(r.n).items() if col in "ABCDE"):
+            if r.n >= 2 and any(_norm(t).startswith("total") for col, t in sh.row_texts(r.n).items() if col in _TOTAL_COLS):
                 limit = r.n - 1
+                total_row = r.n
                 break
 
         def num0(s: str) -> bool:
@@ -1555,32 +1665,99 @@ class _Fill:
             except ValueError:
                 return not s.strip()
 
-        def free(n: int) -> bool:
-            if any(sh.has_formula(sh.cell(c, n)) for c in (ct, ch, cd)):
+        def free_in(c3: tuple[str, str, str], n: int) -> bool:
+            if any(sh.has_formula(sh.cell(c, n)) for c in c3):
                 return False
-            return num0(sh.text(sh.cell(ch, n)))
-        rows = [n for n in range(2, limit + 1) if free(n)]
+            return num0(sh.text(sh.cell(c3[1], n)))
+
+        def clear_unused(c3, rows_left) -> None:     # kullanılmayan varsayılan satırlar: örnek metin / kişi adı temizlenir
+            for n in rows_left:
+                if not sh.is_empty(c3[2], n) or not sh.is_empty(c3[0], n) or sh.text(sh.cell(c3[1], n)).strip():
+                    sh.put(c3[2], n, None)
+                    sh.put(c3[0], n, "Other Type")
+                    sh.put(c3[1], n, None)
+        # not sütunu: açıklama sütunundan sağda, başlığı boş, formülsüz, 'Hourly Price' etiketinden solda ilk sütun.
+        # Etiket yoksa yalnız hemen yandaki sütun (eski düzen: E). Başlıklı sütuna (Location, Not ...) not yazılmaz.
+        note_col = None
+        dci, rate = _ci(cd), (_ci(cols["rate"]) if "rate" in cols else 0)
+        hdr_texts = sh.row_texts(h[0]) if h else {}
+        for ci in range(dci + 1, rate if rate > dci else dci + 2):
+            col = _cl(ci)
+            if hdr_texts.get(col, "").strip() or any(sh.has_formula(sh.cell(col, n)) for n in range(1, limit + 1)):
+                continue
+            note_col = col
+            break
+        loc_col = cols.get("loc")
+        rows = [n for n in range(2, limit + 1) if free_in((ct, ch, cd), n)]
         todo = list(self.d.engineering)
+        used = 0
+        warned_note = False
+        for n in rows:
+            if not todo:
+                break
+            e = todo.pop(0)
+            desc = e.desc
+            if e.location:
+                if loc_col and sh.is_empty(loc_col, n):
+                    sh.put(loc_col, n, e.location)
+                else:
+                    desc = f"{e.location} — {desc}"
+            sh.put(ct, n, e.type)
+            sh.put(ch, n, e.hours)           # None = boş (şablon varsayılanı 0 temizlenir)
+            sh.put(cd, n, desc)
+            if e.tip:
+                if note_col is None:
+                    if not warned_note:
+                        self.warn("Mühendislik sayfasında öneri notu sütunu (başlığı boş sütun) bulunamadı: öneri notları yazılmadı.")
+                        warned_note = True
+                elif sh.is_empty(note_col, n):               # serbest not sütunu: yalnız boş / formülsüz ise
+                    sh.put(note_col, n, e.tip)
+            used += 1
+        clear_unused((ct, ch, cd), rows[used:])
+        self.res.written["mühendislik"] = used
+        if todo:
+            self.warn(f"Mühendislik tablosunda {len(todo)} aktivite için satır kalmadı: Dayanak dosyasında listelendi.")
+            self.res.leftover += [f"{e.type}: {e.desc}" for e in todo]
+        if self.d.downtime:
+            self._downtime_block(sh, cols, total_row, free_in, clear_unused)
+
+    def _downtime_block(self, sh: _Sheet, main_cols: dict, total_row: int, free_in, clear_unused) -> None:
+        """Mühendislik sayfasındaki 'Downtime' tablosu: ana tablonun 'Total' satırından sonra 'Downtime' başlıklı satır, ardından
+        Type / Hours başlığı; ikinci 'Total' satırına kadar boş / formülsüz satırlara yazılır. Blok yoksa uyarı + Dayanak."""
+        todo = list(self.d.downtime)
+        left = [f"Downtime: {e.desc}" for e in todo]
+        start = next((r.n for r in sh.rows if r.n > (total_row or 11) and any(
+            "downtime" in _norm(t) and not _norm(t).startswith("total")
+            for col, t in sh.row_texts(r.n).items() if col in _TOTAL_COLS)), None)
+        h = _header(sh, {"type": ("type",), "hours": ("hours",), "desc": ("description", "text", "açıklama")},
+                    start + 4, start + 1) if start else None
+        if not h:
+            self.warn("Mühendislik sayfasında 'Downtime' tablosu bulunamadı: downtime satırları yazılmadı.")
+            self.res.leftover += left
+            return
+        hdr, cols = h
+        c3 = (cols.get("type", main_cols.get("type", "B")), cols.get("hours", main_cols.get("hours", "C")),
+              cols.get("desc", main_cols.get("desc", "D")))
+        end = sh.last_row
+        for r in sh.rows:
+            if r.n > hdr and any(_norm(t).startswith("total") for col, t in sh.row_texts(r.n).items() if col in _TOTAL_COLS):
+                end = r.n - 1
+                break
+        rows = [n for n in range(hdr + 1, end + 1) if free_in(c3, n)]
         used = 0
         for n in rows:
             if not todo:
                 break
             e = todo.pop(0)
-            sh.put(ct, n, e.type)
-            sh.put(ch, n, e.hours)           # None = boş (şablon varsayılanı 0 temizlenir)
-            sh.put(cd, n, e.desc)
-            if e.tip and sh.is_empty("E", n):               # serbest not sütunu: yalnız boş / formülsüz ise
-                sh.put("E", n, e.tip)
+            sh.put(c3[0], n, e.type)
+            sh.put(c3[1], n, e.hours)
+            sh.put(c3[2], n, e.desc)
             used += 1
-        for n in rows[used:]:               # kullanılmayan varsayılan satırlar: örnek metin / kişi adı temizlenir
-            if not sh.is_empty(cd, n) or not sh.is_empty(ct, n) or sh.text(sh.cell(ch, n)).strip():
-                sh.put(cd, n, None)
-                sh.put(ct, n, "Other Type")
-                sh.put(ch, n, None)
-        self.res.written["mühendislik"] = used
+        clear_unused(c3, rows[used:])
+        self.res.written["downtime"] = used
         if todo:
-            self.warn(f"Mühendislik tablosunda {len(todo)} aktivite için satır kalmadı: Dayanak dosyasında listelendi.")
-            self.res.leftover += [f"{e.type}: {e.desc}" for e in todo]
+            self.warn(f"Downtime tablosunda {len(todo)} satır için yer kalmadı: Dayanak dosyasında listelendi.")
+            self.res.leftover += [f"Downtime: {e.desc}" for e in todo]
 
     # ---- teknik açıklamalar / teklif kapsamı
     def technical(self) -> None:
@@ -1669,7 +1846,14 @@ class _Fill:
         h = _header(sh, {"type": ("type",), "prov": ("provider",), "text": ("text", "açıklama"), "qty": ("qty", "adet")}, 6)
         hdr, cols = h if h else (1, {})
         ct, cp, cx, cq = cols.get("type", "B"), cols.get("prov", "C"), cols.get("text", "D"), cols.get("qty", "E")
-        todo = list(self.d.other_costs)
+        valid = {_norm(x) for x in _types("diger_maliyet_tipleri")}      # Type sütununda veri doğrulaması var
+        todo = []
+        for oc in self.d.other_costs:
+            if _norm(oc[0]) in valid:
+                todo.append(oc)
+            else:
+                self.warn(f"'Diğer Maliyetler' Type değeri listede yok ({oc[0]}): satır yazılmadı.")
+                self.res.leftover.append(f"{oc[0]} / {oc[1]}: {oc[2]}")
         k = 0
         for r in range(hdr + 1, sh.last_row + 1):
             if not todo:
@@ -1697,22 +1881,28 @@ class _Fill:
         if not ent:
             return
         sh = self.b.sheet(ent)
-        h = _header(sh, {"step": ("iş adımları", "is adimlari"), "work": ("proje ekibi - yapılacak", "proje ekibi"),
-                         "who": ("sorumlu",)}, 12)
+        # 'work' başlığı tam metinle: 'Proje Ekibi Planlanan Saat' ve 'EES ...' sütunları (saat / EES) asla yazılmaz
+        # _norm('İş') = 'i̇ş' (casefold birleşik nokta üretir): iki yazım da aranır
+        h = _header(sh, {"step": ("iş adımları", "i̇ş adımları", "is adimlari"),
+                         "work": ("proje ekibi - yapılacak", "proje ekibi – yapılacak", "proje ekibi-yapılacak"),
+                         "who": ("sorumlu",), "ister": ("müşteri isteri", "müşteri i̇steri", "musteri isteri")}, 12)
         if not h:
             return
         hdr, cols = h
         if "work" not in cols or "who" not in cols:
             return
+        keys = [x for x in ("step", "ister", "work", "who") if x in cols]
         steps = self.d.work_steps
         k = 0
         for r in range(hdr + 1, sh.last_row + 1):
             if k >= len(steps):
                 break
-            if not all(sh.is_empty(cols[x], r) for x in ("step", "work", "who")):
+            if not all(sh.is_empty(cols[x], r) for x in keys):
                 continue
-            a, c, d = steps[k]
+            a, i, c, d = steps[k]
             sh.put(cols["step"], r, a)
+            if "ister" in cols and i:
+                sh.put(cols["ister"], r, i)
             sh.put(cols["work"], r, c)
             sh.put(cols["who"], r, d)
             k += 1

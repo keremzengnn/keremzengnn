@@ -1616,7 +1616,8 @@ def _format_probe(src: Source, max_records: int = 200_000, timer: _StepTimer | N
     out += ["", "## hOmSave7 HW yapısı"] + timer.run("hw_probe", _hw)
     out += ["", "## NetPro bağlantıları (CONN)"] + timer.run("netpro_probe", probes.netpro_probe, src)
     for title, fn in (("CPU parametre memo", probes.cpu_param_probe), ("chart (DOTS / GEN)", probes.chart_probe),
-                      ("Plant Hierarchy adayları", probes.ph_probe), ("S7 source yapısı (s7asrcom)", probes.source_probe)):
+                      ("Plant Hierarchy adayları", probes.ph_probe), ("S7 source yapısı (s7asrcom)", probes.source_probe),
+                      ("CFC export / SCT", probes.cfc_sct_probe)):
         out += ["", f"## {title}"] + timer.run(title, fn, src)
     toks = Counter()
     with timer.step(".mcp versiyon dizileri"):
@@ -2441,6 +2442,43 @@ def _netpro(src: Source, d: DiscoveryResult, inv: Inventory) -> None:
         inv.add_confirm(topic, action, where)
 
 
+def _cfc_sct(src: Source, d: DiscoveryResult, inv: Inventory, analysis=None) -> None:
+    """'CFC export' (Proje | Hiyerarşi | Chart | Block sayısı | Block type dağılımı | I/O | Interconnection) ve 'MP overview'
+    (Device | Interface | IP) sayfaları; yalnız veri varsa. Chart / block adı ve IP müşteri verisidir: yalnız çıktı Excel'inde
+    (IP, Modbus sayfasıyla aynı kuralla)."""
+    if not (d.cfc_ps_files or d.cfc_b_files or d.sct_overview_files):
+        return
+    res = analysis
+    if res is None or getattr(res, "cfc_exports", None) is None:
+        from types import SimpleNamespace
+
+        from .analyze import _analyze_cfc_sct
+        from .unknown import UnknownRecorder
+        res = SimpleNamespace(unknown=UnknownRecorder(), warnings=[], chart_counts=[], cfc_exports=[], cfc_hwc=[],
+                              sct_overview=[], cfc_chart_cross=[])
+        _analyze_cfc_sct(src, d, res)
+        inv.warnings += [w for w in res.warnings if "okunamadı" in w]
+    rows: list[list] = []
+    for ex in res.cfc_exports:
+        proj = Path(ex["project_dir"]).name if ex["project_dir"] else "-"
+        for (hier, chart), st in sorted(ex["per_chart"].items()):
+            types = Counter(t for t in st.blocks.values() if t)
+            rows.append([proj, hier, chart, len(st.blocks),
+                         ", ".join(f"{k}×{n}" for k, n in sorted(types.items(), key=lambda kv: (-kv[1], kv[0]))),
+                         st.io_rows, st.interconnected])
+    inv.sheets.append(Sheet("CFC export", ["Proje", "Hiyerarşi", "Chart", "Block sayısı", "Block type dağılımı", "I/O",
+                                           "Interconnection"], rows,
+                            note="CFC export CSV'lerinden (Global klasörü, PS / B dosyaları): chart başına block, I/O satırı ve "
+                                 "interconnection dolu satır sayısı.", widths=[22, 28, 28, 12, 60, 10, 16], wrap_cols=[4]))
+    mrows = [[dev, itf, ip] for ov in res.sct_overview for dev, itf, ip in ov.rows]
+    if mrows:
+        s = res.sct_overview
+        inv.sheets.append(Sheet("MP overview", ["Device", "Interface", "IP"], mrows,
+                                note=f"SCT MP_Overview.xml: {sum(o.projects for o in s)} proje, {sum(o.devices for o in s)} device, "
+                                     f"{sum(o.interfaces for o in s)} interface. IP müşteri verisidir: yalnız çıktı Excel'inde.",
+                                widths=[28, 22, 18]))
+
+
 def _coverage_sheets(inv: Inventory, analysis=None) -> None:
     """'Backup kapsamı', 'İstenecek veri', 'Saha doğrulama' sayfaları. Analiz varsa onun olguları (rapor.xlsx ile aynı satırlar)."""
     from .readiness import COVERAGE_COLUMNS, coverage_user_rows
@@ -2495,6 +2533,7 @@ def build_inventory_source(src: Source, log=None, analysis=None) -> Inventory:
     log("OS projeleri...")
     stage("OS projeleri", _os, src, d, inv)
     stage("WinCC bağlantıları", _wincc_conn, src, d, inv)
+    stage("CFC export / SCT", _cfc_sct, src, d, inv, analysis)
     stage("PO", _po, src, d, inv, analysis)
     log("OS detayı...")
     stage("OS detayı", _os_details, src, d, inv, analysis)

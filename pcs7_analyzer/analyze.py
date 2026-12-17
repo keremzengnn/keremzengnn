@@ -1992,6 +1992,77 @@ def _analyze_chart_counts(src: Source, d, an: Analysis) -> None:
     an.chart_counts = chart_count_rows(folders, ph, items)
 
 
+def _cfc_project_dir(rel: str) -> str:
+    """CFC export dosyasının proje klasörü: '<proje>/Global/<dosya>' -> '<proje>'."""
+    low = rel.lower()
+    i = low.rfind("/global/")
+    if i >= 0:
+        return rel[:i]
+    return "" if low.startswith("global/") else rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+
+def _analyze_cfc_sct(src: Source, d, an: Analysis) -> None:
+    """CFC export (PS / B CSV), CFC_HWC_data.xml ve SCT MP_Overview.xml. Dosya yoksa alanlar boş kalır ('export yok': negatif kanıt
+    yazılmaz). `an.cfc_exports`: proje başına [{project_dir, sources, files_ps, files_b, per_chart (YALNIZ envanter), özet sayılar}];
+    `an.cfc_chart_cross`: export'taki tekil chart ↔ `an.chart_counts` kullanıcı chart'ı (DAHİLİ; metni N3 yazar)."""
+    from .parsers import cfc_export, sct_overview
+    by_proj: dict[str, list] = {}
+    for kind, files in (("ps", d.cfc_ps_files), ("b", d.cfc_b_files)):
+        for rel in files:
+            try:
+                path = src.materialize(rel)
+                ex = (cfc_export.parse_ps if kind == "ps" else cfc_export.parse_b)(path, an.unknown, rel)
+            except Exception as e:  # noqa: BLE001 - tek dosya diğerlerini durdurmaz
+                _unk(an, "cfc_export", rel, f"CFC export okunamadı ({type(e).__name__}: {e})")
+                continue
+            if ex.warnings:
+                an.warnings += [f"{rel}: {w}" for w in ex.warnings]
+            by_proj.setdefault(_cfc_project_dir(rel), []).append((rel, ex))
+    for pd, items in sorted(by_proj.items()):
+        exs = [e for _r, e in items]
+        merged = cfc_export.merge(e for e in exs if e.readable)
+        types: dict = {}
+        for st in merged.values():
+            for t in st.blocks.values():
+                if t:
+                    types[t] = types.get(t, 0) + 1
+        an.cfc_exports.append({
+            "project_dir": pd, "sources": [r for r, _e in items],
+            "files_ps": sum(1 for e in exs if e.kind == "ps"), "files_b": sum(1 for e in exs if e.kind == "b"),
+            "unreadable": sum(1 for e in exs if not e.readable),
+            "charts": len(merged), "blocks": sum(len(s.blocks) for s in merged.values()),
+            "block_types": dict(sorted(types.items(), key=lambda kv: (-kv[1], kv[0]))),
+            "io_rows": sum(s.io_rows for s in merged.values()),
+            "interconnected": sum(s.interconnected for s in merged.values()),
+            "watched": sum(s.watched for s in merged.values()),
+            "per_chart": merged,
+        })
+        ph = [r.get("charts") for r in (an.chart_counts or []) if r.get("project_dir") == pd and r.get("charts") is not None]
+        an.cfc_chart_cross.append({"project_dir": pd, "export_charts": len(merged),
+                                   "ph_charts": sum(ph) if ph else None,
+                                   "match": (len(merged) == sum(ph)) if ph else None})
+    for rel in d.sct_overview_files:
+        try:
+            ov = sct_overview.parse_mp_overview(src.materialize(rel), rel)
+        except Exception as e:  # noqa: BLE001
+            _unk(an, "sct_overview", rel, f"MP_Overview.xml okunamadı ({type(e).__name__}: {e})")
+            continue
+        if ov.error:
+            _unk(an, "sct_overview", rel, ov.error)
+            continue
+        an.sct_overview.append(ov)
+    for rel in d.cfc_hwc_files:
+        try:
+            hw = sct_overview.parse_cfc_hwc(src.materialize(rel), rel)
+        except Exception as e:  # noqa: BLE001
+            _unk(an, "cfc_hwc", rel, f"CFC_HWC_data.xml okunamadı ({type(e).__name__}: {e})")
+            continue
+        if hw.error:
+            _unk(an, "cfc_hwc", rel, hw.error)
+            continue
+        an.cfc_hwc.append(hw)
+
+
 # --- CFC / SFC chart deposu (DOTS02), chart başına custom block, S7 source listesi (analiz ve envanter aynı yardımcıları kullanır) ---
 
 def _stage_files(src: Source, pairs, root: Path) -> None:
@@ -2786,6 +2857,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     # Düz attribute'lar (rapor.json'a girmez; chart adı yalnız envanter Excel'inde): chart deposu / custom block / source listesi
     an.ph_objects, an.chart_store, an.chart_store_info, an.chart_paths, an.chart_custom = {}, [], [], {}, []
     an.sources, an.source_info = [], []
+    an.cfc_exports, an.cfc_hwc, an.sct_overview, an.cfc_chart_cross = [], [], [], []   # düz attribute'lar (dahili; export yoksa boş = 'export yok')
     an.block_sources = []     # düz attribute (dahili): parsers.source_trace.BlockSource listesi (custom block kaynak izi)
     an.warnings += d.warnings
     an.warnings += an.manual.load_warnings
@@ -2869,6 +2941,7 @@ def analyze_source(src: Source, target: str = "V10.0SP2", released_csv: Path | N
     _stage(an, "Plant Hierarchy (AMDBase.db)", log, _analyze_plant_hierarchy, src, d, an)
     _stage(an, "Chart sayımı (PH + LOADREFS)", log, _analyze_chart_counts, src, d, an)
     _stage(an, "ES son yükleme (LOADPROT)", log, _analyze_loadprot, src, d, an)
+    _stage(an, "CFC export / SCT (PS, B, CFC_HWC, MP_Overview)", log, _analyze_cfc_sct, src, d, an)
     _stage(an, "Chart deposu (DOTS02)", log, _analyze_chart_store, src, d, an)
     _stage(an, "Chart başına custom block", log, _analyze_chart_custom, src, d, an)
     _stage(an, "S7 source listesi (s7asrcom)", log, _analyze_sources, src, d, an)

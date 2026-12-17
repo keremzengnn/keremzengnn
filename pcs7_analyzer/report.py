@@ -524,17 +524,33 @@ def _first_sentence(d: str, limit: int = WORD_CELL_WORDS) -> str:
     if len(words) <= limit:
         return s
     cut = words[:limit]
-    # cümle ortasında kesmek yerine son yan cümle / liste sınırında (; , :) kes; yarım parantez bırakma
+    # cümle ortasında kesmek yerine son yan cümle / liste sınırında (; , :) kes; sınır açık parantez içinde kalıyorsa
+    # (örn. '(OS1(1): 1 kullanıcı; OS2 …') aday sayılmaz, yarım parantez bırakma
     for i in range(len(cut) - 1, max(limit // 2, 1) - 1, -1):
-        if cut[i].endswith((";", ",", ":")):
+        if cut[i].endswith((";", ",", ":")) and _open_paren_pos(" ".join(cut[:i + 1])) < 0:
             cut = cut[:i + 1]
             if cut[-1].endswith(":") and len(cut) > 1:       # 'Basis:' gibi etiket tek başına kalmasın: etiket atılır
                 cut = cut[:-1]
             break
     text = " ".join(cut)
-    if text.count("(") > text.count(")"):
-        text = text[:text.rfind("(")]
-    return text.rstrip(" ;,:") + " …"
+    pos = _open_paren_pos(text)
+    if pos >= 0:                                              # en dıştaki kapanmamış '(' / '[' öncesinde kes
+        text = text[:pos]
+    text = text.rstrip(" ;,:(-–")
+    if not text:                                              # cümle doğrudan parantezle başlıyorsa: parantezleri düşür
+        text = " ".join(cut).replace("(", "").replace("[", "").rstrip(" ;,:-–")
+    return text + " …"
+
+
+def _open_paren_pos(text: str) -> int:
+    """En dıştaki kapanmamış '(' / '[' konumu; hepsi kapalıysa -1."""
+    stack: list[int] = []
+    for i, ch in enumerate(text):
+        if ch in "([":
+            stack.append(i)
+        elif ch in ")]" and stack:
+            stack.pop()
+    return stack[0] if stack else -1
 
 
 WORD_CELL_MAX = 25    # QA CELL_WORDS ile aynı: Word tablo hücresi kelime üst sınırı
@@ -2142,9 +2158,19 @@ def source_cmt_lines(an: Analysis) -> list[str]:
     if store is None:
         out.append("**CMT / Control Modules:** tespit edilmedi (okuyucu yok).")
     elif recs:
-        cfc = sum(1 for r in recs if getattr(r, "kind", "") == "CFC")
-        sfc = sum(1 for r in recs if getattr(r, "kind", "") == "SFC")
-        out.append(f"**CMT / Control Modules:** chart kaydı: {len(recs)} (CFC {cfc}, SFC {sfc}); "
+        # 'Chart' satırıyla (analyze.chart_store_text) aynı ayrım: '@' sistem chart'ları kullanıcı CFC'ye katılmaz
+        stores = store if isinstance(store, (list, tuple)) else [store]
+        cnt = [st.counts() for st in stores if hasattr(st, "counts")]
+        if cnt:
+            cfc, sfc, sysc = (sum(c[k] for c in cnt) for k in ("cfc", "sfc", "system"))
+        else:
+            sysc = sum(1 for r in recs if str(getattr(r, "name", "")).startswith("@"))
+            user = [r for r in recs if not str(getattr(r, "name", "")).startswith("@")]
+            cfc = sum(1 for r in user if getattr(r, "kind", "") == "CFC")
+            sfc = sum(1 for r in user if getattr(r, "kind", "") == "SFC")
+        # sistem chart yoksa eski biçim ('N (CFC x, SFC y)'; N = CFC + SFC), varsa '179 CFC + 10 sistem chart, SFC 0'
+        head = f"{cfc} CFC + {sysc} sistem chart, SFC {sfc}" if sysc else f"{cfc + sfc} (CFC {cfc}, SFC {sfc})"
+        out.append(f"**CMT / Control Modules:** chart kaydı: {head}; "
                    "control module tipi (CMT) ↔ block eşlemesi okunamadı.")
     else:
         out.append("**CMT / Control Modules:** chart kaydı tespit edilmedi; control module tipi (CMT) eşlemesi okunamadı.")

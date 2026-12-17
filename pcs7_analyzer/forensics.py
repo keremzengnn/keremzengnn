@@ -55,6 +55,10 @@ def probable_subsystem(rel: str) -> str:
     name = low.rsplit("/", 1)[-1]
     if name.startswith("gsdml") and name.endswith(".xml"):
         return "gsdml"
+    if name == "cfc_hwc_data.xml" or (name.endswith(("_ps.csv", "_b.csv")) and "/global/" in low):
+        return "cfc"
+    if name == "mp_overview.xml" and "/sct/" in low:
+        return "netpro"
     ext = _ext(name)
     for d, k in _SUBSYS_DIRS:
         if d in low:

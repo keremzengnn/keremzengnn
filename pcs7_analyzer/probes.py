@@ -1383,6 +1383,110 @@ def _log_shapes(src, gen) -> list[str]:
     return out
 
 
+_CFC_SCT_TAGS = ("CFC_HWC", "Multiproject", "Project", "AS", "HWObject", "CFCObject", "MultiProjectOverview", "MultiProject",
+                 "AdditionalDeviceList", "ProjectList", "Device", "Interface")
+_CFC_HEAD = 256 * 1024
+_CFC_SAMPLE_ROWS = 200
+_CFC_SAMPLE_FILES = 5
+
+
+def cfc_sct_probe(src) -> list[str]:
+    """CFC export CSV (PS / B), CFC_HWC_data.xml ve SCT MP_Overview.xml: dosya sayısı, Siemens sabit başlık adları, satır sayısı,
+    değer ŞEKİLLERİ (A = harf dizisi, 9 = rakam dizisi). Chart / block adı, IP ve değer yazılmaz."""
+    try:
+        return _cfc_sct_probe(src)
+    except Exception as ex:  # noqa: BLE001
+        return [f"- cfc_sct_probe: okunamadı ({type(ex).__name__})"]
+
+
+def _cfc_sct_probe(src) -> list[str]:
+    import csv
+    import io
+    import xml.etree.ElementTree as ET
+
+    from .parsers import cfc_export
+    ents = {"ps": [], "b": [], "hwc": [], "mp": []}
+    for e in src.entries:
+        low = e.rel.lower()
+        name = low.rsplit("/", 1)[-1]
+        if name.endswith(".csv") and cfc_export.is_name(e.rel):
+            try:
+                kind = cfc_export.looks_like(bytes(src.read_head(e.rel, 4096)))
+            except Exception:  # noqa: BLE001
+                kind = ""
+            if kind:
+                ents[kind].append(e)
+        elif name == "cfc_hwc_data.xml":
+            ents["hwc"].append(e)
+        elif name == "mp_overview.xml" and "/sct/" in f"/{low}":
+            ents["mp"].append(e)
+    if not any(ents.values()):
+        return ["- CFC export / SCT dosyası yok"]
+    out = [f"- Dosya sayısı: PS.csv {len(ents['ps'])}, B.csv {len(ents['b'])}, CFC_HWC_data.xml {len(ents['hwc'])}, "
+           f"MP_Overview.xml {len(ents['mp'])}"]
+    for kind, cols in (("ps", cfc_export.PS_COLUMNS), ("b", cfc_export.B_COLUMNS)):
+        es = ents[kind]
+        if not es:
+            continue
+        known = {c.lower() for c in cols}
+        hdr_seen: Counter = Counter()
+        unknown_cols = 0
+        shapes: dict[str, Counter] = {}
+        nrows = 0
+        for e in es:
+            try:
+                data = bytes(src.read_head(e.rel, _CFC_HEAD if e.size > _CFC_HEAD else max(e.size, 1)))
+                enc = cfc_export.detect_encoding(data)
+                lines = data.decode(enc, "replace").splitlines()
+                if e.size > len(data) and lines:
+                    lines = lines[:-1]                                  # kesik son satır
+                rows = list(csv.reader(io.StringIO("\n".join(lines))))
+            except Exception:  # noqa: BLE001
+                out.append(f"- {kind.upper()}.csv dosyası okunamadı")
+                continue
+            if not rows:
+                continue
+            header = [c.strip() for c in rows[0]]
+            nrows += max(len(rows) - 1, 0) if e.size <= len(data) else 0
+            for c in header:
+                if c.lower() in known:
+                    hdr_seen[c] += 1
+                else:
+                    unknown_cols += 1
+            for r in rows[1:_CFC_SAMPLE_ROWS + 1]:
+                for c, v in zip(header, r):
+                    if c.lower() in known and v.strip():
+                        shapes.setdefault(c, Counter())[shape_of(v, 24)] += 1
+        out.append(f"- {kind.upper()}.csv: sütun adları (Siemens sabit başlıkları): "
+                   + (", ".join(f"{k}×{n}" for k, n in sorted(hdr_seen.items())) or "-")
+                   + f"; bilinmeyen başlık sütunu {unknown_cols}; satır (küçük dosyalarda tam sayım): {nrows}")
+        for c in cols:
+            if c in shapes:
+                out.append(f"  - {c}: " + ", ".join(f"{s}×{n}" for s, n in shapes[c].most_common(3)))
+    for kind, label in (("hwc", "CFC_HWC_data.xml"), ("mp", "MP_Overview.xml")):
+        tags: Counter = Counter()
+        ipshapes: Counter = Counter()
+        for e in ents[kind][:_CFC_SAMPLE_FILES]:
+            if e.size > 16 * 1024 * 1024:
+                out.append(f"- {label}: 16 MB üstü, okunmadı")
+                continue
+            try:
+                root = ET.fromstring(bytes(src.read_bytes(e.rel)))
+            except Exception as ex:  # noqa: BLE001
+                out.append(f"- {label}: okunamadı ({type(ex).__name__})")
+                continue
+            for el in root.iter():
+                t = el.tag.rsplit("}", 1)[-1]
+                tags[t if t in _CFC_SCT_TAGS else "(diğer)"] += 1
+                if t == "Interface":
+                    ipshapes[shape_of(el.get("ipAddress", ""), 24) or "(boş)"] += 1
+        if tags:
+            out.append(f"- {label} öğe sayıları: " + ", ".join(f"{k}×{n}" for k, n in sorted(tags.items())))
+        if ipshapes:
+            out.append(f"- {label} adres alanı şekilleri: " + ", ".join(f"{k}×{n}" for k, n in ipshapes.most_common(5)))
+    return out
+
+
 _SRC_FILES_MAX = 3
 _SRC_HEAD = 4096
 

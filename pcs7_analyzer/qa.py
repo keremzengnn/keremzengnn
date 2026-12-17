@@ -770,6 +770,8 @@ def qa_contra_offer_model(q):
 
 
 _CHART_STORE = re.compile(r"\d+ chart CFC · \d+ SFC · \d+ sistem\b")          # DOTS02 chart deposu (analyze.chart_store_text)
+_CHART_STORE_CFC = re.compile(r"(\d+) chart CFC\b")                          # 'Chart' satırı (analyze.chart_store_text)
+_CHART_CMT_CFC = re.compile(r"chart kaydı: (?:\d+ \(CFC (\d+)|(\d+) CFC\b)")  # CMT satırı (report.source_cmt_lines)
 _CHART_LOADREFS = re.compile(r"\d+ sistem chart'ı")                           # LOADREFS '@' sistem chart (analyze.chart_text)
 
 
@@ -786,6 +788,20 @@ def qa_contra_chart_counts(q):
     if store and lr:
         yield Issue(HATA, "CONTRA_CHART_COUNTS", f"iki farklı chart sayısı: chart deposu (DOTS02) {store} ve LOADREFS "
                                                  f"'{lr[1]}' ({lr[0]})", lr[0])
+    # 'Chart' satırı (N chart CFC · …) ↔ CMT satırı (chart kaydı: N CFC …): aynı çıktıda kullanıcı CFC sayısı aynı olmalı
+    per: dict[str, list] = {}                      # yer -> [Chart satırı toplamları, CMT satırı toplamları] (satır başına)
+    for where, t in _all_lines(q):
+        where = re.split(r"[:/ ]", where, maxsplit=1)[0]          # dosya düzeyi: 'rapor.md:12' / 'rapor.docx Tablo 3' -> dosya adı
+        a = [int(x) for x in _CHART_STORE_CFC.findall(t)]
+        b = [int(x or y) for x, y in _CHART_CMT_CFC.findall(t)]
+        if a:
+            per.setdefault(where, [set(), set()])[0].add(sum(a))
+        if b:
+            per.setdefault(where, [set(), set()])[1].add(sum(b))
+    for where, (st_n, cmt_n) in per.items():
+        if st_n and cmt_n and st_n != cmt_n:
+            yield Issue(HATA, "CONTRA_CHART_COUNTS", f"CFC chart sayısı çelişiyor: 'Chart' satırı {sorted(st_n)}, "
+                                                     f"CMT satırı {sorted(cmt_n)} ({where})", where)
 
 
 _ST_SEQ = re.compile(r"\bES \d+(?: \(redundant\))?(?: · [A-Za-z' -]+? \d+(?: \(redundant\))?)*")

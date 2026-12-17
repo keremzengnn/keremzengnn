@@ -132,7 +132,7 @@ def _draft(qty_unknown=True) -> PricingDraft:
          EngRow("b", "Commissioning", None, "Upgrade devreye alma", "AS 2", []),
          EngRow("c", "Travel", None, "Yolculuk", "", [])],
         Technical(["Siemens maddesi 1.", "Siemens maddesi 2."], ["Müşteri maddesi 1."], ["Kapsam dışı 1."]),
-        [("Yolculuk saati", "lokasyon")], [], [("Diğer", "Lisans Gereksinimi", "Modbus lisans kalemi: ekip seçer", None, "neden")])
+        [("Yolculuk saati", "lokasyon")], [], [("Diğer", "Siemens", "Modbus lisans kalemi: ekip seçer", None, "neden")])
 
 
 def _formulas(path: Path, sheet_file: str) -> list[str]:
@@ -219,7 +219,7 @@ def test_fill_engineering_other_costs_technical(tmp_path):
     assert _formulas(tpl, "xl/worksheets/sheet3.xml") == _formulas(tmp_path / "o.xlsx", "xl/worksheets/sheet3.xml")
     other = c["Diğer Maliyetler"]
     assert other[("D", 2)] == "örnek satır" and other[("B", 3)] == "İşçilik"        # örnek satırlara dokunulmadı
-    assert (other[("B", 4)], other[("C", 4)]) == ("Diğer", "Lisans Gereksinimi")
+    assert (other[("B", 4)], other[("C", 4)]) == ("Diğer", "Siemens")
     assert ("E", 4) not in other and ("F", 4) not in other          # F / G maliyet: boş
     assert re.findall(r'<c r="G4".*?</c>', zipfile.ZipFile(tmp_path / "o.xlsx").read("xl/worksheets/sheet4.xml").decode())[0] \
         == re.findall(r'<c r="G4".*?</c>', zipfile.ZipFile(tpl).read("xl/worksheets/sheet4.xml").decode())[0]

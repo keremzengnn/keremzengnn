@@ -83,6 +83,12 @@ def needed(rel: str, size: int, wincc_dirs: tuple[str, ...] = ()) -> bool:
         return size <= _MAX_DBF
     if name.endswith(".cfg") and not in_wincc:
         return size <= _MAX_TEXT                      # HW Config export (discovery başlığa bakar)
+    if not in_wincc and (name == "cfc_hwc_data.xml" or (name == "mp_overview.xml" and "/sct/" in f"/{low}")):
+        return size <= _MAX_TEXT                      # CFC_HWC_data.xml / SCT MP_Overview.xml (parsers.sct_overview)
+    if name.endswith(".csv") and not in_wincc:
+        from .parsers import cfc_export
+        if cfc_export.is_name(low):
+            return size <= _MAX_TEXT                  # CFC export PS / B CSV (discovery başlık imzasına bakar)
     if name.endswith((".csv", ".txt")) and not in_wincc:
         from .parsers import alm_keys, installed_sw
         if installed_sw.is_name(low) or alm_keys.is_name(low):

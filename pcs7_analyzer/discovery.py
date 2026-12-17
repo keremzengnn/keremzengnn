@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from .parsers import alm_keys, installed_sw
+from .parsers import alm_keys, cfc_export, installed_sw
 from .parsers.wincc_export import looks_like_export
 from .source import Entry, Source, open_source
 
@@ -121,6 +121,10 @@ class DiscoveryResult:
     wincc_exports: list[str] = field(default_factory=list)     # Configuration Studio tag/alarm export'ları (.txt)
     installed_sw_files: list[str] = field(default_factory=list)   # SIMATIC Installed Software Information export'u (.csv)
     alm_key_files: list[str] = field(default_factory=list)        # ALM 'License keys' export'u (.csv)
+    cfc_ps_files: list[str] = field(default_factory=list)         # Global/*_PS.csv (CFC export: parametre / I/O; başlık imzası eşleşenler)
+    cfc_b_files: list[str] = field(default_factory=list)          # Global/*_B.csv (CFC export: block listesi)
+    cfc_hwc_files: list[str] = field(default_factory=list)        # CFC_HWC_data.xml
+    sct_overview_files: list[str] = field(default_factory=list)   # Global/SCT/MP_Overview.xml
     warnings: list[str] = field(default_factory=list)
     markers: dict = field(default_factory=dict)     # "ne var / ne yok": {işaret: dosya sayısı}, ör. pdl, mdf, s7asrcom
     n_files: int = 0
@@ -318,6 +322,16 @@ def discover_source(src: Source) -> DiscoveryResult:
             if alm_keys.is_name(e.rel) and alm_keys.looks_like(head(e.rel, 4096)):
                 res.alm_key_files.append(e.rel)
                 continue
+            kind = cfc_export.is_name(e.rel) if low.endswith(".csv") else ""
+            if kind and cfc_export.looks_like(head(e.rel, 4096), kind):      # ad kalıbı + başlık imzası
+                (res.cfc_ps_files if kind == "ps" else res.cfc_b_files).append(e.rel)
+                continue
+        if low == "cfc_hwc_data.xml":
+            res.cfc_hwc_files.append(e.rel)
+            continue
+        if low == "mp_overview.xml" and "/sct/" in f"/{e.rel.lower()}":
+            res.sct_overview_files.append(e.rel)
+            continue
         if low.endswith(".s7f"):
             res.multiprojects.append(e.rel)
         elif low.endswith(".s7p"):
@@ -456,6 +470,10 @@ def render_markdown(r: DiscoveryResult) -> str:
     lst("WinCC Configuration Studio export (.txt)", r.wincc_exports)
     lst("Installed Software export (.csv)", r.installed_sw_files)
     lst("ALM license keys export (.csv)", r.alm_key_files)
+    lst("CFC export (PS.csv)", r.cfc_ps_files)
+    lst("CFC export (B.csv)", r.cfc_b_files)
+    lst("CFC_HWC_data.xml", r.cfc_hwc_files)
+    lst("SCT MP_Overview.xml", r.sct_overview_files)
     out.append(f"## WinCC OS projeleri ({len(r.os_projects)})")
     if r.os_projects:
         out += ["| Klasör | Proje | WinCC build | Dosya | Custom picture | @pdl | .bmo | .bac | .pas | En yeni |",

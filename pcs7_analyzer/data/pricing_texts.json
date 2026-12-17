@@ -33,11 +33,14 @@
      "desc": "Yolculuk", "basis": []}
   ],
   "muhendislik_oneri": {
-    "proje_upgrade": "Ekip referansı: standart proje V8.2+ AS/OS başına ~7 adam-gün, V8 ~10; standart dışı ~2 kat.",
+    "proje_upgrade": "Ekip referansı: AS / OS başına süre proje sürümüne ve sınıfına göre ekipçe belirlenir; standart dışı projede artar.",
     "blok_degisim": "Şifreli / custom block: efor artar.",
     "custom_kontrol": "Şifreli / custom block: efor artar.",
     "sinyal_testi": "Sinyal testi yalnız block/IO değişen AS'lerde."
   },
+  "muhendislik_tipleri": ["Engineering", "Commissioning", "Travel", "Other Type"],
+  "downtime_tipleri": ["Saha çalışması", "Pano Montajı", "Mekanik Montaj"],
+  "diger_maliyet_tipleri": ["Diğer Maliyetler", "Non-Siemens Product", "İşçilik", "External Proje Yönetimi", "Diğer", "Service Protect"],
   "technical": {
     "siemens": [
       {"when": "always", "text": "Siemens, listedeki cihaz ve lisansları tedarik edecektir."},
