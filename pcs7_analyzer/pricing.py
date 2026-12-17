@@ -28,7 +28,8 @@ from . import licenses
 
 TEXTS = Path(__file__).parent / "data" / "pricing_texts.json"
 UNIT = "Piece(s)"
-FORBIDDEN_SHEETS = {"fiyatlar", "configurator_em", "data", "pmd profili"}   # asla okunmaz / yazılmaz
+FORBIDDEN_SHEETS = {"fiyatlar", "configurator_em", "data", "pmd profili",
+                    "teklif", "sipariş", "siparis"}   # asla okunmaz / yazılmaz (find / named bulmaz; yalnız check_ref_errors #REF için ham XML tarar)
 DRAFT_NOTE = "TASLAK – araç tarafından doldurulmuştur, kontrol ediniz"
 GROUP_SW = "Yazılım"
 GROUP_HW = "Donanım (halef belirlenemedi)"
@@ -47,6 +48,7 @@ class Product:
     finding_ids: list[str] = field(default_factory=list)
     group: str = ""
     kind: str = ""            # kalem tipi (offer.eval.TYPES): upgrade lisans paketi / tam lisans / opsiyon yazılım / ...
+    option: str = ""          # ister formunda 'Opsiyon olarak' seçilen kalemin adı; boş = opsiyon değil (group: 'Opsiyon-n (ad)')
 
     def __post_init__(self):
         self.mlfb = (self.mlfb or "").strip()
@@ -98,6 +100,7 @@ class PricingDraft:
     info_notes: list[str] = field(default_factory=list)     # Dayanak: yalnız bilgi satırları (ör. H-AS'e bağlı OS PC / REDCONNECT)
     ister_notes: list[tuple[str, str]] = field(default_factory=list)   # Dayanak: müşteri isteri (ister formu) satırları (kalem, açıklama)
     downtime: list[EngRow] = field(default_factory=list)    # Mühendislik sayfası 'Downtime' tablosu (saat yok; Hours boş)
+    extra: object = None        # offer.extra_sheets.ExtraData: kullanıcı sayfaları (SIDSI, Lisans); None = yok
 
     @property
     def items(self) -> list[Product]:
@@ -746,6 +749,7 @@ def _ister_items(an, ist, want: str, confirm: list, inotes: list) -> list[Produc
             inotes.append((name, "müşteri isteri; backup'ta Process Historian PC'si var: lisans satırı mevcut PH için yazıldı"))
             continue
         row = item(key, want)
+        opt = name if ist.as_option(fid) else ""
         # Web Server Basic: sunucu başına 1; Web client lisansı kümülatif paketlerdir (1 / 5 / 10 client): paket seçimini ekip yapar
         qty = 1 if fid in ("web_server", "ph_is") else None
         if fid == "web_server" and wc:
@@ -754,7 +758,9 @@ def _ister_items(an, ist, want: str, confirm: list, inotes: list) -> list[Produc
             confirm.append(("Ürün seçimi: Web client lisansı", f"{wc} Web client için Web Server client lisans paketlerini "
                                                                 "(1 / 5 / 10 client) ekip seçsin."))
         if row:
-            out.append(Product(row["mlfb"].strip(), qty, row["urun"], f"Müşteri isteri: {name}; MLFB: {_item_source(row)}", [], GROUP_SW))
+            out.append(Product(row["mlfb"].strip(), qty, row["urun"],
+                               f"Müşteri isteri: {name}{' (opsiyon olarak)' if opt else ''}; MLFB: {_item_source(row)}", [], GROUP_SW,
+                               option=opt))
         else:
             inotes.append((name, "müşteri isteri; ürün satırı yazılmadı (katalog verisinde kalem yok)"
                            + (f"; Web client {wc}" if fid == "web_server" and wc else "")))
@@ -900,7 +906,23 @@ def _products(an, st: dict, confirm: list, ist=None, inotes: list | None = None)
                            _fids(an, "HW_RELEASED"), GROUP_HW))
         confirm.append((f"Halef: {m.order}", f"{m.order} Released Modules listesinde yok; halef belirlenemedi. Siemens'ten "
                                              "teyit al (yeni MLFB eklenmedi)."))
-    return out
+    return _order_groups(out)
+
+
+def _order_groups(items: list[Product]) -> list[Product]:
+    """Opsiyon kalemlerine 'Opsiyon-i (ad)' grubu verir (i opsiyon sırasıyla artar); sonra kararlı sıralama: gruplar ilk görünüş
+    sırasıyla ardışık, opsiyon grupları en sonda. Grubu olmayan kalem kendi sırasını korur (boş grup ayrı grup sayılır)."""
+    names: list[str] = []
+    for p in items:
+        if p.option:
+            if p.option not in names:
+                names.append(p.option)
+            p.group = f"Opsiyon-{names.index(p.option) + 1} ({p.option})"
+    first: dict[str, int] = {}
+    for p in items:
+        first.setdefault(p.group, len(first))
+    opt_groups = {p.group for p in items if p.option}
+    return sorted(items, key=lambda p: (p.group in opt_groups, first[p.group]))
 
 
 def _ister_text(aid: str, ist, facts: dict, p: dict) -> str:
@@ -1127,7 +1149,9 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
     tech = _technical(an, facts, cust)
     if not ist.is_empty:
         for fid, _key, _name, txt in _OPTION_ITEMS:
-            if ist.yes(fid):
+            if ist.as_option(fid):          # 'Opsiyon olarak': Teknik maddesi opsiyonel
+                tech.siemens.append(f"{_name} opsiyonel olarak teklif edilmiştir.")
+            elif ist.yes(fid):
                 tech.siemens.append(txt)
         if ist.yes("web_server") and ist.target_web_clients():
             tech.siemens.append(f"Web client adedi: {ist.target_web_clients()}.")
@@ -1172,7 +1196,14 @@ def build_draft(an, settings: dict | None = None, customer: str | None = None, i
     if not ist.is_empty:
         confirm = drop_answered(ist, confirm)                    # ister formunda cevaplanan konular teyitten düşer
         confirm += [x for x in diff_items(an, ist) if x not in confirm]
-    return PricingDraft(cust, products, eng, tech, confirm, risks, other, po_notes, info, inotes, downtime=downtime)
+    d = PricingDraft(cust, products, eng, tech, confirm, risks, other, po_notes, info, inotes, downtime=downtime)
+    try:
+        from .offer import extra_sheets
+        d.extra = extra_sheets.collect(an, d, ist)
+        d.confirm += [("SIDSI / Lisans sayfası", n) for n in getattr(d.extra, "notes", []) if ("SIDSI / Lisans sayfası", n) not in d.confirm]
+    except Exception as e:      # noqa: BLE001 - kullanıcı sayfası verisi taslağı düşürmez; Dayanak'a not
+        d.info_notes.append(f"SIDSI / Lisans sayfası verisi hazırlanamadı ({type(e).__name__}); sayfalar doldurulmadı")
+    return d
 
 
 # ---------------------------------------------------------------------------
@@ -1182,6 +1213,8 @@ def _basis_rows(d: PricingDraft) -> list[list]:
     rows = [["Ürün", f"{p.mlfb or '-'} · {p.desc}", p.reason, ", ".join(p.finding_ids)] for p in d.products]
     rows += [["Mühendislik", f"{e.type}: {e.desc}", "; ".join(x for x in (e.basis, e.note) if x) or "-",
               ", ".join(e.finding_ids)] for e in d.engineering]
+    rows += [["Downtime", f"{e.type}: {e.desc}", "; ".join(x for x in (e.basis, e.note) if x) or "-",
+              ", ".join(e.finding_ids)] for e in d.downtime]
     rows += [["Diğer Maliyetler", f"{t} / {p}: {x}", why, ""] for t, p, x, _q, why in d.other_costs]
     has_po = any(p.kind == "PO paketi" for p in d.products)
     rows += [["PO sayısı", n, "backup'tan okunan sayı; PO paketi satırları bu sayıdan (bkz. 'PO paketleri')" if has_po
@@ -1201,12 +1234,21 @@ def _basis_sheets(wb, d: PricingDraft, extra: list[tuple[str, str]] | None = Non
     wb.add("Teyit", ["Sorumlu", "Konu", "Aksiyon"], [[i.owner or _cf.owner_of(i), i.topic, i.action] for i in items], widths=[12, 40, 100])
 
 
+def _group_heads(products: list[Product]) -> list[str]:
+    """'Item Group' hücre değerleri: grup yalnız grubun ilk satırında, devam satırlarında boş."""
+    out, prev = [], None
+    for p in products:
+        out.append(p.group if p.group != prev else "")
+        prev = p.group
+    return out
+
+
 def _project_rows(d: PricingDraft) -> list[list]:
     rows = [["DI CS Project Team", DRAFT_NOTE], ["Project", f": {d.customer}"], ["SD or STR", ": "],
             ["Position", "Item Group Number 1", "Product Description", "MLFB", "Qty", "Unit", "Exwork", "Delivery Time",
              "Order Code", "Status 1", "Status 2", "Status 3"]]
-    for i, p in enumerate(d.products):
-        rows.append([(i + 1) * 10, p.group, p.desc, p.mlfb, p.qty if p.qty is not None else "", UNIT if p.qty is not None else ""])
+    for i, (p, g) in enumerate(zip(d.products, _group_heads(d.products))):
+        rows.append([(i + 1) * 10, g, p.desc, p.mlfb, p.qty if p.qty is not None else "", UNIT if p.qty is not None else ""])
     return rows
 
 
@@ -1224,8 +1266,8 @@ def write_project_csv(d: PricingDraft, out_path: Path) -> Path:
     def pad(cells: list) -> list:
         return (list(cells) + [""] * CSV_COLS)[:CSV_COLS]
     rows = [pad(["DI CS Project Team"]), pad(["Project ", f": {d.customer}"]), pad(["SD or STR ", ": "]), pad(CSV_HEADER)]
-    for i, p in enumerate(d.products):
-        rows.append(pad([f"{(i + 1) * 10:04d}", p.group, p.desc, p.mlfb, p.qty if p.qty is not None else "", UNIT]))
+    for i, (p, g) in enumerate(zip(d.products, _group_heads(d.products))):
+        rows.append(pad([f"{(i + 1) * 10:04d}", g, p.desc, p.mlfb, p.qty if p.qty is not None else "", UNIT]))
     out_path = Path(out_path)
     with out_path.open("w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f, delimiter=";", lineterminator="\r\n").writerows(rows)
@@ -1245,9 +1287,11 @@ def write_draft(d: PricingDraft, out_path: Path, extra_confirm: list[tuple[str, 
     wb.add("Ürün Listesi - Fiyatlama", ["Poz.", "MLFB", "Adet", "Ürün Açıklaması"],
            [[f"{(i + 1) * 10:04d}", p.mlfb, p.qty if p.qty is not None else "", p.desc] for i, p in enumerate(d.products)],
            widths=[8, 24, 8, 80])
-    wb.add("Mühendislik", ["Position", "Type", "Hours", "Description"],
-           [[f"{(i + 1) * 10:04d}", e.type, e.hours if e.hours is not None else "", e.desc] for i, e in enumerate(d.engineering)],
-           widths=[10, 16, 8, 60])
+    eng_rows = [[f"{(i + 1) * 10:04d}", e.type, e.hours if e.hours is not None else "", e.desc] for i, e in enumerate(d.engineering)]
+    if d.downtime:          # 'Downtime' tablosu aynı sayfada, ana tablodan sonra (saat yok; Hours boş)
+        eng_rows += [[], ["Downtime"], ["Position", "Type", "Hours", "Description"]]
+        eng_rows += [[f"{(i + 1) * 10:04d}", e.type, e.hours if e.hours is not None else "", e.desc] for i, e in enumerate(d.downtime)]
+    wb.add("Mühendislik", ["Position", "Type", "Hours", "Description"], eng_rows, widths=[10, 16, 8, 60])
     n = max(len(d.technical.siemens), len(d.technical.customer), len(d.technical.out_of_scope))
 
     def g(lst, i):
@@ -1590,6 +1634,9 @@ class _Fill:
             mode = "proje"
         todo = list(self.d.products)
         written = 0
+        prev_group = None
+        if mode == "proje":
+            self._warn_team_cols(proj, hdr_row)
         for n in cand:
             if not todo:
                 break
@@ -1624,9 +1671,10 @@ class _Fill:
                         proj.put(pcols["unit"], pn, UNIT)
                 if "desc" in pcols:
                     proj.put(pcols["desc"], pn, p.desc)
-                if "group" in pcols and p.group:
+                if "group" in pcols and p.group and p.group != prev_group:       # grup yalnız grubun ilk satırında
                     proj.put(pcols["group"], pn, p.group)
                 ps.put("D", n, p.desc)
+            prev_group = p.group
             todo.pop(0)
             written += 1
         self.res.written["ürün"] = written
@@ -1638,6 +1686,15 @@ class _Fill:
 
     def warn_ref(self, _ps) -> None:
         pass
+
+    _TEAM_COLS = {"faz": "Faz", "sevk durumu": "Sevk Durumu", "status 1": "Status 1", "status 2": "Status 2", "status 3": "Status 3"}
+
+    def _warn_team_cols(self, proj: _Sheet, hdr_row: int) -> None:
+        """R13 tipi Proje başlığı (Faz / Sevk Durumu / Status 1..3): bu sütunlara asla yazılmaz (yalnız MLFB / Qty / Description /
+        Item Group / Unit sütunları yazılır); Faz / Sevk sütunu varsa bir kez uyarı."""
+        found = {self._TEAM_COLS[_norm(t)] for t in proj.row_texts(hdr_row).values() if _norm(t) in self._TEAM_COLS}
+        if found & {"Faz", "Sevk Durumu"}:
+            self.warn("Faz / Sevk Durumu / Status sütunları ekip doldurur: bu sütunlara yazılmadı.")
 
     # ---- mühendislik
     def engineering(self) -> None:
@@ -1911,8 +1968,8 @@ class _Fill:
             self.warn(f"'Proje Teknik Çalışma' sayfasında {len(steps) - k} iş adımı için satır kalmadı.")
 
     def check_ref_errors(self) -> None:
-        ent = self.b.find("teklif")
-        if not ent or _norm(ent["name"]) != "teklif":
+        ent = next((s for s in self.b.sheets if _norm(s["name"]) == "teklif" and not s["hidden"]), None)
+        if not ent:
             return
         x = self.b.z.read(ent["path"]).decode("utf-8", "replace")
         if re.search(r"<f[^>]*>[^<]*#REF![^<]*</f>", x):
@@ -1933,9 +1990,12 @@ def _set_full_calc(wb: str) -> str:
 
 
 def fill_template(d: PricingDraft, template: Path, out_path: Path) -> FillResult:
-    """Boş fiyatlama şablonunu doldurur. Yazılanlar: ürünler (Proje sayfası ya da Ürün Listesi B/C/D), Mühendislik B/C/D,
-    Teknik Açıklamalar B/D/F (yoksa Teklif Kapsamı B), Proje Teknik Çalışma A/C/D. Fiyat sütunlarına, formüllere, gizli
-    sayfalara dokunulmaz; geri kalan tüm zip girdileri byte-byte aynı kalır."""
+    """Boş fiyatlama şablonunu doldurur. Yazılanlar: ürünler (Proje sayfası ya da Ürün Listesi B/C/D; Item Group yalnız grubun
+    ilk satırına, Faz / Sevk / Status sütunlarına yazılmaz), Mühendislik B/C/D (Location varsa; sayfadaki 'Downtime' tablosu),
+    Teknik Açıklamalar B/D/F (yoksa Teklif Kapsamı B), Diğer Maliyetler B/C/D/E, Proje Teknik Çalışma (iş adımı / müşteri
+    isteri / yapılacak işler / sorumlu) ve şablonda VARSA 'SIDSI' ile 'Lisans' sayfaları (`offer.extra_sheets`; `d.extra` None
+    ise atlanır). Fiyat sütunlarına, formüllere, gizli sayfalara, FORBIDDEN_SHEETS'e (Fiyatlar, Configurator_EM, Data, PMD Profili,
+    Teklif, Sipariş) ve başka sayfalara (ör. 'Sheet1' / 'Sheet2') dokunulmaz; geri kalan tüm zip girdileri byte-byte aynı kalır."""
     template, out_path = Path(template), Path(out_path)
     res = FillResult(out_path)
     try:
@@ -1945,7 +2005,12 @@ def fill_template(d: PricingDraft, template: Path, out_path: Path) -> FillResult
     with zin:
         book = _Book(zin)
         f = _Fill(d, book, res)
-        for step in (f.products, f.engineering, f.technical, f.other_costs, f.work_steps, f.draft_note, f.check_ref_errors):
+        steps = [f.products, f.engineering, f.technical, f.other_costs, f.work_steps]
+        if d.extra is not None:
+            from .offer import extra_sheets
+            steps.append(lambda: extra_sheets.fill(book, d.extra, res))
+        steps += [f.draft_note, f.check_ref_errors]
+        for step in steps:
             step()
         changed = {s_path: sh.xml() for s_path, sh in book.loaded.items() if sh.dirty}
         changed["xl/workbook.xml"] = _set_full_calc(book.wb)

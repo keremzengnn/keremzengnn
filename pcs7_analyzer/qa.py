@@ -802,6 +802,39 @@ def qa_contra_chart_counts(q):
         if st_n and cmt_n and st_n != cmt_n:
             yield Issue(HATA, "CONTRA_CHART_COUNTS", f"CFC chart sayısı çelişiyor: 'Chart' satırı {sorted(st_n)}, "
                                                      f"CMT satırı {sorted(cmt_n)} ({where})", where)
+    yield from _contra_cfc_export(q)
+
+
+_CMT_EXPORT = re.compile(r"CMT / Control Modules:\**\s.*?CFC export: (\d+) chart, (\d+) block")     # report.source_cmt_lines
+
+
+def _contra_cfc_export(q):
+    """CMT satırı 'CFC export: N chart, M block' ↔ envanter 'CFC export' sayfası (her satır bir (proje, hiyerarşi, chart)): aynı sayı."""
+    cmt = []
+    for where, t in _texts(q):
+        m = _CMT_EXPORT.search(t)
+        if m:
+            cmt.append((where, int(m.group(1)), int(m.group(2))))
+    rows = (q.xlsx_other.get("envanter.xlsx") or {}).get("CFC export")
+    if not cmt or rows is None:
+        return
+    hi = next((i for i, r in enumerate(rows) if r[:3] == ["Proje", "Hiyerarşi", "Chart"] or (r and r[0] == "Proje" and "Chart" in r)), None)
+    if hi is None:
+        return
+    head = rows[hi]
+    body = [r for r in rows[hi + 1:] if any(str(c).strip() for c in r)]
+    charts = len(body)
+    bi = head.index("Block sayısı") if "Block sayısı" in head else None
+    blocks = None
+    if bi is not None:
+        try:
+            blocks = sum(int(float(r[bi])) for r in body if len(r) > bi and str(r[bi]).strip())
+        except ValueError:
+            blocks = None
+    for where, n, b in cmt:
+        if n != charts or (blocks is not None and b != blocks):
+            yield Issue(HATA, "CONTRA_CHART_COUNTS", f"CMT satırı 'CFC export: {n} chart, {b} block' ↔ envanter 'CFC export' sayfası "
+                                                     f"{charts} chart, {blocks if blocks is not None else '?'} block", where)
 
 
 _ST_SEQ = re.compile(r"\bES \d+(?: \(redundant\))?(?: · [A-Za-z' -]+? \d+(?: \(redundant\))?)*")

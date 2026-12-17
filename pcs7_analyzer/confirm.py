@@ -380,6 +380,7 @@ _CONCEPTS: tuple[_Concept, ...] = (
     _Concept("team_fill", "Teklif satırları (ekip)", OWNER_TEAM, lambda i: i.topic in ("PO paketleri", "Yolculuk"), _b_team_fill),
     _Concept("pc_renewal", "PC yenileme", OWNER_CUSTOMER, _topic_is("PC yenileme")),
     _Concept("f_systems", "S7 F Systems", OWNER_SIEMENS, _topic_is("S7 F Systems")),
+    _Concept("cfc_chart_count", "Chart sayısı", OWNER_TEAM, _topic_is("Chart sayısı"), _b_join),
 )
 
 _OWNER_SIEMENS = re.compile(r"Siemens'ten|Siemens desteğ|Siemens'e\b|SIOS|Compatibility Tool", re.I)

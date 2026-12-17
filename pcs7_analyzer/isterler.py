@@ -21,6 +21,8 @@ FILE_NAME = "musteri_isterleri.xlsx"
 USED_NAME = "musteri_isterleri_kullanilan.xlsx"
 SHEET_FORM, SHEET_LIC, SHEET_HELP = "Isterler", "Mevcut lisanslar", "Nasil"
 YES, NO = "Evet", "Hayır"
+OPT = "Opsiyon olarak"          # 'Opsiyonlar' bölümü evet_hayir alanlarında üçüncü cevap: ürün 'Opsiyon-n' grubunda teklif edilir
+_OPT_WORDS = {"opsiyon olarak", "opsiyon", "opsiyonel", "opsiyonel olarak", "option"}
 KEEP, CHANGE = "mevcut korunur", "değişecek"
 ES_SINGLE, ES_ASOS = "ES Single Station", "AS/OS Engineering"
 
@@ -44,6 +46,7 @@ def _f(id, section, short, question, type, options=(), default="", help=""):
 _G, _L, _P, _T, _O, _E, _S, _M = ("Genel", "Lisans", "PC / donanım", "Hedef konfigürasyon", "Opsiyonlar",
                                   "Mühendislik kapsamı", "Saha", "Müşteri sorumlulukları")
 _YN = ("evet_hayir", (YES, NO))
+_YNO = ("evet_hayir", (YES, NO, OPT))      # yalnız 'Opsiyonlar' bölümü
 
 FIELDS: tuple[Field, ...] = (
     _f("musteri_adi", _G, "Müşteri", "Müşteri adı", "metin", help="Teknik açıklamalarda 'Müşteri' yer tutucusunun yerine yazılır."),
@@ -80,12 +83,12 @@ FIELDS: tuple[Field, ...] = (
     _f("hedef_web_client_adet", _T, "Hedef Web client", "Hedef Web client adedi", "sayi", help="Yalnız 'değişecek' ise."),
     _f("opc", _O, "OPC", "OPC kullanımı", "secim", ("yok", "OpenPCS 7", "OPC UA")),
     _f("opc_adet", _O, "OPC adedi", "OPC (OpenPCS 7) adedi", "sayi"),
-    _f("web_server", _O, "Web server", "Web server isteniyor mu?", "evet_hayir", _YN[1]),
-    _f("ph_is", _O, "PH / IS", "Process Historian / Information Server var mı?", "evet_hayir", _YN[1]),
+    _f("web_server", _O, "Web server", "Web server isteniyor mu?", "evet_hayir", _YNO[1]),
+    _f("ph_is", _O, "PH / IS", "Process Historian / Information Server var mı?", "evet_hayir", _YNO[1]),
     _f("ntp", _O, "NTP", "NTP (zaman senkronizasyonu)", "secim", ("yok", "Siemens tedarik", "müşteri tedarik")),
-    _f("maintenance_station", _O, "Maintenance Station", "Maintenance Station isteniyor mu?", "evet_hayir", _YN[1]),
-    _f("sidsi_yedekleme", _O, "SIDSI yedekleme", "SIDSI yedekleme isteniyor mu?", "evet_hayir", _YN[1]),
-    _f("remote_service", _O, "Remote service", "Remote service isteniyor mu?", "evet_hayir", _YN[1]),
+    _f("maintenance_station", _O, "Maintenance Station", "Maintenance Station isteniyor mu?", "evet_hayir", _YNO[1]),
+    _f("sidsi_yedekleme", _O, "SIDSI yedekleme", "SIDSI yedekleme isteniyor mu?", "evet_hayir", _YNO[1]),
+    _f("remote_service", _O, "Remote service", "Remote service isteniyor mu?", "evet_hayir", _YNO[1]),
     _f("service_protect_yil", _O, "Service Protect (yıl)", "Service Protect süresi (yıl)", "sayi"),
     _f("apl_gecisi", _E, "APL geçişi", "Standart / eski block'lar APL'e geçirilsin mi?", "evet_hayir", _YN[1]),
     _f("ekran_revizyon_adet", _E, "Ekran revizyonu", "Revize edilecek ekran adedi", "sayi"),
@@ -141,6 +144,8 @@ def parse_value(f: Field, raw) -> tuple[object, str]:
         return text, ""
     if f.type == "evet_hayir":
         k = fold(text)
+        if OPT in f.options and k in _OPT_WORDS:
+            return True, ""            # 'Opsiyon olarak' = evet; opsiyon işareti Isterler.option_ids'te (_read_answers)
         if k in _TRUE:
             return True, ""
         if k in _FALSE:
@@ -177,12 +182,18 @@ class Isterler:
     pc_stations: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
     source: str = ""
+    option_ids: set = field(default_factory=set)        # 'Opsiyon olarak' cevaplanan alanlar (değer True: yes() de doğru)
 
     def get(self, id: str):
         return self.values.get(id)
 
     def yes(self, id: str) -> bool:
+        """Evet ya da 'Opsiyon olarak' (ürün listeye girer; opsiyon mu olduğu `as_option`)."""
         return self.values.get(id) is True
+
+    def as_option(self, id: str) -> bool:
+        """'Opsiyon olarak' cevabı: ürün 'Opsiyon-n' grubunda, Teknik maddesi 'opsiyonel olarak teklif edilmiştir'."""
+        return id in self.option_ids and self.values.get(id) is True
 
     def no(self, id: str) -> bool:
         return self.values.get(id) is False
@@ -209,7 +220,7 @@ class Isterler:
 
     def summary_rows(self) -> list[list[str]]:
         """Rapor 'Müşteri isterleri': cevaplanan alanlar [Konu, Cevap]."""
-        return [[f.short, display(f, self.values[f.id])] for f in FIELDS if f.id in self.values]
+        return [[f.short, OPT if self.as_option(f.id) else display(f, self.values[f.id])] for f in FIELDS if f.id in self.values]
 
     def to_manual(self):
         """'Mevcut lisanslar' sayfası -> ManualInputs (JSON ile aynı yapı; uyarılar load_warnings'e)."""
@@ -233,6 +244,7 @@ HELP_LINES = (
     "4. 'Mevcut lisanslar' sayfasına PCS 7 License Information / ALM çıktısındaki adet ve sürümleri yazın (JSON yerine kullanılır).",
     "5. Formu araca verin: python -m pcs7_analyzer <backup> --isterler musteri_isterleri.xlsx (veya pencerede 'Müşteri isterleri…').",
     "6. Soru sırası ve 'Alan kodu' sütunu değiştirilmemelidir; satır eklemeyin.",
+    "7. 'Opsiyonlar' bölümünde 'Opsiyon olarak' seçilirse ürün teklifte ayrı bir 'Opsiyon-n' grubunda, opsiyonel kalem olarak yazılır.",
 )
 
 
@@ -254,7 +266,7 @@ def write_form(path: Path, answers: dict | None = None, existing: dict | None = 
         v = (YES if v else NO) if isinstance(v, bool) else v
         rows.append([Cell(f.section, "bold"), f.question, v, Cell(hint, "wrap"), Cell(f.id, "gray")])
         if f.type == "evet_hayir":
-            vals.append((f"C{r}", [YES, NO], True))
+            vals.append((f"C{r}", list(f.options) or [YES, NO], True))
         elif f.type == "secim":
             vals.append((f"C{r}", list(f.options), True))
         elif f.type == "sayi":
@@ -352,6 +364,8 @@ def _read_answers(ist: Isterler, cells, col_index) -> None:
             ist.warnings.append(w)
         if v is not None:
             ist.values[f.id] = v
+            if f.type == "evet_hayir" and OPT in f.options and fold(ans) in _OPT_WORDS:
+                ist.option_ids.add(f.id)
 
 
 def _read_licenses(ist: Isterler, cells, col_index) -> None:

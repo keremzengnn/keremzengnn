@@ -24,7 +24,7 @@ from pathlib import Path
 from . import confirm, docrefs
 from .confirm import ConfirmItem
 from .fmt import fmt_date, fmt_num
-from .analyze import Analysis, author_version, staged_path_from
+from .analyze import Analysis, author_version, ph_label, staged_path_from
 from .checks import CHECKS
 from .model import Confidence, Finding, Severity
 from .mlfb_info import describe
@@ -313,6 +313,12 @@ def _extra_confirm(an: Analysis) -> list[ConfirmItem]:
     for w in an.warnings:
         if not confirm.is_clean(w):
             out.append(ConfirmItem("Uyarı", _first_sentence(w, 40)))
+    cross = list(getattr(an, "cfc_chart_cross", None) or [])
+    for x in cross:       # export ↔ DOTS02 chart sayısı farkı: tek teyit (confirm 'cfc_chart_count')
+        if x.get("match") is False:
+            pre = f"{ph_label(x['project_dir'])}: " if len(cross) > 1 else ""
+            out.append(ConfirmItem("Chart sayısı", f"{pre}Chart sayısı: export {x['export_charts']}, proje {x['ph_charts']}; "
+                                                   "export tarihi güncel mi?", "Global/*_PS.csv"))
     for r in quote_rows(an)[1]:
         out.append(ConfirmItem(f"Teklif girdisi: {r[0]}", f"{r[1]} değerini doğrula ({r[2]})."))
     for r in coverage_rows(an)[1]:
@@ -2151,12 +2157,14 @@ def source_cmt_lines(an: Analysis) -> list[str]:
             seen = f"{n_cont} container okundu" if n_cont else "source container bulunamadı"
             out.append(f"**Source-code availability:** source dosyası tespit edilmedi ({seen}); "
                        "block ↔ source eşlemesi okunamadı.")
+    exp = _cfc_export_text(an)
     store = getattr(an, "chart_store", None)
     recs = []
     for st in (store if isinstance(store, (list, tuple)) else [store] if store is not None else []):
         recs += list(getattr(st, "records", None) or [])
     if store is None:
-        out.append("**CMT / Control Modules:** tespit edilmedi (okuyucu yok).")
+        out.append("**CMT / Control Modules:** tespit edilmedi (okuyucu yok)." if exp is None
+                   else f"**CMT / Control Modules:** chart deposu okunmadı; {exp}")
     elif recs:
         # 'Chart' satırıyla (analyze.chart_store_text) aynı ayrım: '@' sistem chart'ları kullanıcı CFC'ye katılmaz
         stores = store if isinstance(store, (list, tuple)) else [store]
@@ -2170,11 +2178,40 @@ def source_cmt_lines(an: Analysis) -> list[str]:
             sfc = sum(1 for r in user if getattr(r, "kind", "") == "SFC")
         # sistem chart yoksa eski biçim ('N (CFC x, SFC y)'; N = CFC + SFC), varsa '179 CFC + 10 sistem chart, SFC 0'
         head = f"{cfc} CFC + {sysc} sistem chart, SFC {sfc}" if sysc else f"{cfc + sfc} (CFC {cfc}, SFC {sfc})"
-        out.append(f"**CMT / Control Modules:** chart kaydı: {head}; "
-                   "control module tipi (CMT) ↔ block eşlemesi okunamadı.")
+        tail = ("control module tipi (CMT) ↔ block eşlemesi okunamadı." if exp is None else exp)
+        out.append(f"**CMT / Control Modules:** chart kaydı: {head}; {tail}")
+    elif exp is not None:
+        out.append(f"**CMT / Control Modules:** chart kaydı tespit edilmedi; {exp}")
     else:
         out.append("**CMT / Control Modules:** chart kaydı tespit edilmedi; control module tipi (CMT) eşlemesi okunamadı.")
     return out
+
+
+def cfc_export_summary(an) -> tuple[int, int, list[tuple[str, int]]] | None:
+    """CFC export (PS / B CSV) varsa (chart, block, block type dağılımı [(tip, sayı)] azalan) yoksa None. Envanterin 'CFC export'
+    sayfasıyla aynı kaynak (`an.cfc_exports`): chart = proje başına tekil (Hierarchy, Chart)."""
+    exps = [e for e in (getattr(an, "cfc_exports", None) or []) if e.get("charts") or e.get("blocks")]
+    if not exps:
+        return None
+    types: dict[str, int] = {}
+    for e in exps:
+        for t, n in (e.get("block_types") or {}).items():
+            types[t] = types.get(t, 0) + n
+    dist = sorted(types.items(), key=lambda kv: (-kv[1], kv[0]))
+    return sum(e["charts"] for e in exps), sum(e["blocks"] for e in exps), dist
+
+
+def _cfc_export_text(an) -> str | None:
+    """CMT satırının export cümlesi: 'CFC export: N chart, M block (block type: A×n, … ilk 5)'. CMT tanımı (control module tipi
+    ↔ block) için Siemens kaynağı yok: eşleme iddiası kurulmaz, yalnız export'taki 'Block type' sütunu dağılımı yazılır."""
+    s = cfc_export_summary(an)
+    if s is None:
+        return None
+    charts, blocks, dist = s
+    txt = f"CFC export: {charts} chart, {blocks} block"
+    if dist:
+        txt += " (block type: " + ", ".join(f"{k}×{n}" for k, n in dist[:5]) + (f" +{len(dist) - 5} tip" if len(dist) > 5 else "") + ")"
+    return txt + "."
 
 
 def _readiness_section(an: Analysis, doc: list) -> None:

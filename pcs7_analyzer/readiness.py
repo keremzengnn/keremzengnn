@@ -502,6 +502,9 @@ def cov_facts(o) -> dict:
         "no_dbt": sum(1 for b in full if not b.dbt),
         "symbols": len(d.symbol_tables) + len(d.symbol_exports), "sym_read": sym_read,
         "s7cfc": int(mk.get("s7cfc", 0)), "charts": bool(g("chart_counts", "chart_rows")),
+        # CFC export (Global/*_PS.csv, *_B.csv): analiz varsa okunan export, yoksa (Inventory) keşfedilen dosya
+        "cfc_export": (bool(getattr(o, "cfc_exports")) if getattr(o, "cfc_exports", None) is not None
+                       else bool(getattr(d, "cfc_ps_files", None) or getattr(d, "cfc_b_files", None))),
         "ph_tree": bool(phs), "ph_libs": bool(getattr(o, "plant_hier_libraries", None)),
         "os_n": os_n, "os_read": os_read, "pdl": int(mk.get("pdl", 0)),
         "mdf": int(mk.get("mdf", 0)), "mdf_read": mdf_read, "wincc_exports": len(d.wincc_exports),
@@ -622,7 +625,12 @@ def coverage_table(o) -> list[CoverageRow]:
         add("symbol", "Symbol table", exp_s, "Hayır", "Hayır", IMPACT["symbol"], "Evet: symbol table export'u (.asc / .sdf)", YOK, "A")
     # 6 CFC / SFC chart
     exp_c = "s7cfc/, ES_MAP, LOADREFS.LOG"
-    if f["s7cfc"] and f["charts"]:
+    if f["cfc_export"]:
+        found_c = f"Evet · {_n(f['s7cfc'], 'dosya')} + CFC export" if f["s7cfc"] else "Evet · CFC export (Global/*_PS.csv, *_B.csv)"
+        add("chart", "CFC / SFC chart", exp_c, found_c, "Kısmen · CFC export",
+            "Chart, block, I/O ve interconnection sayıları CFC export'tan okundu; chart içeriği (bağlantı hedefleri, parametre "
+            "değerleri) okunmaz", "Hayır", KISMEN, "C")
+    elif f["s7cfc"] and f["charts"]:
         add("chart", "CFC / SFC chart", exp_c, f"Evet · {_n(f['s7cfc'], 'dosya')}", "Kısmen · yalnız chart sayısı",
             "Chart içeriği (bağlantılar, parametreler) okunmaz: yalnız chart sayısı ve SFC instance sayısı var", "Hayır", KISMEN, "C")
     elif f["s7cfc"]:
