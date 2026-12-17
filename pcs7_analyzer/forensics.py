@@ -59,6 +59,8 @@ def probable_subsystem(rel: str) -> str:
         return "cfc"
     if name == "mp_overview.xml" and "/sct/" in low:
         return "netpro"
+    if name == "batch.ini" or "/batchprj/" in low:
+        return "batch"                              # SIMATIC BATCH proje izi (BatchPrj/batch.ini); içerik okunmaz
     ext = _ext(name)
     for d, k in _SUBSYS_DIRS:
         if d in low:

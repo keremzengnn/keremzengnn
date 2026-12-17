@@ -64,6 +64,9 @@ class PhNode:
         return out
 
 
+AUX_TABLES = ("BatchPcellTable", "RCobjProjTable")
+
+
 @dataclass
 class PlantHierarchy:
     path: str = ""
@@ -71,6 +74,7 @@ class PlantHierarchy:
     engine: str = ""
     page_size: int = 0
     tables: dict[str, int] = field(default_factory=dict)
+    aux_tables: dict[str, int] = field(default_factory=dict)    # DAHİLİ: {BatchPcellTable / RCobjProjTable: katalog satır sayısı}
     declared_rows: int | None = None          # SYSTABLE count (FHContTable)
     nodes: dict[int, PhNode] = field(default_factory=dict)
     links_total: int = 0
@@ -238,6 +242,8 @@ def _decode_cont_row(r: bytes):
 def _build(db: _Db, ph: PlantHierarchy) -> None:
     cat = _catalog(db)
     ph.tables = {k: v[0] for k, v in cat.items() if not k.startswith("SYS")}
+    # DAHİLİ not: BATCH / Route Control ile ilişkili tablolar (katalog satır sayısı). Kullanıcı çıktısında BATCH / RC kanıtı SAYILMAZ.
+    ph.aux_tables = {k: cat[k][1] for k in AUX_TABLES if k in cat}
     if "FHContTable" not in cat:
         ph.problems.append("FHContTable yok (PH tablosu bulunamadı)")
         return

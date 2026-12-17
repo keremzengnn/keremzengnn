@@ -430,7 +430,10 @@ def _sub_main(argv: list[str]) -> int:
     if cmd in ("teklif", "fiyatlama"):          # 'fiyatlama' = takma ad
         fp = argparse.ArgumentParser(prog=f"pcs7_analyzer {cmd}",
                                      description="Backup'tan teklif taslağı (fiyat yok); --template ile kendi şablonunuzu doldurur")
-        fp.add_argument("source", type=Path, help="Backup klasörü veya .zip (salt okunur)")
+        fp.add_argument("source", type=Path, nargs="+",
+                        help="Backup klasörü veya .zip (salt okunur); birden çok backup = çok hatlı tek teklif (her biri için --hat)")
+        fp.add_argument("--hat", action="append", default=[], metavar="AD",
+                        help="Hat adı (backup sayısı kadar, backup sırasıyla): ürün grupları ve Mühendislik satırları hat adıyla ayrılır")
         fp.add_argument("--template", type=Path, help="Boş fiyatlama şablonu (.xlsx); doldurulmuş kopya teklif_taslak.xlsx")
         fp.add_argument("-o", "--out-dir", type=Path)
         fp.add_argument("--customer", help="Teknik açıklamalarda müşteri adı (varsayılan: 'Müşteri')")
@@ -438,19 +441,35 @@ def _sub_main(argv: list[str]) -> int:
         fa = fp.parse_args(rest)
         if fa.isterler and not fa.isterler.is_file():
             fp.error(f"ister formu bulunamadı: {fa.isterler}")
-        if not fa.source.exists():
-            fp.error(f"bulunamadı: {fa.source}")
+        sources = list(fa.source)
+        multi = len(sources) > 1
+        if multi:
+            from .offer.multi import check_hats
+            try:
+                fa.hat = check_hats(sources, fa.hat)
+            except ValueError as e:
+                fp.error(str(e))
+        elif len(fa.hat) > 1:
+            fp.error(f"her backup için bir --hat adı verilmeli: 1 backup, {len(fa.hat)} hat adı")
+        for s in sources:
+            if not s.exists():
+                fp.error(f"bulunamadı: {s}")
         if fa.template and not fa.template.is_file():
             fp.error(f"şablon bulunamadı: {fa.template}")
-        out = fa.out_dir or default_out_dir(fa.source)
-        if fa.source.is_dir() and _inside(out, fa.source):
-            fp.error(f"çıktı kaynak klasörün içine yazılamaz (salt okuma kuralı): {out}")
+        out = fa.out_dir or default_out_dir(sources[0])
+        for s in sources:
+            if s.is_dir() and _inside(out, s):
+                fp.error(f"çıktı kaynak klasörün içine yazılamaz (salt okuma kuralı): {out}")
 
         def flog(msg):
             print(msg, file=sys.stderr)
-        from .pricing import run_pricing
         try:
-            files = run_pricing(fa.source, out, fa.template, fa.customer, flog, fa.isterler)
+            if multi:
+                from .offer.multi import run_multi
+                files = run_multi(sources, fa.hat, out, fa.template, fa.customer, flog, fa.isterler)
+            else:                                   # tek backup: eski yol aynen (--hat verilse de hat öneki yazılmaz)
+                from .pricing import run_pricing
+                files = run_pricing(sources[0], out, fa.template, fa.customer, flog, fa.isterler)
         except ValueError as e:
             fp.error(str(e))
         for p in files:

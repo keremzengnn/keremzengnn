@@ -129,6 +129,8 @@ def _discovery_needed(low: str, name: str, size: int) -> bool:
         return size <= 16 * 1024
     if name == "layout" and "/s7pplomx/" in p:
         return size <= 16 * 1024
+    if name == "batch.ini":
+        return size <= 64 * 1024                      # SIMATIC BATCH izi (discovery: ad + [BATCH_SOFTWARE] imzası); içerik analizde okunmaz
     if name == "amdbase.dbn":
         return size <= 1024
     if name == "amdbase.db" and "/amobjs/" in p:

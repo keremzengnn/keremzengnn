@@ -505,7 +505,7 @@ def cov_facts(o) -> dict:
         # CFC export (Global/*_PS.csv, *_B.csv): analiz varsa okunan export, yoksa (Inventory) keşfedilen dosya
         "cfc_export": (bool(getattr(o, "cfc_exports")) if getattr(o, "cfc_exports", None) is not None
                        else bool(getattr(d, "cfc_ps_files", None) or getattr(d, "cfc_b_files", None))),
-        "ph_tree": bool(phs), "ph_libs": bool(getattr(o, "plant_hier_libraries", None)),
+        "ph_tree": _ph_nodes(phs) > 0, "ph_unread": bool(phs) and _ph_nodes(phs) == 0, "ph_libs": bool(getattr(o, "plant_hier_libraries", None)),
         "os_n": os_n, "os_read": os_read, "pdl": int(mk.get("pdl", 0)),
         "mdf": int(mk.get("mdf", 0)), "mdf_read": mdf_read, "wincc_exports": len(d.wincc_exports),
         "ph_pcs": ph_pcs,
@@ -537,6 +537,20 @@ def cov_facts(o) -> dict:
         "fw_s7h_only": sum(1 for n in (getattr(o, "hw_tree", None) or []) if getattr(n, "fw_source", "") == "s7h komşu dize"),
         **_bus_facts(getattr(o, "hw_tree", None) or []),
     }
+
+
+def _ph_nodes(phs) -> int:
+    """Okunan Plant Hierarchy düğüm sayısı (analiz: {ad: özet dict}; envanter: [(etiket, rel, PlantHierarchy)])."""
+    if not phs:
+        return 0
+    total = 0
+    items = phs.values() if isinstance(phs, dict) else phs
+    for v in items:
+        if isinstance(v, tuple):
+            v = v[-1]
+        n = v.get("nodes") if isinstance(v, dict) else getattr(v, "nodes", None)
+        total += n if isinstance(n, int) else len(n or ())
+    return total
 
 
 def _bus_facts(nodes) -> dict:
@@ -643,6 +657,9 @@ def coverage_table(o) -> list[CoverageRow]:
     exp_p = "AMObjs/AMDBase.db"
     if f["ph_tree"]:
         add("plant", "Plant Hierarchy", exp_p, "Evet", "Evet", "-", "Hayır", VAR, "", "medium")
+    elif f["ph_unread"]:
+        add("plant", "Plant Hierarchy", exp_p, "Evet", "Hayır", "PH ağacı okunamadı (şema farklı): hiyerarşi okunamadı",
+            "Evet: Plant Hierarchy hiyerarşi export'u", KISMEN, "B", "medium")
     elif f["ph_libs"]:
         add("plant", "Plant Hierarchy", exp_p, "Evet · yalnız library projesinde", "Hayır",
             "AS projesinde Plant Hierarchy veritabanı yok: hiyerarşi okunamadı", "Hayır", KISMEN, "A", "medium")
@@ -867,12 +884,14 @@ def _forensic_rows(f: dict) -> list[CoverageRow]:
             "OS projesi / .mdf yok: arşiv konfigürasyonu çıkarılamaz", "Evet: OS (wincproj) klasörleri", YOK, "A")
     # BATCH / Route Control
     for key, sub, exp, n, ext in (
-            ("batch", "BATCH", "*.sbb / *.sbx (SIMATIC BATCH proje dosyaları, çoğunlukla ayrı backup)", f["batch_files"],
+            ("batch", "BATCH", "*.sbb / *.sbx / BatchPrj/batch.ini (SIMATIC BATCH proje dosyaları, çoğunlukla ayrı backup)", f["batch_files"],
              "Evet: BATCH kullanımı (var / yok) ve ayrı BATCH backup'ı"),
             ("route_control", "Route Control", "Route Control proje klasörü (ayrı backup)", f["rc_files"],
              "Evet: Route Control kullanımı (var / yok) ve ayrı backup")):
         if n:
-            add(key, sub, exp, yes(n, "dosya"), "Hayır", f"{sub} dosya içeriği okunmaz: kullanım var, upgrade yolu ürün bazında ayrıca değerlendirilmeli",
+            add(key, sub, exp, yes(n, "dosya"), "Hayır",
+                (f"{sub} izi bulundu ({sub} projesi içeriği okunmadı): " if key == "batch" else f"{sub} dosya içeriği okunmaz: kullanım var, ")
+                + "upgrade yolu ürün bazında ayrıca değerlendirilmeli",
                 "Hayır", KISMEN, "B", "medium")
         else:
             # çoklu negatif kanıt (negative.NegativeEvidence): yalnız gerçekten bakılan kaynaklar 'okundu' sayılır. Bu araçta BATCH / RC için

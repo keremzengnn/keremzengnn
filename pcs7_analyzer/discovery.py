@@ -199,6 +199,8 @@ _MARKER_EXT = {".pdl": "pdl", ".mdf": "mdf", ".ldf": "ldf", ".evtx": "evtx", ".a
 # Route Control proje dosya adı kalıbı kaynakla teyit edilmedi: yalnız klasör adı 'routecontrol' (boşluksuz) sayılır.
 _MARKER_DIRS["routecontrol"] = "/routecontrol/"
 _MARKER_DIRS["archive_runtime"] = "/archivemanager/"
+_BATCH_SIG = b"[BATCH_SOFTWARE]"       # BatchPrj/batch.ini bölüm başlığı (ad + imza birlikte aranır)
+_BATCH_INI_MAX = 64 * 1024
 _ARCHIVE_SEG = re.compile(r"(alg|tlg)(_.*)?\.(mdf|ldf)$")      # <OS>Alg.mdf, <OS>Tlg.ldf, <OS>_ALG_<tarih>.mdf (parsers.wincc.archive_files ile aynı kalıp)
 
 
@@ -314,6 +316,13 @@ def discover_source(src: Source) -> DiscoveryResult:
         res.n_files += 1
         res.total_bytes += e.size
         low = e.name.lower()
+        if low == "batch.ini" and 0 < e.size <= _BATCH_INI_MAX and _BATCH_SIG in head(e.rel, _BATCH_INI_MAX).replace(b"\x00", b"").upper():
+            # SIMATIC BATCH izi: ad + [BATCH_SOFTWARE] bölümü. İçerik / sürüm okunmaz; 'BATCH yok' iddiası bundan çıkmaz.
+            markers["batch"] += 1
+            if _mask is not None and len(examples.get("batch", ())) < 3:
+                mp = _mask(e.rel)
+                if mp not in examples.setdefault("batch", []):
+                    examples["batch"].append(mp)
         if e.size > 32 and "/wincproj/" not in f"/{e.rel.lower()}" and low.endswith((".csv", ".txt")):
             # ad kalıbı + başlık imzası (ikisi birden): Installed Software / ALM license keys
             if installed_sw.is_name(e.rel) and installed_sw.looks_like(head(e.rel, 4096)):
