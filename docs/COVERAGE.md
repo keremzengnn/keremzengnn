@@ -72,5 +72,6 @@ Ek prompt `PROMPT_EK_RAPOR_KALITESI.md` (master prompt bölüm 11'in yerine). Ka
 | R11 | Opsiyonel LLM anlatı katmanı (`--narrative`) | - | - | YAPILAMADI (bilinçli: araç offline, veri dışarı çıkmaz; kalıp metin tek yol, bkz. DECISIONS) |
 | R12 | Testler: golden IR, MD snapshot, QA bozuk fixture, gruplama, profil, Türkçe liste, determinizm | tests/test_docx_style, test_word, test_qa, test_report_ir, test_revision, test_learn, test_fmt | test_qa, test_report_ir | KISMİ (QA bozuk fixture (her kontrol), IR şema + Finding ID bağları + profil + determinizm, revizyon, learn, sayı/tarih biçimi VAR; IR "golden-ish" (şema/anahtar), tam golden dosya ve MD snapshot yok) |
 | R13 | Uygulama sırası | - | - | KISMİ (1–4, 6 kısmen; 5 ve 7 yapılmadı, yukarıda) |
+| R14 | Kaynaklı sürüm kuralları: V10.0 SP2 referans sürüm karşılaştırma, STEP 7 / WinCC -> PCS 7 ailesi (V10.0 aileleri), güncelleme adımları | version_rules.py, data/pcs7_version_rules.json, tools/extract_version_rules.py | test_version_rules | KISMİ (V10.0 SP2/SP1/V10.0 aileleri kaynaklı; V9.x ve öncesi STEP 7/WinCC eşlemesi ve V10.0 SP1 -> SP1 UC01 geçişi: doküman lazım) |
 
 Sayılar `python tools/coverage_stats.py` ile üretilir (tahmin değil).

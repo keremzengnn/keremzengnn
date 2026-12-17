@@ -1,6 +1,6 @@
 {
   "_source": "SIMATIC 'Installed Software Information' export'unun kendi yapisi (Name, Version, Release, Release number). Belge eslemesi degil: asagidaki PCS 7 cekirdek paketleri PCS 7 surumunu ADIYLA tasir.",
-  "_note": "STEP 7 / WinCC surumunden PCS 7 surumune eslestirme tablosu BILEREK yok (belge yok, tahmin yok). Cekirdek paket adlari: normalize edilmis (kucuk harf, alt cizgiler atilmis).",
+  "_note": "V10.0 aileleri (SP2/SP1/V10.0) icin STEP 7 / WinCC -> PCS 7 eslemesi data/pcs7_version_rules.json'da (compatibility list kaynakli, bkz. version_rules.py); buradaki version_mappings BILEREK bos (V9.x ve oncesi icin belge yok, tahmin yok).Cekirdek paket adlari: normalize edilmis (kucuk harf, alt cizgiler atilmis).",
   "pcs7_core_products": [
     "simatic pcs 7 tools",
     "simatic pcs 7 tools 64",

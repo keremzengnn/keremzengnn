@@ -261,3 +261,12 @@ konfigürasyondan olduğu için kural korundu, ölçüm tabanı `out_new6` oldu;
   'veri yok' / teyit edilecek nokta.
 - **Test altyapısı:** 260 karakteri aşan yol (mock M12) yalnız uzun path desteği açık makinede üretilir (`tests/mock_customer._long_paths_ok`);
   kapalı Windows'ta uzun klasör adı atlanır, Türkçe karakter / boşluk / iç içe zip kalır.
+
+## 2026-12-17: Siemens sürüm / uyumluluk verisi repoya girmez (karar: kullanıcı)
+`pcs7_analyzer/data/pcs7_version_rules.json` (Version Reference XML + compatibility list + upgrade PDF atıfları) `.gitignore`'dadır;
+public repoda Siemens tablosu tutulmaz. Her makinede `tools/extract_version_rules.py --xml <Version_Reference.xml> --xlsx <compatibility-list.xlsx>
+-o pcs7_analyzer/data/pcs7_version_rules.json` ile yerelde üretilir. Dosya yoksa `version_rules.rules()` boş kural döner (araç çalışır,
+karşılaştırma yapılmaz = 'doküman lazım'); veriye bağlı testler `needs_data` ile atlanır. Kaynak dosyalar bu makinede
+`D:\Claude_Terminal\siemens_docs\`, doküman KB'si `D:\Claude_Terminal\siemens_docs_all\` kökünden kurulur (`kb build --root` HER ZAMAN tüm
+arşivi kapsayan kökle çalıştırılır: kökte olmayan dokümanlar KB'den silinir). Açık: kılavuz 'V9.1 öncesi doğrudan yükseltilemez' der,
+`analyze.STAGED_PATH` (V8.2 SP1 → V9.1 SP2 → V10.0 SP2) ile arasında gerilim var; karar bekliyor.

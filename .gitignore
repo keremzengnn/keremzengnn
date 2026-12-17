@@ -20,6 +20,8 @@ tests/regression/expected_local.json
 *.mdf
 *.ldf
 kb/
+# Siemens sürüm / uyumluluk tabloları: repoya girmez; her makinede tools/extract_version_rules.py ile yerelde üretilir.
+pcs7_analyzer/data/pcs7_version_rules.json
 fixtures_real/
 pcs7_rapor/
 
